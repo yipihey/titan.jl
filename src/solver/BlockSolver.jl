@@ -62,6 +62,13 @@ function PentaSolver(neqn::Int, nb::Int)
     )
 end
 
+@inline function _scale_rc(v::Float64, sr::Float64, sc::Float64)
+    v == 0.0 && return 0.0
+    s1 = ifelse(abs(v) >= 1.0, min(sr, sc), max(sr, sc))
+    s2 = ifelse(abs(v) >= 1.0, max(sr, sc), min(sr, sc))
+    return (v * s1) * s2
+end
+
 """Two-sided Ruiz equilibration: `dr`, `dc` make row/col max-norms of `D_r J_b D_c` approach 1."""
 function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}}; sweeps::Int = 15, tol::Float64 = 1e-3)
     neqn, nb = S.neqn, S.nb
@@ -85,7 +92,7 @@ function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}}; sweeps::Int = 15, 
                     r = (kb - 1) * neqn + i
                     a = M[i, j, kb]
                     isfinite(a) || continue
-                    a = abs(a) * dr[r] * dcj
+                    a = _scale_rc(abs(a), dr[r], dcj)
                     a > rm[r] && (rm[r] = a)
                     a > cmx && (cmx = a)
                 end
@@ -100,8 +107,8 @@ function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}}; sweeps::Int = 15, 
         done && break
         used = sw
         @inbounds for r in 1:n
-            rm[r] > 0.0 && (dr[r] /= sqrt(rm[r]))
-            cm[r] > 0.0 && (dc[r] /= sqrt(cm[r]))
+            rm[r] > 0.0 && (dr[r] = clamp(dr[r] / sqrt(rm[r]), 1.0e-290, 1.0e290))
+            cm[r] > 0.0 && (dc[r] = clamp(dc[r] / sqrt(cm[r]), 1.0e-290, 1.0e290))
         end
     end
     return used
@@ -224,7 +231,7 @@ function _ruiz_core!(S::PentaSolver, mc::Int; sweeps::Int = 15, tol::Float64 = 1
                     cmx = cm[c]
                     @simd for ic in 1:mc
                         r = r0 + ic
-                        a = abs(M[ic, jc, kb]) * drc[r] * dcj
+                        a = _scale_rc(abs(M[ic, jc, kb]), drc[r], dcj)
                         rm[r] = ifelse(a > rm[r], a, rm[r])
                         cmx   = ifelse(a > cmx, a, cmx)
                     end
@@ -241,8 +248,8 @@ function _ruiz_core!(S::PentaSolver, mc::Int; sweeps::Int = 15, tol::Float64 = 1
         end
         done && break
         @inbounds @simd for r in 1:nc
-            drc[r] = ifelse(rm[r] > 0.0, drc[r] / sqrt(rm[r]), drc[r])
-            dcc[r] = ifelse(cm[r] > 0.0, dcc[r] / sqrt(cm[r]), dcc[r])
+            drc[r] = ifelse(rm[r] > 0.0, clamp(drc[r] / sqrt(rm[r]), 1.0e-290, 1.0e290), drc[r])
+            dcc[r] = ifelse(cm[r] > 0.0, clamp(dcc[r] / sqrt(cm[r]), 1.0e-290, 1.0e290), dcc[r])
         end
     end
     return nothing
@@ -309,11 +316,11 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}})
             use_schur || break
             for kb in 1:nb
                 sc = dr[(kb - 1) * neqn + p]
-                S.sp_l2[kb, kp] = kb > 2      ? em2[p, p, kb] * sc * dc[(kb - 3) * neqn + p] : 0.0
-                S.sp_l1[kb, kp] = kb > 1      ? em1[p, p, kb] * sc * dc[(kb - 2) * neqn + p] : 0.0
-                S.sp_d[kb, kp]  =               e00[p, p, kb] * sc * dc[(kb - 1) * neqn + p]
-                S.sp_u1[kb, kp] = kb < nb     ? ep1[p, p, kb] * sc * dc[kb * neqn + p]       : 0.0
-                S.sp_u2[kb, kp] = kb < nb - 1 ? ep2[p, p, kb] * sc * dc[(kb + 1) * neqn + p] : 0.0
+                S.sp_l2[kb, kp] = kb > 2      ? _scale_rc(em2[p, p, kb], sc, dc[(kb - 3) * neqn + p]) : 0.0
+                S.sp_l1[kb, kp] = kb > 1      ? _scale_rc(em1[p, p, kb], sc, dc[(kb - 2) * neqn + p]) : 0.0
+                S.sp_d[kb, kp]  =               _scale_rc(e00[p, p, kb], sc, dc[(kb - 1) * neqn + p])
+                S.sp_u1[kb, kp] = kb < nb     ? _scale_rc(ep1[p, p, kb], sc, dc[kb * neqn + p])       : 0.0
+                S.sp_u2[kb, kp] = kb < nb - 1 ? _scale_rc(ep2[p, p, kb], sc, dc[(kb + 1) * neqn + p]) : 0.0
             end
             for kb in 1:nb
                 dk = S.sp_d[kb, kp]
@@ -393,11 +400,11 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}})
                 dc_p2 = kb < nb - 1 ? dcc[(kb + 1) * mc + jc] : 0.0
                 @simd for ic in 1:mc
                     sc = drc[rc0 + ic]
-                    L2[ic, jc, kb] *= sc * dc_m2
-                    L1[ic, jc, kb] *= sc * dc_m1
-                    D[ic, jc, kb]  *= sc * dc_0
-                    U1[ic, jc, kb] *= sc * dc_p1
-                    U2[ic, jc, kb] *= sc * dc_p2
+                    L2[ic, jc, kb] = _scale_rc(L2[ic, jc, kb], sc, dc_m2)
+                    L1[ic, jc, kb] = _scale_rc(L1[ic, jc, kb], sc, dc_m1)
+                    D[ic, jc, kb]  = _scale_rc(D[ic, jc, kb],  sc, dc_0)
+                    U1[ic, jc, kb] = _scale_rc(U1[ic, jc, kb], sc, dc_p1)
+                    U2[ic, jc, kb] = _scale_rc(U2[ic, jc, kb], sc, dc_p2)
                 end
             end
         end
@@ -421,11 +428,11 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}})
                 dc_p2 = kb < nb - 1 ? dc[(kb + 1) * neqn + j] : 0.0
                 for i in 1:neqn
                     sc = dr[r0 + i]
-                    L2[i, j, kb] = kb > 2      ? em2[i, j, kb] * sc * dc_m2 : 0.0
-                    L1[i, j, kb] = kb > 1      ? em1[i, j, kb] * sc * dc_m1 : 0.0
-                    D[i, j, kb]  =               e00[i, j, kb] * sc * dc_0
-                    U1[i, j, kb] = kb < nb     ? ep1[i, j, kb] * sc * dc_p1 : 0.0
-                    U2[i, j, kb] = kb < nb - 1 ? ep2[i, j, kb] * sc * dc_p2 : 0.0
+                    L2[i, j, kb] = kb > 2      ? _scale_rc(em2[i, j, kb], sc, dc_m2) : 0.0
+                    L1[i, j, kb] = kb > 1      ? _scale_rc(em1[i, j, kb], sc, dc_m1) : 0.0
+                    D[i, j, kb]  =               _scale_rc(e00[i, j, kb], sc, dc_0)
+                    U1[i, j, kb] = kb < nb     ? _scale_rc(ep1[i, j, kb], sc, dc_p1) : 0.0
+                    U2[i, j, kb] = kb < nb - 1 ? _scale_rc(ep2[i, j, kb], sc, dc_p2) : 0.0
                 end
             end
         end

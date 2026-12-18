@@ -60,11 +60,11 @@ Base.:/(a::Real, b::CC) = CC(a) / b
 function _solve_cc_2rhs!(A::Matrix{CC{R}}, b1::Vector{CC{R}}, b2::Vector{CC{R}}) where {R<:Real}
     n = size(A, 1)
     @inbounds for k in 1:n
-        # Partial pivot on primal squared modulus |A[i, k]|²
+        # Partial pivot on overflow/underflow-free Euclidean modulus hypot(|re|, |im|)
         piv = k
-        best = pval(A[k, k].re)^2 + pval(A[k, k].im)^2
+        best = hypot(pval(A[k, k].re), pval(A[k, k].im))
         for i in (k + 1):n
-            v = pval(A[i, k].re)^2 + pval(A[i, k].im)^2
+            v = hypot(pval(A[i, k].re), pval(A[i, k].im))
             if v > best
                 best = v
                 piv  = i
@@ -77,6 +77,7 @@ function _solve_cc_2rhs!(A::Matrix{CC{R}}, b1::Vector{CC{R}}, b2::Vector{CC{R}})
             b1[k], b1[piv] = b1[piv], b1[k]
             b2[k], b2[piv] = b2[piv], b2[k]
         end
+        best == 0.0 && continue
         akk = A[k, k]
         for i in (k + 1):n
             f = A[i, k] / akk
@@ -87,14 +88,21 @@ function _solve_cc_2rhs!(A::Matrix{CC{R}}, b1::Vector{CC{R}}, b2::Vector{CC{R}})
             b2[i] -= f * b2[k]
         end
     end
+    zcc = CC(zero(R), zero(R))
     @inbounds for i in n:-1:1
+        aii = A[i, i]
+        if pval(aii.re) == 0.0 && pval(aii.im) == 0.0
+            b1[i] = zcc
+            b2[i] = zcc
+            continue
+        end
         s1 = b1[i]; s2 = b2[i]
         for j in (i + 1):n
             s1 -= A[i, j] * b1[j]
             s2 -= A[i, j] * b2[j]
         end
-        b1[i] = s1 / A[i, i]
-        b2[i] = s2 / A[i, i]
+        b1[i] = s1 / aii
+        b2[i] = s2 / aii
     end
     return b1, b2
 end
@@ -156,7 +164,7 @@ Supports both:
 - Legacy 2-species NamedTuple `(ρ, T, p, u, dp, du, dS1, dS2)`
 - General `ns`-species NamedTuple `(ρ, T, p, u, dp, du, dS)` where `dS` is `ns × (2 + ns)`.
 """
-function lresp_derivs(d, ω; include_rad::Bool = true)
+function lresp_derivs(d, ω; include_rad::Bool = true, rad_wt::Real = 1.0)
     ρ, T = d.ρ, d.T
     Pρ_g = d.dp[1]
     PT_g = d.dp[2]
@@ -190,17 +198,21 @@ function lresp_derivs(d, ω; include_rad::Bool = true)
     else
         Pρ_c = CC(Pρ_g); PT_c = CC(PT_g); eρ_c = CC(eρ_g); eT_c = CC(eT_g)
     end
-    a4 = include_rad ? A_RAD * T^4 : zero(T)
-    PT = PT_c + (include_rad ? (4.0 / 3.0) * A_RAD * T^3 : zero(T))
+    TR = promote_type(typeof(ρ), typeof(T), typeof(rad_wt))
+    rw = include_rad ? convert(TR, rad_wt) : zero(TR)
+    a4 = include_rad ? rw * (A_RAD * T^4) : zero(TR)
+    PT = PT_c + (include_rad ? rw * ((4.0 / 3.0) * A_RAD * T^3) : zero(TR))
     eρ = eρ_c - a4 / (ρ * ρ)
-    eT = eT_c + (include_rad ? 4.0 * A_RAD * T^3 / ρ : zero(T))
+    eT = eT_c + (include_rad ? rw * (4.0 * A_RAD * T^3 / ρ) : zero(TR))
     return Pρ_c, PT, eρ, eT
 end
 
-function _thermo(d, ω; include_rad::Bool = true)
-    Pρ, PT, eρ, eT = lresp_derivs(d, ω; include_rad)
+function _thermo(d, ω; include_rad::Bool = true, rad_wt::Real = 1.0)
+    Pρ, PT, eρ, eT = lresp_derivs(d, ω; include_rad, rad_wt)
     ρ, T = d.ρ, d.T
-    P = include_rad ? d.p + A_RAD * T^4 / 3.0 : d.p
+    TR = promote_type(typeof(ρ), typeof(T), typeof(rad_wt))
+    rw = include_rad ? convert(TR, rad_wt) : zero(TR)
+    P  = include_rad ? d.p + rw * (A_RAD * T^4 / 3.0) : d.p
 
     # Along a closed parcel adiabat, eT dT = (P/ρ² - eρ) dρ.
     # The equilibrium identity P/ρ² - eρ = T PT/ρ² need not hold
@@ -218,8 +230,8 @@ function _thermo(d, ω; include_rad::Bool = true)
     return (; gam1 = Γ.re, del = δ.re, cp = cP.re, nad = nad.re, alpha = α.re, P = P)
 end
 
-lresp(d, ω; include_rad::Bool = true)     = _thermo(d, ω; include_rad)
-lresp_frozen(d; include_rad::Bool = true) = _thermo(d, nothing; include_rad)
+lresp(d, ω; include_rad::Bool = true, rad_wt::Real = 1.0)     = _thermo(d, ω; include_rad, rad_wt)
+lresp_frozen(d; include_rad::Bool = true, rad_wt::Real = 1.0) = _thermo(d, nothing; include_rad, rad_wt)
 
 function lresp_tau(d)
     a, b, c, e = d.dS1[3], d.dS1[4], d.dS2[3], d.dS2[4]
@@ -783,7 +795,7 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
         return (; ρ = ins[1], T = ins[2], p = p_D, u = u_D, dp = dp_D0, du = du_D0, dS = dS_D0)
     end
     dJ = zeros(Float64, m_resp, m_resp, C)
-    if (directional_only && (entry === nothing || entry.H === nothing)) ||
+    if (directional_only && (entry === nothing || (entry.H === nothing && entry.nlift < 5))) ||
        entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
         # directional pass.  In `directional_only` (`jv_ad!`), run the tight 1-lane `lresp_dJ` directly without
         # allocating/building `entry.H` (`22×43×43` Hessian) or `W=4` nested-Dual workspaces.

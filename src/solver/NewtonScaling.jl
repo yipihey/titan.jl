@@ -40,6 +40,48 @@ for `δ_lin < -0.9`.
     end
 end
 
+@inline function _simplex_lin_mult(d::Float64; ratio_min::Float64 = 1.0e-2)::Float64
+    d == 0.0 && return 1.0
+    if d >= -0.9
+        return 1.0 + d
+    else
+        span = 0.1 - ratio_min
+        return ratio_min + span * exp((d + 0.9) / span)
+    end
+end
+
+"""
+Map scaled linearized 3-state simplex tangent `(α δ1_lin, α δ2_lin)` of `unpack_species_softmax`
+(`(c0, x1_0, x2_0)`) at trial step size `α ∈ (0, 1]` to `posmap` coordinates `(δ1_eff, δ2_eff)` so
+`unpack_species_softmax(x0, (δ1_eff, δ2_eff))` delivers the exact linear simplex step
+`(x1_0*(1 + d1(α)), x2_0*(1 + d2(α)), c0*(1 + d0(α)))` free of common-mode `posmap(δ1)/posmap(δ2)`
+cross-talk for `d_i(α) >= -0.9` (preserving the exact ForwardDiff Jacobian tangent as `α -> 0⁺`!),
+with `C¹` exponential draining down to `ratio_min = 1e-2` for `d_i(α) < -0.9`.
+"""
+@inline function _remap_simplex_pair(x1_0::Float64, x2_0::Float64,
+                                     δ1::Float64, δ2::Float64,
+                                     fm1::Bool, fm2::Bool;
+                                     ratio_min::Float64 = 1.0e-2)::Tuple{Float64,Float64}
+    (fm1 && fm2) && return (δ1, δ2)
+    (δ1 == 0.0 && δ2 == 0.0) && return (0.0, 0.0)
+    (!isfinite(δ1) || !isfinite(δ2)) && return (δ1, δ2)
+    c0 = max(1.0 - x1_0 - x2_0, 1.0e-300)
+    b1 = max(x1_0, 1.0e-300)
+    b2 = max(x2_0, 1.0e-300)
+    S0 = c0 + b1 + b2
+    d1_in = fm1 ? 0.0 : δ1
+    d2_in = fm2 ? 0.0 : δ2
+    dbar  = (b1 * d1_in + b2 * d2_in) / S0
+    d0 = -dbar
+    d1 = d1_in - dbar
+    d2 = d2_in - dbar
+    y0 = clamp(_simplex_lin_mult(d0; ratio_min = ratio_min), ratio_min, 1.0e80)
+    y1 = fm1 ? y0 : clamp(_simplex_lin_mult(d1; ratio_min = ratio_min), ratio_min, 1.0e80)
+    y2 = fm2 ? y0 : clamp(_simplex_lin_mult(d2; ratio_min = ratio_min), ratio_min, 1.0e80)
+    return (fm1 ? 0.0 : _posmap_inv(y1 / y0),
+            fm2 ? 0.0 : _posmap_inv(y2 / y0))
+end
+
 @inline function _is_draining_E(g::Int, k::Int, nz::Int, old::OldStageData, nk::NKWorkspace,
                                 E0_diag::Array{Float64,3},
                                 p_scale::Union{Nothing,Vector{Float64}},
@@ -73,7 +115,9 @@ end
 function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Float64},
                             L::EqLayout, trace_x_weight::Float64, α::Float64 = 1.0,
                             sc::Union{Nothing,NewtonScales} = nothing;
-                            θdt::Float64 = 0.0)
+                            θdt::Float64 = 0.0,
+                            fmask::Union{Nothing,Vector{Bool}} = nothing,
+                            remap_x::Bool = false)
     dmax = 0.0
     dmax_exp = 0.0
     dmax_qs = 0.0
@@ -110,7 +154,31 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                     w_HD = yHD / max(yHD, trace_x_weight)
                 end
                 inc_D = L.ns >= 6
-                δx_t = ntuple(s -> (s <= L.ns ? α * δ[off + L.ix0 + s] : 0.0), Val(6))
+                δx_t = if remap_x && L.ns >= 2
+                    fm1 = fmask !== nothing && fmask[off + L.ix0 + 1]
+                    fm2 = fmask !== nothing && fmask[off + L.ix0 + 2]
+                    d1, d2 = _remap_simplex_pair(st.x_chem[1, j], st.x_chem[2, j],
+                                                 α * δ[off + L.ix0 + 1], α * δ[off + L.ix0 + 2], fm1, fm2)
+                    d3, d4 = if L.ns >= 4
+                        fm3 = fmask !== nothing && fmask[off + L.ix0 + 3]
+                        fm4 = fmask !== nothing && fmask[off + L.ix0 + 4]
+                        _remap_simplex_pair(st.x_chem[3, j], st.x_chem[4, j],
+                                            α * δ[off + L.ix0 + 3], α * δ[off + L.ix0 + 4], fm3, fm4)
+                    else
+                        (0.0, 0.0)
+                    end
+                    d5, d6 = if L.ns >= 6
+                        fm5 = fmask !== nothing && fmask[off + L.ix0 + 5]
+                        fm6 = fmask !== nothing && fmask[off + L.ix0 + 6]
+                        _remap_simplex_pair(st.x_chem[5, j], st.x_chem[6, j],
+                                            α * δ[off + L.ix0 + 5], α * δ[off + L.ix0 + 6], fm5, fm6)
+                    else
+                        (0.0, 0.0)
+                    end
+                    (d1, d2, d3, d4, d5, d6)
+                else
+                    ntuple(s -> (s <= L.ns ? α * δ[off + L.ix0 + s] : 0.0), Val(6))
+                end
                 sp_new = unpack_species_softmax(view(st.x_chem, :, j), δx_t, inc_D)
                 x_new_t = (sp_new.xHp, sp_new.xH2, sp_new.xHep, sp_new.xHepp, sp_new.xDp, sp_new.xHD)
                 for s in 1:L.ns
@@ -263,7 +331,7 @@ function _pack_scale_vec!(out::Vector{Float64}, st::SimState, sc::NewtonScales, 
                 out[off + L.iE0 + 2 * g - 1] = max(st.E[g, j], 1.0e-300)
             end
             for i in 1:L.ny
-                out[off + L.iy0 + i] = max(st.Y_nuc[i, j], 1.0e-300)
+                out[off + L.iy0 + i] = st.Y_nuc[i, j] > 0.0 ? st.Y_nuc[i, j] : 1.0e-30
             end
         end
         for g in 1:L.ng

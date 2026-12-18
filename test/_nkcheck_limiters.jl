@@ -80,9 +80,9 @@ function fixed_face(e,r,c,j,n,E,R,C,U)
     k=U>=0 ? j-1 : j
     m=0.
     if 1<k<n
-        x(a,b)=(a[k]-a[k-1])/(b[k]-b[k-1])
-        y(a,b)=(a[k+1]-a[k])/(b[k+1]-b[k])
-        m=stationary(x(e,c),y(e,c),0.5,x(E,C),y(E,C),0.5,vanleer_slope(E,C,k,n))
+        x(a,b,c)=0.5*(a[k]-a[k-1])/(c[k]-b[k])
+        y(a,b,c)=0.5*(a[k+1]-a[k])/(b[k+1]-c[k])
+        m=stationary(x(e,r,c),y(e,r,c),0.5,x(E,R,C),y(E,R,C),0.5,vanleer_slope(E,R,C,k,n))
     end
     face=vanleer_face(E,R,C,U,j,n)
     low,high=E[j-1]<=E[j] ? (j-1,j) : (j,j-1)

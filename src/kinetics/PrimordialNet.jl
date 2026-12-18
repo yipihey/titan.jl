@@ -389,7 +389,8 @@ const _GL8_W = (
 
 # Physical threshold breakpoints [eV] used to split composite GL sub-intervals inside any group
 const _PHOTO_SPLITS_EV = (
-    0.05, 0.755099, 0.8, 1.511, 3.3996, 10.204, 11.2, 13.5984345, 24.587388, 54.417763, 200.0, 1000.0
+    0.05, 0.755099, 0.8, 1.511, 3.3996, 10.204, 11.2, 13.5984345, 24.587388, 54.417763,
+    200.0, 1000.0, 5000.0, 25000.0, 1.25e5, 6.25e5, 3.0e6
 )
 
 """
@@ -427,7 +428,7 @@ function build_photo_table(ng::Int, edges_ev::Vector{Float64})
     E_mid = Vector{Float64}(undef, ng)
 
     E_min_ev = 1.0e-3
-    E_max_ev = 5.0e3
+    E_max_ev = 1.5e7
 
     for g in 1:ng
         g_start[g] = length(ν_nodes) + 1
@@ -918,18 +919,52 @@ end
     end
     return zero(a * b * c * lnc)
 end
-# Smooth C∞ overflow-free L⁴ soft-minimum `(a⁻⁴ + b⁻⁴)^(-1/4)` for strictly positive `a, b > 0`:
-# equals `a` to full 16-digit Float64 precision whenever `a / b ≤ 10⁻⁵` (`(1 + 10⁻²⁰)^(-1/4) === 1.0`).
-@inline function _smooth_min4(a::S, b::S)::S where {S}
-    pa = pval(a); pb = pval(b)
-    (pa > 0.0 && pb > 0.0) || return zero(S)
+# Smooth C∞ overflow/underflow-free L³² soft-minimum `(a⁻³² + b⁻³²)^(-1/32)` for strictly positive `a, b > 0`:
+# rescales `(a, b)` by an exact power of two `ldexp(1.0, -exponent(max(a, b)))` before forming the ratio so
+# `ForwardDiff.Dual` quotient denominators lie in `[0.5, 1.0)` across the entire IEEE-754 range `(10⁻³⁰⁸, 10³⁰⁸)`.
+# Equals `min(a, b)` across all 53 mantissa bits whenever `min(a, b) / max(a, b) ≤ 0.25` (`(1 + 2⁻⁶⁴)^(-1/32) === 1.0`),
+# with `16⁻³¹ ≈ 4.7×10⁻³⁸ ≪ eps(Float64)` derivative continuity at the `0.0625` early-return guard.
+@inline function _smooth_min32(a::S, b::S)::S where {S}
+    pa = Float64(pval(a)); pb = Float64(pval(b))
+    (pa > 0.0 && pb > 0.0 && !isnan(pa) && !isnan(pb)) || return zero(S)
+    isfinite(pb) || return a
+    isfinite(pa) || return b
     if pa <= pb
-        r = a / b
-        return pval(r) < 1.0e-5 ? a : (a / sqrt(sqrt(one(S) + (r * r)^2)))
+        pa < 0.0625 * pb && return a
+        sc = ldexp(1.0, -exponent(pb))
+        r = (a * sc) / (b * sc)
+        r2 = r * r; r4 = r2 * r2; r8 = r4 * r4; r16 = r8 * r8; r32 = r16 * r16
+        return a / sqrt(sqrt(sqrt(sqrt(sqrt(one(S) + r32)))))
     else
-        q = b / a
-        return pval(q) < 1.0e-5 ? b : (b / sqrt(sqrt(one(S) + (q * q)^2)))
+        pb < 0.0625 * pa && return b
+        sc = ldexp(1.0, -exponent(pa))
+        q = (b * sc) / (a * sc)
+        q2 = q * q; q4 = q2 * q2; q8 = q4 * q4; q16 = q8 * q8; q32 = q16 * q16
+        return b / sqrt(sqrt(sqrt(sqrt(sqrt(one(S) + q32)))))
     end
+end
+
+# Smooth C² Potekhin unbounding shift `_he1_ion_ub_shift(u2)` for the He⁺(1s) product ion in `He⁰(1s²) ⇌ He⁺(1s) + e⁻`
+# (`u2 = n_c α_He³ v_ub(He⁺ 1s)`): bit-identical (`=== u2`) for all `u2 <= 1` (`ρ ≲ 8 g cm⁻³`), matching value `1`,
+# 1st derivative `1`, and 2nd derivative `0` at `u2 = 1`, and smoothly asymptoting to `0.5 n_c α_He³ v_ub(He⁰ 1s²)`
+# for `u2 >> 1` so `He⁰` always experiences physical net pressure ionization (`v_eff(He⁰) > v_eff(He⁺)`) in dense
+# stellar cores (`ρ ~ 10²–10¹⁰ g cm⁻³`), preventing unphysical high-density He⁰ stimulated-emission gain and overflow.
+const _HE1_UB_ASYMP = 0.5 * HEI_DATA[1][3] / HEII_DATA[1][3]
+
+@inline function _he1_ion_ub_shift(u2::S)::S where {S}
+    Float64(pval(u2)) <= 1.0 && return u2
+    s  = u2 - one(S)
+    s2 = s * s
+    return u2 - (1.0 - _HE1_UB_ASYMP) * (s2 * s) / (one(S) + s2)
+end
+
+@inline function _ratio_to_frac(r::S)::S where {S}
+    pr = Float64(pval(r))
+    pr <= 0.0 && return zero(S)
+    pr <= 1.0e100 && return r / (one(S) + r)
+    isfinite(pr) || return one(S)
+    inv_r = one(S) / r
+    return one(S) / (one(S) + inv_r)
 end
 
 # `x·exp(lnc)` for x > 0 evaluated as exp(lnc + ln x) (overflow only if the product does).
@@ -960,11 +995,36 @@ end
     Btot   = A_RAD * T^4
     T_spec = ng > 0 ? radiation_spectral_T(T, E_g, b_g, pt) : T
 
-    Γ_hm = zero(S)
+    Γ_hm    = zero(S)
+    Γ_he1_E = zero(S)
+    Γ_he1_B = zero(S)
     if ng > 0
         @inbounds for g in 1:ng
-            shm_s, _, _, _ = group_sigma_over_hnu(pt, g, T_spec)
-            Γ_hm += (C_LIGHT * E_g[g]) * shm_s
+            shm_s, _, she1_s, _ = group_sigma_over_hnu(pt, g, T_spec)
+            cg = C_LIGHT * E_g[g]
+            Γ_hm    += cg * shm_s
+            Γ_he1_E += cg * she1_s
+            bg_val   = g <= length(b_g) ? b_g[g] :
+                       planck_frac_scaled(pt.lo_ev[g] * EV_ERG / kT,
+                                          isfinite(pt.hi_ev[g]) ? (pt.hi_ev[g] * EV_ERG / kT) : Inf)
+            Γ_he1_B += (C_LIGHT * Btot * bg_val) * she1_s
+        end
+    end
+
+    t6_sq      = (T * 1.0e-6)^2
+    mol_t_gate = pval(t6_sq) > 30.0 ? zero(S) : exp(-25.0 * t6_sq)
+    nH_saha    = _scx(-eqk.lnK_H, nHp, ne)
+    nH_mol_lim = 8.0 * nH_saha + 1.0e3 * d.nH_tot * mol_t_gate
+    nH_mol     = _smooth_min32(nH, nH_mol_lim)
+    nD_mol     = zero(S)
+    if include_D
+        nD_tot_0 = d.nD_tot
+        if pval(nD_tot_0) > 1.0e-80
+            nD_saha    = _scx(-eqk.lnK_H, d.nDp, ne)
+            nD_mol_lim = 8.0 * nD_saha + 1.0e3 * nD_tot_0 * mol_t_gate
+            nD_mol     = _smooth_min32(d.nD, nD_mol_lim)
+        else
+            nD_mol     = _smooth_min32(d.nD, 8.0 * _scx(-eqk.lnK_H, d.nDp, ne) + 1.0e3 * nD_tot_0 * mol_t_gate)
         end
     end
 
@@ -988,7 +1048,7 @@ end
     Γ_hm_eff   = Γ_hm
     k_ad   = k_hm_assoc(T)
     k_mn   = k_hm_mutneut(T)
-    k_ed, R_edr = _hm_electron_pair(T, eqk, nH, ne)
+    k_ed, R_edr = _hm_electron_pair(T, eqk, nH_mol, ne)
     k_h2p  = k_hm_hp_h2p(T)
     # reverse rates k_rev = k_fwd exp(Δ lnK) are applied to density products through `_scx` (see there)
     k_h2p_rev = k_h2p * _exp_safe(eqk.lnK_H2p - eqk.lnK_Hm)
@@ -1010,19 +1070,19 @@ end
         Γ_h2p_eff = zero(S)
     end
     R_ctr = k_ct * _scx(eqk.lnK_H2 - eqk.lnK_H2p, nH2, nHp)               # k_ct_rev nH2 nHp
-    R_drr = k_dr * _scx(eqk.lnK_H - eqk.lnK_H2p, nH, nH)                  # k_dr_rev nH²
+    R_drr = k_dr * _scx(eqk.lnK_H - eqk.lnK_H2p, nH_mol, nH_mol)          # k_dr_rev nH²
 
     # Solve 2×2 algebraic steady state for (nHm, nH2p)
-    nH1_eff = eqk.f1_H * nH   # the Milne attachment is from H(1s)
-    a11 = Γ_hm_eff + k_ad * nH + k_mn * nHp + k_ed * ne + k_h2p * nHp + (include_D ? k56 * d.nD : zero(S))
+    nH1_eff = eqk.f1_H * nH_mol   # the Milne attachment is from H(1s)
+    a11 = Γ_hm_eff + k_ad * nH_mol + k_mn * nHp + k_ed * ne + k_h2p * nHp + (include_D ? k56 * nD_mol : zero(S))
     a12 = -k_h2p_rev * ne
     R_da   = k_ad * _scx(eqk.lnK_H2 - eqk.lnK_Hm, nH2, ne)                 # k_da nH2 ne
-    R_mnr  = k_mn * _scx(eqk.lnK_H - eqk.lnK_Hm, nH, nH)                   # k_mn_rev nH²
+    R_mnr  = k_mn * _scx(eqk.lnK_H - eqk.lnK_Hm, nH_mol, nH_mol)           # k_mn_rev nH²
     R_att  = _scx(-eqk.lnK_Hm1_noexp, acc_att * nH1_eff, ne)               # k_att nH1 ne
     b1  = R_att + R_edr + R_da + R_mnr + (include_D ? k56 * k56_revden : zero(S))
     a21 = -k_h2p * nHp
-    a22 = Γ_h2p_eff + k_ct * nH + k_dr * ne + k_h2p_rev * ne
-    b2  = k_ra * nH * nHp + R_ctr + R_drr
+    a22 = Γ_h2p_eff + k_ct * nH_mol + k_dr * ne + k_h2p_rev * ne
+    b2  = k_ra * nH_mol * nHp + R_ctr + R_drr
     if stage !== nothing
         rate = inv(stage.dt)
         isfinite(rate) && rate > 0 || throw(ArgumentError("Invalid molecular stage duration"))
@@ -1049,10 +1109,10 @@ end
         end
     end
 
-    R_H2_Hm  = k_ad * nHm * nH - R_da
-    R_H2_H2p = k_ct * nH2p * nH - R_ctr
+    R_H2_Hm  = k_ad * nHm * nH_mol - R_da
+    R_H2_H2p = k_ct * nH2p * nH_mol - R_ctr
 
-    (; nHm, nH2p, Γ_hm_eff, R_H2_Hm, R_H2_H2p,
+    (; nHm, nH2p, Γ_hm_eff, Γ_he1_E, Γ_he1_B, R_H2_Hm, R_H2_H2p,
        Btot, lnK_HD_noexp, lnK_HD, k56, k56_revden, R_da, R_ctr)
 end
 
@@ -1068,8 +1128,8 @@ end
     t6_sq      = (T * 1.0e-6)^2
     mol_t_gate = pval(t6_sq) > 30.0 ? zero(S) : exp(-25.0 * t6_sq)
     nH_saha    = _scx(-eqk.lnK_H, nHp, ne)
-    nH_mol_lim = 1.0e6 * nH_saha + 1.0e3 * nH_tot * mol_t_gate
-    nH_mol     = _smooth_min4(nH, nH_mol_lim)
+    nH_mol_lim = 8.0 * nH_saha + 1.0e3 * nH_tot * mol_t_gate
+    nH_mol     = _smooth_min32(nH, nH_mol_lim)
 
     k4 = k4_pss(T)
     R_3b_neu = k4 * nH + (0.125 * k4) * nH2 + k32_ga08(T) * nHe
@@ -1113,11 +1173,11 @@ end
     ng = (pt === nothing || isempty(E_g)) ? 0 : pt.ng
     kT = K_BOLTZ * T
     nD_saha    = _scx(-eqk.lnK_H, nDp, ne)
-    nD_mol_lim = 1.0e6 * nD_saha + 1.0e3 * nD_tot * mol_t_gate
-    nD_mol     = _smooth_min4(nD, nD_mol_lim)
+    nD_mol_lim = 8.0 * nD_saha + 1.0e3 * nD_tot * mol_t_gate
+    nD_mol     = _smooth_min32(nD, nD_mol_lim)
     R_cx = hd_k50(T) * nD * nHp - hd_k51(T) * nDp * nH
-    R_fr, R_nx = _hd_exchange(T, nD, nDp, nHD, nH, nHp, nH2)
-    R_hd_hm = k56 * (nD * nHm - k56_revden)
+    R_fr, R_nx = _hd_exchange(T, nD_mol, nDp, nHD, nH_mol, nHp, nH2)
+    R_hd_hm = k56 * (nD_mol * nHm - k56_revden)
     R_D_ion = S_eff_H * nD - α_eff_ne_H * nDp
     R_HD_3b = R_3b_neu * (nH_mol * nD_mol - _xexp(lnK_HD, nHD))
     R_HD_lw = zero(S)
@@ -1127,7 +1187,8 @@ end
         bs_lw  = planck_frac_scaled(xlo_lw, xhi_lw)
         R_HD_lw = c_lw_eff * ((Btot * bs_lw) * _scx(-lnK_HD_noexp - (pt.lo_ev[pt.g_lw] * EV_ERG - D0_HD_ERG) / kT, nH_mol, nD_mol) - E_g[pt.g_lw] * nHD)
     end
-    (; R_cx, R_fr, R_nx, dp=R_cx-R_fr+R_D_ion, hd=R_fr+R_nx+R_hd_hm+R_HD_3b+R_HD_lw)
+    (; R_cx, R_fr, R_nx, dp=R_cx-R_fr+R_D_ion, hd=R_fr+R_nx+R_hd_hm+R_HD_3b+R_HD_lw,
+       d=-(R_cx+R_D_ion+R_nx+R_hd_hm+R_HD_3b+R_HD_lw))
 end
 
 """
@@ -1208,7 +1269,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         dlnZ_Hep = lnZ_atom(HEII_DATA, T, nc_cr, α3_He) - eqk.lnZHep_id
         dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
         dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
-        dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc_cr * α3_He * HEII_DATA[1][3]
+        dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - _he1_ion_ub_shift(nc_cr * α3_He * HEII_DATA[1][3])
         edges_cr = ng > 0 ? pt.edges_ev : Float64[]
         cr_used = solve_cr_triplet(T, ne, nH, nHp, nHe, nHep, nHepp,
                                    E_g, ng, edges_cr;
@@ -1238,8 +1299,46 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
         α_1_He2    = cr_used.He2.α_tot
     end
 
-    dx_Hep  = pval(nHe_tot) > 1.0e-260 ? (R_He1 - R_He2) / nHe_tot : zero(S)
+    # Smooth C∞ sub-ULP simplex filter on He⁰ ⇌ He⁺ when BOTH `xHe = 1 - xHep - xHepp` AND the true
+    # QSS neutral fraction `xHe_eq` lie inside the IEEE-754 Float64 mantissa-depletion tail (`≪ 10⁻¹⁰`):
+    # eliminates single-ULP (`1.11e-16`) quantization staircases on `xHep` in EUV-irradiated cavities and
+    # `T ≳ 10⁸ K` fully ionized cores while remaining bit-identical (`w_He1 === 1.0`) for all `max(xHe, xHe_eq) ≥ 10⁻³`.
+    u2_he_cr   = nc_cr * (par.α_ub_He^3 * HEII_DATA[1][3])
+    lnK_He1_cr = eqk.lnK_He1 + (u2_he_cr - _he1_ion_ub_shift(u2_he_cr))
+    xHe_saha   = if pval(ne_pos_cr) > 0.0 && pval(xHep) > 0.0
+        s_he1 = -lnK_He1_cr + _safe_log_pos(ne_pos_cr) + _safe_log_pos(xHep)
+        if pval(s_he1) <= 0.0
+            r_he1_s = _scx(-lnK_He1_cr, ne_pos_cr, xHep)
+            r_he1_s / (one(S) + r_he1_s)
+        else
+            inv_r_he1 = pval(s_he1) > 740.0 ? zero(S) : exp(-s_he1)
+            one(S) / (one(S) + inv_r_he1)
+        end
+    else
+        zero(S)
+    end
+    xHe_eq_hi  = if ng > 0
+        α_he1_sp = 2.0e-10 / sqrt(max(T, one(S))) + 2.0e-13
+        r_he1_r  = (α_he1_sp * ne_pos_cr * xHep + ions.Γ_he1_B * xHe_saha) / (ions.Γ_he1_E + 1.0e-30)
+        xHe_rad  = _ratio_to_frac(r_he1_r)
+        _smooth_min32(xHe_saha, xHe_rad)
+    else
+        xHe_saha
+    end
+    xHe_c     = one(S) - xHep - xHepp
+    xHe_pos   = pval(xHe_c) > 0.0 ? xHe_c : zero(S)
+    xHe_a2    = xHe_pos * xHe_pos + xHe_eq_hi * xHe_eq_hi
+    w_He1     = if pval(xHe_a2) >= 1.0e-6
+        one(S)
+    else
+        xHe_a4 = xHe_a2 * xHe_a2
+        xHe_a4 / (xHe_a4 + 1.0e-40)
+    end
+    R_He1_eff = w_He1 * R_He1
+
+    dx_Hep  = pval(nHe_tot) > 1.0e-260 ? (R_He1_eff - R_He2) / nHe_tot : zero(S)
     dx_Hepp = pval(nHe_tot) > 1.0e-260 ? R_He2 / nHe_tot : zero(S)
+    dx_He   = pval(nHe_tot) > 1.0e-260 ? (-R_He1_eff / nHe_tot) : zero(S)
 
     # 8. Optional Deuterium (D⁺, HD) with exact reciprocal H⁺/H₂/H nucleon conservation
     R_cx  = zero(S)
@@ -1247,6 +1346,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     R_nx  = zero(S)
     dx_Dp = zero(S)
     dx_HD = zero(S)
+    dx_D  = zero(S)
     if include_D
         nD_tot = d.nD_tot
         if pval(nD_tot) > 1.0e-80
@@ -1255,6 +1355,7 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
             (; R_cx, R_fr, R_nx) = rates
             dx_Dp = rates.dp / nD_tot
             dx_HD = rates.hd / nD_tot
+            dx_D  = rates.d  / nD_tot
         else
             reverse = _scx(ions.lnK_HD - eqk.lnK_Hm, xHD, ne)
             rates = _deuterium_rates(T, d.xD, xDp, xHD, one(nD_tot), reverse,
@@ -1264,18 +1365,21 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
             R_nx = nD_tot * rates.R_nx
             dx_Dp = rates.dp
             dx_HD = rates.hd
+            dx_D  = rates.d
         end
     end
 
-    # Assemble H⁺ and H₂ rates including exact reciprocal D/HD exchange terms (-R_cx + R_fr, -R_fr - R_nx)
+    # Assemble H⁺, H₂, and cancellation-free neutral H rates including exact reciprocal D/HD exchange terms
     dx_Hp = pval(nH_tot) > 1.0e-100 ? (R_Hp_tot - R_cx + R_fr) / nH_tot : (S_eff_H * d.xH - α_eff_ne_H * xHp)
     dx_H2 = pval(nH_tot) > 1.0e-100 ? (2.0 / nH_tot) * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw - R_fr - R_nx) : zero(S)
+    dx_H  = pval(nH_tot) > 1.0e-100 ? -(R_Hp_tot - R_cx - R_fr + 2.0 * (R_H2_Hm + R_H2_H2p + R_H2_3b + R_H2_lw - R_nx)) / nH_tot :
+                                      -(S_eff_H * d.xH - α_eff_ne_H * xHp)
 
     if h2_sources !== nothing
         h2_sources[] = (;hm=R_H2_Hm,ion=R_H2_H2p,neutral=R_H2_3b_neu,
                         electron=R_H2_e,lw=R_H2_lw,hd=-R_fr-R_nx)
     end
-    return (; dx_Hp, dx_H2, dx_Hep, dx_Hepp, dx_Dp, dx_HD,
+    return (; dx_Hp, dx_H2, dx_H, dx_Hep, dx_Hepp, dx_He, dx_Dp, dx_HD, dx_D,
               nHm, nH2p, nLip,
               Γ_h1, Γ_he1, Γ_he2, Γ_hm = Γ_hm_eff,
               α_1_H, α_1_He1, α_1_He2,
@@ -1373,6 +1477,6 @@ export D_OVER_H, LI_OVER_H, CHI_LI_ERG, I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD,
        k4_pss, k32_ga08,
        hd_k50, hd_k51, hd_k52, hd_k53, hd_k54, hd_k55, hd_k56, hd_lte, hd_low,
        unpack_species_softmax, species_densities, primordial_rhs, hd_cooling,
-       init_x_chem_lte!
+       init_x_chem_lte!, _he1_ion_ub_shift
 
 end # module PrimordialNet

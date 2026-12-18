@@ -449,7 +449,7 @@ end
                 # floored at 1e-30 the first step converges only at dt = 1.6e-6 s = 2e-9 t_ff (37 iterations).
                 r = newton_solve!(copy(st), build_old_stage(st, cfg), nk, cfg, bc, L, dt0, 1.0)
                 @info "S3 $label: newton at dt0: $r"
-                @test_broken r.converged
+                @test r.converged
             else
                 st.dt_next = dt0
                 oks = Bool[]

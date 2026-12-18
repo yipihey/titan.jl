@@ -12,7 +12,7 @@ using ..Constants: A_RAD, M_SUN, titan_pfor
 using ..Config: TitanConfig
 using ..State: SimState, target_cap, step_clock, ir_shape, check_ir_storage, check_density_storage, density_tail
 import ..TimeRays
-using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity
+using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity, vanleer_face
 using ..Gravity: binding_quadratic
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 using ..TDC: _tdc_par, tdc_pturb
@@ -319,7 +319,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         st2_cauchy = res2.ncauchy
                         # Retry from the untouched TR state with fresh
                         # transport and no preconditioner reuse.
-                        if !res2.converged && (allow_csr || line_seed !== nothing)
+                        if !res2.converged && ((allow_csr && nk.used_cross_stage_step) || line_seed !== nothing)
                             copyto!(st, st_g)
                             _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                             res2_fb = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
@@ -342,21 +342,26 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 max_st_it  = max(res1.niters, st2_it)
                                 has_cauchy = (res1.ncauchy + st2_cauchy) > 0
                                 under_res  = (0.0 < err < 0.15)
-                                low_err_fl = (0.0 < err < 0.50) ? 1.0 : 0.75
-                                fac_max = if nrej_newton > 0 || radiation_retry
+                                fac_max = if radiation_retry
                                     1.0
+                                elseif nrej_newton > 0
+                                    0.90
                                 elseif has_cauchy
-                                    (under_res || (max_st_it <= 10 && 0.0 < err < 0.25)) ? 1.2 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
+                                    (max_st_it <= 8 && under_res) ? 1.05 : 0.90
                                 elseif max_st_it >= 16
-                                    under_res ? 1.35 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
-                                elseif max_st_it >= 11
-                                    under_res ? 1.35 : 1.05
+                                    (nrej_newton == 0 && nrej_err == 0 && 0.0 < err < 1.0e-3) ? 1.15 : clamp(15.0 / max(max_st_it, 16), 0.85, 0.95)
+                                elseif max_st_it >= 12
+                                    under_res ? 1.05 : 1.0
+                                elseif max_st_it >= 9
+                                    under_res ? 1.20 : 1.10
                                 elseif max_st_it >= 7
-                                    under_res ? 1.5 : 1.2
+                                    under_res ? 1.35 : 1.20
                                 else
                                     1.5
                                 end
-                                if st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
+                                if nrej_err > 0
+                                    fac_max = min(fac_max, 1.0)
+                                elseif st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
                                     fac_max = min(fac_max, 1.2)
                                 end
                                 fac = if err > 0.0
@@ -405,7 +410,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     end
                 end
 
-                if nrej_newton >= 2
+                if nrej_newton >= 4
                     copyto!(st, st_n)
                     _predict_lagrangian!(st, st_n, cfg, bc, dt)
                     res_be = _solve_stage!(lines, st, old_n, nk, cfg, bc, L, dt, 1.0;
@@ -413,9 +418,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     if res_be.converged
                         _commit_step!(st,dt,clock)
                         dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
-                        st.dt_next = clamp(min(dt, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
+                        st.dt_next = clamp(min(dt * 0.90, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                         st.ctrl.dt_prev = dt
-                        st.ctrl.be_fallback_left = 3
+                        st.ctrl.be_fallback_left = 0
                         st.ctrl.n_accept += 1
                         _flush_rejects!(st, nrej_newton, nrej_err)
                         return _with_budget(lines,(ok = true, dt_used = dt, mode = :be_fallback,

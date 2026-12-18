@@ -40,11 +40,13 @@ using Titan.NewtonKrylov: NKWorkspace, _row_weights, _apply_active_floor_project
         end
     end
     # A steep rising profile on a mesh expanding outwards. For
-    # inward velocity the old slope gives a negative face abundance.
+    # inward velocity the legacy 4-arg centre-spaced slope gives a negative face abundance,
+    # whereas both `graded_face` and face-monotone 5-arg `vanleer_face` remain bounded in `(q[1], q[2])`.
     r = [0.,1.,3.,7.]
     rc = [0.5,2.,5.]
     q = [1.e-18,1.e-7,7.e-6]
-    @test vanleer_face(q,r,rc,-1.,2,3)<0
+    @test q[2] - Titan.MeshMotion.vanleer_slope(q,rc,2,3)*(rc[2]-r[2]) < 0
+    @test q[1] < vanleer_face(q,r,rc,-1.,2,3) < q[2]
     @test q[1]<graded_face(q,r,rc,-1.,2,3)<q[2]
     @test graded_face(reverse(q),-reverse(r),-reverse(rc),1.,3,3)==graded_face(q,r,rc,-1.,2,3)
 end

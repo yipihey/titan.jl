@@ -38,6 +38,10 @@ Base.@kwdef struct TDCPar{T<:Real}
     α_t::T = 0.01
     α_D::T = 1.0
     α_m::T = 0.0
+    # Proudman (1952, Proc. R. Soc. A 214, 119, Eq. 4.16) isotropic Gaussian quadrupole acoustic/shock
+    # dissipation α_P = 13.5 converted from 1D longitudinal RMS Mach number u'/c_{s,gas} (with Titan's
+    # Kuhfuß e_turb = w² ⟹ u'² = (2/3) w², and c_{s,gas}² = (5/3) P_gas/ρ) to (w, c_{T,gas}² = P_gas/ρ).
+    α_lp::T = 0.5 * 13.5 * (2.0 / 3.0)^1.5 * (2.0 / 5.0)^3
 end
 
 # Standalone kernel defaults retain the historical diffusion coefficient.
@@ -106,11 +110,30 @@ end
 @inline _loss(w,a,U) = 2.0 * U * w / a
 @inline _contrast(w,a,U,sup) = sup - _loss(w,a,U)
 
-@inline tdc_local(w, a, U, sup, ℓ, par::TDCPar) =
-    (par.A_s * a * a * _contrast(w,a,U,sup) - par.A_d * w * w) / ℓ
+@inline function tdc_local(w, a, U, sup, ℓ, par::TDCPar, inv_cs2 = zero(w))
+    w2   = w * w
+    m2   = w2 * inv_cs2
+    drag = par.A_d * w2 * (1.0 + par.α_lp * (m2 * m2 * m2))
+    return (par.A_s * a * a * _contrast(w,a,U,sup) - drag) / ℓ
+end
 
-@inline tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par::TDCPar) =
-    par.A_c * ρ * c_P * T * w * (ℓ / (2.0 * H_P)) * _contrast(w,a,U,sup)
+"""
+    tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par)
+
+Time-dependent convective enthalpy flux using the parcel thermal-balance temperature excess
+`Δ∇(w) = (A_d w / (A_d w + 2 A_s U a)) sup` (Wuchterl & Feuchtinger 1998, A&A 340, 419, Eq. 12;
+Paxton et al. 2018, ApJS 234, 34, Eq. 12–13): C¹ smooth across `w = 0`, algebraically identical to
+steady-state MLT (`sup - 2 U w / a`) at `tdc_local == 0`, and bounded by radiative eddy damping
+(`∝ 1/U`) out of equilibrium (`U ≫ 1`).
+"""
+@inline function tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par::TDCPar)
+    z = zero(w * a * U * sup * ℓ * ρ * c_P * T * H_P)
+    pval(w) <= 0.0 && return z
+    den = par.A_d * w + 2.0 * par.A_s * U * a
+    pval(den) <= 0.0 && return z
+    w_eff = (par.A_d * w * w) / den
+    return par.A_c * ρ * c_P * T * (ℓ / (2.0 * H_P)) * w_eff * sup
+end
 
 """Separate the two terms in the linear contrast on an active interior face.
 
@@ -160,14 +183,18 @@ struct TDCGeom{Vr,VA,Vm,Vmo,Vdm,VdV}
     dVdt::VdV   # zone volume rate of change (A_{k+1} u_{k+1} - A_k u_k) (nz)
 end
 
-struct TDCBack{Va,VU,Vsup,Vell,Vrho,Vellz}
-    a::Va       # interface (nz + 1)
-    U::VU       # interface (nz + 1)
-    sup::Vsup   # interface (nz + 1)
-    ell::Vell   # interface (nz + 1)
-    rhoz::Vrho  # zone (nz)
-    ellz::Vellz # zone (nz)
+struct TDCBack{Va,VU,Vsup,Vell,Vrho,Vellz,Vics2}
+    a::Va          # interface (nz + 1)
+    U::VU          # interface (nz + 1)
+    sup::Vsup      # interface (nz + 1)
+    ell::Vell      # interface (nz + 1)
+    rhoz::Vrho     # zone (nz)
+    ellz::Vellz    # zone (nz)
+    inv_cs2::Vics2 # interface ρ_j / P_{gas,j} = 1 / c_{T,gas}² (nz + 1)
 end
+
+TDCBack(a, U, sup, ell, rhoz, ellz) =
+    TDCBack(a, U, sup, ell, rhoz, ellz, zeros(eltype(a), length(a)))
 
 """
 Upwinded face value of `w` at zone centre `k` between interfaces `k` (`wlo`) and `k+1` (`whi`).
@@ -218,7 +245,7 @@ function tdc_F!(F, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar; cen:
         Hh = _diffusion_factor(k, wθ, G, B, par)
         dif = (wθ[k+1]*Hh - wθ[k-1]*Hl) / mθ
         Hl = Hh
-        F[k] = adv - dt * dif - dt * tdc_local(wθ[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par)
+        F[k] = adv - dt * dif - dt * tdc_local(wθ[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par, B.inv_cs2[k])
     end
     return F
 end

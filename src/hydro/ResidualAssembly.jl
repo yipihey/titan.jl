@@ -615,18 +615,18 @@ end
         dm_z[k] = 0.5 * (dmdt[k] + dmdt[k + 1])
         if value(dm_z[k]) >= 0.0
             if k > 1
-                dm_u = (uθ[k] - uθ[k - 1]) / (rθ[k] - rθ[k - 1])
-                dp_u = (uθ[k + 1] - uθ[k]) / (rθ[k + 1] - rθ[k])
-                su = value(dm_u) * value(dp_u) > 0.0 ? (2.0 * dm_u * dp_u / (dm_u + dp_u)) : zero(dm_u)
+                gl_u = 2.0 * (uθ[k] - uθ[k - 1]) / (rθ[k] - rθ[k - 1])
+                gr_u = (uθ[k + 1] - uθ[k]) / (rcθ[k] - rθ[k])
+                su = value(gl_u) * value(gr_u) > 0.0 ? (gl_u * gr_u / (gl_u + gr_u)) : zero(gl_u)
                 u_z[k] = uθ[k] + su * (rcθ[k] - rθ[k])
             else
                 u_z[k] = uθ[k]
             end
         else
             if k < nz
-                dm_u = (uθ[k + 1] - uθ[k]) / (rθ[k + 1] - rθ[k])
-                dp_u = (uθ[k + 2] - uθ[k + 1]) / (rθ[k + 2] - rθ[k + 1])
-                su = value(dm_u) * value(dp_u) > 0.0 ? (2.0 * dm_u * dp_u / (dm_u + dp_u)) : zero(dm_u)
+                gl_u = (uθ[k + 1] - uθ[k]) / (rθ[k + 1] - rcθ[k])
+                gr_u = 2.0 * (uθ[k + 2] - uθ[k + 1]) / (rθ[k + 2] - rθ[k + 1])
+                su = value(gl_u) * value(gr_u) > 0.0 ? (gl_u * gr_u / (gl_u + gr_u)) : zero(gl_u)
                 u_z[k] = uθ[k + 1] - su * (rθ[k + 1] - rcθ[k])
             else
                 u_z[k] = uθ[k + 1]

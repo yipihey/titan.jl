@@ -121,7 +121,23 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                 fmask[i] && (Z[i, k] = 0.0)
             end
         end
+        if row_mer !== nothing
+            res_flr = 0.05 * rtol * β
+            @inbounds for i in 1:n
+                zik = Z[i, k]
+                w_eff_i = ω[i] * max(row_mer[i], 1.0e-300)
+                if (((!isfinite(zik) || abs(zik) > 1.0e100) && w_eff_i <= 1.0e-50) ||
+                    (nk.R0[i] >= 0.0 && (!isfinite(zik) || abs(zik) > 1.0e11) && w_eff_i <= 1.0e-12)) &&
+                   (ω[i] * abs(nk.R0[i]) <= res_flr)
+                    Z[i, k] = 0.0
+                end
+            end
+        end
         if !all(isfinite, view(Z, :, k))
+            if k >= 2
+                k_used = k - 1
+                break
+            end
             fill!(δ, 0.0)
             return (ok = false, iters = k, relres = Inf)
         end
@@ -129,6 +145,14 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         # Exact matrix-vector product w = J * z_k (lresp_mode = 3 skips nested-Dual dJ in strictly inactive w=0, F_tdc>0 zones)
         jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ;
                u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, nk)
+        if !all(isfinite, w)
+            if k >= 2
+                k_used = k - 1
+                break
+            end
+            fill!(δ, 0.0)
+            return (ok = false, iters = k, relres = Inf)
+        end
 
         # Modified Gram-Schmidt in the ω-inner product (2 passes for numerical orthogonality)
         fill!(view(H, 1:(k + 1), k), 0.0)

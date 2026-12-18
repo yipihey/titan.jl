@@ -52,16 +52,25 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 end
             end
             # Symmetric tenuous-shell mass weighting for `< 0.2% M_hs` deeply optically thick ionized subsurface
-            # stellar layers (`ρ Δr >= 8 g cm⁻²`, `T >= 9500 K`) of massive stars (`M_hs >= 10 M_☉`), preventing
-            # 10⁻⁵ M_* super-Eddington He II subsurface pulsations from collapsing global KH/nuclear timesteps while
-            # keeping photospheres, H II ionization fronts (`ρ Δr < 8`), and envelopes at full weight `1.0`.
+            # stellar layers (exterior ionized column `Σ_{m≥k} ρ_m Δr_m >= 8 g cm⁻²` across contiguous `T >= 9500 K`)
+            # of massive stars (`M_hs >= 10 M_☉`), preventing 10⁻⁵ M_* super-Eddington He II subsurface cavity
+            # pulsations from collapsing global KH/nuclear timesteps while keeping photospheres, H II ionization fronts,
+            # and outer envelopes at full weight `1.0`.
             if M_hs >= 10.0 * M_SUN
-                k_opt = 0
+                k_ion = 0
                 @inbounds for k in 1:nz
-                    drk = max(st_1.r[k + 1] - st_1.r[k], 0.0)
-                    if st_1.T[k] >= 9500.0 && st_1.rho[k] * drk >= 8.0
-                        k_opt = k
+                    if st_1.T[k] >= 9500.0
+                        k_ion = k
                     else
+                        break
+                    end
+                end
+                k_opt = 0
+                col_ext = 0.0
+                @inbounds for k in k_ion:-1:1
+                    col_ext += st_1.rho[k] * max(st_1.r[k + 1] - st_1.r[k], 0.0)
+                    if col_ext >= 8.0
+                        k_opt = k
                         break
                     end
                 end
@@ -70,8 +79,22 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                     m_sub_ref = 2.0e-3 * M_hs
                     @inbounds for k in 1:k_opt
                         dm_ext = max(M_opt - st_1.m[k], 0.0)
+                        dm_loc = max(st_1.m[k + 1] - st_1.m[k], 0.0)
                         if dm_ext < m_sub_ref
-                            w_core[k] = min(w_core[k], clamp(sqrt(dm_ext / m_sub_ref), 0.05, 1.0))
+                            w_sub = clamp(sqrt(min(dm_ext, 4.0 * dm_loc) / m_sub_ref), 0.02, 1.0)
+                            w_core[k] = min(w_core[k], w_sub)
+                        end
+                    end
+                    # Smooth mass-weighting on `< 10⁻⁷ M_hs` optically thin evacuated circumstellar vacuum gap zones
+                    # outside `k_opt` so `< 10⁻⁹ M_☉` cavity wisps do not throttle main-sequence nuclear burning steps,
+                    # while keeping full `1.0` weight on H II shells, accretion envelopes, and all `Y_nuc` rows.
+                    m_cav_ref = 1.0e-7 * M_hs
+                    @inbounds for k in (k_opt + 1):nz
+                        dm_loc = max(st_1.m[k + 1] - st_1.m[k], 0.0)
+                        dr_loc = max(st_1.r[k + 1] - st_1.r[k], 0.0)
+                        if dm_loc < m_cav_ref && st_1.rho[k] * dr_loc < 1.0e-1
+                            w_cav = clamp(sqrt(dm_loc / m_cav_ref), 0.05, 1.0)
+                            w_core[k] = min(w_core[k], w_cav)
                         end
                     end
                 end
@@ -145,7 +168,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
     @inbounds for j in 2:nz
         cs_j = max(cs_z[j - 1], cs_z[j])
         usc = max(abs(st_1.u[j]), abs(st_g.u[j]), abs(st_n.u[j]), cs_j, 1e-10)
-        wc_f = max(w_core[j - 1], w_core[j])
+        wc_f = min(w_core[j - 1], w_core[j]) == 1.0 ? max(w_core[j - 1], w_core[j]) : 0.5 * (w_core[j - 1] + w_core[j])
         e_u = wc_f * fac * abs((st_1.u[j] - st_g.u[j]) * inv_1g -
                                (st_g.u[j] - st_n.u[j]) * inv_g) / (rtol * usc)
         emax = max(emax, e_u)

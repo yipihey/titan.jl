@@ -1,11 +1,14 @@
 """Compute zone thermodynamic derivatives `(Γ₁, δ, c_P, P_tot, c_s)` directly from the EXACT
 SAME `eval_eos` call as the value path (zero duplicate EOS dispatch!)."""
 function _zone_conv_thermo(rho, Tgas, cfg::TitanConfig, Yk, lte_tab::Union{Nothing,LTETable}, lrad::Bool;
-                           nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing)
+                           nuc_pre::Union{Nothing,EosLteNucPrecomp} = nothing,
+                           rad_wt::Real = 1.0)
     e, p, de_dρ, de_dT, dP_dρ, dP_dT = _eval_eos_up_derivs(rho, Tgas, cfg, Yk, lte_tab; nuc_pre)
-    P_tot = lrad ? (p + A_RAD * Tgas^4 / 3.0) : p
-    PT    = lrad ? (dP_dT + (4.0 / 3.0) * A_RAD * Tgas^3) : dP_dT
-    eT    = lrad ? (de_dT + 4.0 * A_RAD * Tgas^3 / rho) : de_dT
+    TR    = promote_type(typeof(rho), typeof(Tgas), typeof(rad_wt))
+    rw    = lrad ? convert(TR, rad_wt) : zero(TR)
+    P_tot = lrad ? (p + rw * (A_RAD * Tgas^4 / 3.0)) : p
+    PT    = lrad ? (dP_dT + rw * ((4.0 / 3.0) * A_RAD * Tgas^3)) : dP_dT
+    eT    = lrad ? (de_dT + rw * (4.0 * A_RAD * Tgas^3 / rho)) : de_dT
     χρ  = rho * dP_dρ / P_tot
     χT  = Tgas * PT / P_tot
     δ   = χT / χρ
@@ -236,12 +239,12 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
                              cr_trip = crt, straight_through = true)
         @inbounds begin
             out[1] = p_z; out[2] = u_z
-            out[3] = (fm & 1) != 0 ? (-rhs.dx_Hp - rhs.dx_H2) : rhs.dx_Hp
+            out[3] = (fm & 1) != 0 ? rhs.dx_H  : rhs.dx_Hp
             out[4] = rhs.dx_H2
             out[5] = rhs.dx_Hep
-            out[6] = (fm & 2) != 0 ? (-rhs.dx_Hep - rhs.dx_Hepp) : rhs.dx_Hepp
+            out[6] = (fm & 2) != 0 ? rhs.dx_He : rhs.dx_Hepp
             if fl.inc_D
-                out[7] = (fm & 4) != 0 ? (-rhs.dx_Dp - rhs.dx_HD) : rhs.dx_Dp
+                out[7] = (fm & 4) != 0 ? rhs.dx_D : rhs.dx_Dp
                 out[8] = rhs.dx_HD
             end
         end
@@ -260,12 +263,12 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     @inbounds begin
         out[1] = p_z
         out[2] = u_z
-        out[3] = (fm & 1) != 0 ? (-rhs.dx_Hp - rhs.dx_H2) : rhs.dx_Hp
+        out[3] = (fm & 1) != 0 ? rhs.dx_H  : rhs.dx_Hp
         out[4] = rhs.dx_H2
         out[5] = rhs.dx_Hep
-        out[6] = (fm & 2) != 0 ? (-rhs.dx_Hep - rhs.dx_Hepp) : rhs.dx_Hepp
+        out[6] = (fm & 2) != 0 ? rhs.dx_He : rhs.dx_Hepp
         if fl.inc_D
-            out[7] = (fm & 4) != 0 ? (-rhs.dx_Dp - rhs.dx_HD) : rhs.dx_Dp
+            out[7] = (fm & 4) != 0 ? rhs.dx_D : rhs.dx_Dp
             out[8] = rhs.dx_HD
         end
     end
@@ -323,12 +326,12 @@ function (fl::_LRespLocalDynY)(z::AbstractVector{S}) where {S}
     end
     @inbounds begin
         out[1] = p_z; out[2] = u_z
-        out[3] = (fm & 1) != 0 ? (-rhs.dx_Hp - rhs.dx_H2) : rhs.dx_Hp
+        out[3] = (fm & 1) != 0 ? rhs.dx_H  : rhs.dx_Hp
         out[4] = rhs.dx_H2
         out[5] = rhs.dx_Hep
-        out[6] = (fm & 2) != 0 ? (-rhs.dx_Hep - rhs.dx_Hepp) : rhs.dx_Hepp
+        out[6] = (fm & 2) != 0 ? rhs.dx_He : rhs.dx_Hepp
         if fl.inc_D
-            out[7] = (fm & 4) != 0 ? (-rhs.dx_Dp - rhs.dx_HD) : rhs.dx_Dp
+            out[7] = (fm & 4) != 0 ? rhs.dx_D : rhs.dx_Dp
             out[8] = rhs.dx_HD
         end
     end
@@ -418,7 +421,8 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                                       Y_nuc::Union{Nothing,AbstractVector} = nothing,
                                       entry::Union{Nothing,LRespEntry} = nothing,
                                       freeze_nonlocal::Bool = false,
-                                      lresp_mode::Int = 0) where {T<:Real}
+                                      lresp_mode::Int = 0,
+                                      rad_wt::T = (lrad ? one(T) : zero(T))) where {T<:Real}
     dr_k   = r_hi - r_lo
     f_local, ins, ex = _lresp_setup(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
                                     dr_k, cfg, ng, ns, lrad, Y_nuc)
@@ -502,7 +506,7 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                           first_order_only = (lresp_mode == 1),
                           directional_only = (lresp_mode == 2))
     end
-    th_fr  = lresp_frozen(d_lr; include_rad = lrad)
+    th_fr  = lresp_frozen(d_lr; include_rad = lrad, rad_wt)
     P_tot  = th_fr.P
     cs_fr  = _sqrt_nn(th_fr.gam1 * P_tot / rho)
 
@@ -522,15 +526,22 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
         (pval(w_c) >= 0.0 ? w_c : -w_c)
     ω_k    = w_eff / ell_k
 
-    th = lresp(d_lr, ω_k; include_rad = lrad)
-    cs = _sqrt_nn(th.gam1 * th.P / rho)
-    return (th.gam1, th.del, th.cp, th.P, cs)
+    th = lresp(d_lr, ω_k; include_rad = lrad, rad_wt)
+    # Smooth C∞ thermodynamic-stability floors on parcel adiabatic index Γ₁ > 0.8 and expansion index δ > 1e-4:
+    # < 5e-9 perturbation for Γ₁ ≥ 4/3 and < 2.5e-13 for δ ≥ 0.5, preventing non-causal Γ₁ ≤ 0 / δ ≤ 0 poles on
+    # transient out-of-equilibrium non-LTE shock/ionization trial iterates.
+    dg1 = th.gam1 - 0.8
+    gam1_pos = 0.8 + 0.5 * (dg1 + sqrt(dg1 * dg1 + 1.0e-8))
+    ddl = th.del - 1.0e-4
+    del_pos = 1.0e-4 + 0.5 * (ddl + sqrt(ddl * ddl + 1.0e-12))
+    cs = _sqrt_nn(gam1_pos * th.P / rho)
+    return (gam1_pos, del_pos, th.cp, th.P, cs)
 end
 
 function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                      rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
                                      N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
-                                     r_lo::T, r_hi::T, m_c::T, w_c::T,
+                                     r_lo::T, r_hi::T, m_c::T, w_c::T, rad_wt::T,
                                      cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
                                      ext_halo::Union{Nothing,ExternalHalo},
                                      Y_nuc, entry, freeze_nonlocal::Bool,
@@ -546,7 +557,8 @@ function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
         _proj_dual(Dsub, N_out_He1_k, lanes), _proj_dual(Dsub, N_out_He2_k, lanes),
         _proj_dual(Dsub, r_lo, lanes), _proj_dual(Dsub, r_hi, lanes),
         _proj_dual(Dsub, m_c, lanes), _proj_dual(Dsub, w_c, lanes),
-        cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Y_s, entry, freeze_nonlocal, lresp_mode
+        cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Y_s, entry, freeze_nonlocal, lresp_mode,
+        rad_wt = _proj_dual(Dsub, rad_wt, lanes)
     )
     return (_scat_dual(T, g1s, inv_map), _scat_dual(T, dls, inv_map), _scat_dual(T, cps, inv_map),
             _scat_dual(T, Ps, inv_map), _scat_dual(T, css, inv_map))
@@ -560,10 +572,11 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                                  Y_nuc::Union{Nothing,AbstractVector} = nothing,
                                  entry::Union{Nothing,LRespEntry} = nothing,
                                  freeze_nonlocal::Bool = false,
-                                 lresp_mode::Int = 0) where {T<:Real}
+                                 lresp_mode::Int = 0,
+                                 rad_wt::T = (lrad ? one(T) : zero(T))) where {T<:Real}
     if (T <: ForwardDiff.Dual) && (ForwardDiff.valtype(T) === Float64) && (20 < ForwardDiff.npartials(T) <= 64)
         mask = _lane_mask(rho) | _lane_mask(Tgas) | _lane_mask(x_col) |
-               (lrad ? _lane_mask(E_col) : UInt64(0)) |
+               (lrad ? (_lane_mask(E_col) | _lane_mask(rad_wt)) : UInt64(0)) |
                _lane_mask(N_H2_k) | _lane_mask(N_out_H_k) | _lane_mask(N_out_He1_k) | _lane_mask(N_out_He2_k) |
                _lane_mask(r_lo) | _lane_mask(r_hi) | _lane_mask(m_c) | _lane_mask(w_c) |
                _lane_mask(Y_nuc)
@@ -574,7 +587,10 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
             _key_push!(ckey, N_out_H_k); _key_push!(ckey, N_out_He1_k); _key_push!(ckey, N_out_He2_k)
             _key_push!(ckey, r_lo); _key_push!(ckey, r_hi); _key_push!(ckey, m_c); _key_push!(ckey, w_c)
             _key_push!(ckey, x_col)
-            lrad && _key_push!(ckey, E_col)
+            if lrad
+                _key_push!(ckey, E_col)
+                _key_push!(ckey, rad_wt)
+            end
             _key_push!(ckey, Y_nuc)
             if entry !== nothing && entry.conv_owner === cfg && entry.conv_key == ckey
                 g1f, dlf, cpf, Pf, csf = entry.conv_val
@@ -587,7 +603,7 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                     Float64(pval(rho)), Float64(pval(Tgas)), xf, Ef,
                     Float64(pval(N_H2_k)), Float64(pval(N_out_H_k)), Float64(pval(N_out_He1_k)), Float64(pval(N_out_He2_k)),
                     Float64(pval(r_lo)), Float64(pval(r_hi)), Float64(pval(m_c)), Float64(pval(w_c)),
-                    cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yf, entry
+                    cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yf, entry, rad_wt = Float64(pval(rad_wt))
                 )
                 if entry !== nothing && isfinite(g1f) && isfinite(dlf) && isfinite(cpf) && isfinite(Pf) && isfinite(csf)
                     entry.conv_key = ckey_saved; entry.conv_owner = cfg; entry.conv_val = (g1f, dlf, cpf, Pf, csf)
@@ -601,24 +617,24 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
         elseif n_act <= 3
             return _zone_conv_thermo_lresp_sub(T, Val(3), mask, rho, Tgas, x_col, E_col,
                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
         elseif n_act <= 20
             return _zone_conv_thermo_lresp_sub(T, Val(20), mask, rho, Tgas, x_col, E_col,
                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
         else
             rem_mask = mask
             sub1 = _peel_submask(rem_mask, 20)
             rem_mask ⊻= sub1
             g1a, dla, cpa, Pa, csa = _zone_conv_thermo_lresp_sub(T, Val(20), sub1, rho, Tgas, x_col, E_col,
                                                                  N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                                                 r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                                                 r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
             while rem_mask != UInt64(0)
                 sub = _peel_submask(rem_mask, 20)
                 rem_mask ⊻= sub
                 g1b, dlb, cpb, Pb, csb = _zone_conv_thermo_lresp_sub(T, Val(20), sub, rho, Tgas, x_col, E_col,
                                                                      N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                                                     r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                                                     r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
                 g1a = _merge_dual_sub(g1a, g1b, sub)
                 dla = _merge_dual_sub(dla, dlb, sub)
                 cpa = _merge_dual_sub(cpa, cpb, sub)
@@ -629,7 +645,7 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
         end
     end
     return _zone_conv_thermo_lresp_core(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal, lresp_mode, rad_wt)
 end
 
 # ---- Active-lane Dual compression helpers (100% IEEE-754 bit-identical on 1st-order Dual{Tag,Float64,C}) ----
@@ -1048,6 +1064,7 @@ end
     Pambient_z = rws === nothing ? Vector{T}(undef, nz) : rws.Pambient_z
     cs_z   = rws === nothing ? Vector{T}(undef, nz) : rws.cs_z
     kap_z  = rws === nothing ? Vector{T}(undef, nz) : rws.kap_z
+    rad_wt_z = rws === nothing ? Vector{T}(undef, nz) : rws.ell_z
 
     can_skip_dJ = (lresp_mode == 3) && (cfg.convection.fb_eps == 0.0) &&
                   (lcache !== nothing && lcache.f_pos_valid && length(lcache.f_pos) == nb)
@@ -1055,6 +1072,52 @@ end
     titan_pfor(nz) do k
         w_ross = (lrad && ng > 1) ? _get_wross_buf(T, ng) : _get_wross_buf(T, 0)
         Yk = size(Yθ, 1) == NNUC_NS ? view(Yθ, :, k) : (has_nuc ? view(st.Y_nuc, :, k) : nothing)
+        if lrad
+            if ng == 1
+                kapR_k = chi_m[1, k]
+                kapR_z === nothing || (kapR_z[k] = pval(kapR_k))
+                kap_z[k] = lcond ? one(T) / (one(T) / kapR_k + inv_kappa_cond(kcond[k])) : kapR_k
+            else
+                # Exact multigroup Rosseland mean opacity across all ng groups (reduces to chi_m[1,k] for ng=1)
+                planck_dB_group_fracs!(w_ross, Tθ[k], ng, cfg.radiation.edges_ev)
+                inv_kR = zero(T)
+                w_sum  = zero(T)
+                for g in 1:ng
+                    inv_kR += w_ross[g] / chi_m[g, k]
+                    w_sum  += w_ross[g]
+                end
+                kapR_k = w_sum / inv_kR
+                # The blob's thermal diffusion (TDC) is a diffusion-limit quantity: it carries the photon AND the
+                # electron-conduction flux, 1/κ_tot = 1/κ_R,rad + 1/κ_cond (conduction is not in chi_m).
+                kapR_z === nothing || (kapR_z[k] = pval(kapR_k))
+                lcond && (inv_kR += w_sum * inv_kappa_cond(kcond[k]))
+                kap_z[k] = w_sum / inv_kR
+            end
+        else
+            χk, _, _ = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
+            kapR_k = χk
+            kap_z[k] = lcond ? one(T) / (one(T) / χk + inv_kappa_cond(kcond[k])) : χk
+        end
+        # Smooth C∞ optical-depth photon-trapping weight w_rad(τ) = τ² / (1 + τ²) across the parcel gas scale height
+        # H_{P,gas} (Spiegel 1957, ApJ 126, 202; Mihalas & Mihalas 1984 §97): photons free-stream out of optically thin
+        # displaced parcels (τ ≪ 1 => w_rad -> 0) and remain trapped inside optically thick interiors (τ ≫ 1 => w_rad -> 1).
+        m_ck = 0.5 * (mθ[k] + mθ[k + 1])
+        rad_wt_k = if lrad
+            rc_k  = rcθ[k]
+            m_gk  = ext_halo === nothing ? m_ck : (m_ck + halo_mass(ext_halo, rc_k))
+            g_gk  = grav_accel(rc_k, m_gk, dθ[k], pθ[k], eθ[k], cfg.hydro.gravity, sph)
+            hp_gk = if pval(g_gk) > 0.0
+                hp_raw = pθ[k] / (dθ[k] * g_gk)
+                sph ? (hp_raw * rc_k / (hp_raw + rc_k)) : hp_raw
+            else
+                rθ[k + 1] - rθ[k]
+            end
+            τ_rad_k = kapR_k * dθ[k] * hp_gk
+            τ2_k    = τ_rad_k * τ_rad_k
+            τ2_k / (one(T) + τ2_k)
+        else
+            zero(T)
+        end
         if lchem
             Ek = view(Eθ, :, k)
             NoH   = N_out_H   === nothing ? zero(T) : N_out_H[k]
@@ -1071,54 +1134,30 @@ end
             end
             g1k, dk, cpk, _, csk = _zone_conv_thermo_lresp(
                 dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
-                rθ[k], rθ[k + 1], 0.5 * (mθ[k] + mθ[k + 1]), 0.5 * (wθ[k] + wθ[k + 1]),
+                rθ[k], rθ[k + 1], m_ck, 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
                 entry = lcache === nothing ? nothing : lcache.entries[k], freeze_nonlocal, lresp_mode = mode_k,
+                rad_wt = rad_wt_k,
             )
         else
             pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]
-            g1k, dk, cpk, _, csk = _zone_conv_thermo(dθ[k], Tθ[k], cfg, Yk, lte_tab, lrad; nuc_pre = pre_k)
+            g1k, dk, cpk, _, csk = _zone_conv_thermo(dθ[k], Tθ[k], cfg, Yk, lte_tab, lrad; nuc_pre = pre_k, rad_wt = rad_wt_k)
         end
         gam1_z[k] = g1k
         del_z[k]  = dk
         cp_z[k]   = cpk
-        # The parcel response still includes equilibrium radiation in
-        # its heat capacity, derivatives and turnover frequency. The
-        # ambient gradient uses the actual stage pressures, excluding
-        # the turbulent stress that is evolved by this block.
-        Pambient_z[k] = lrad ? pθ[k] + first(_radiation_moments(f_edd, Eθ, k)) : pθ[k]
+        Pambient_z[k] = lrad ? first(_radiation_moments(f_edd, Eθ, k)) : zero(T)
         cs_z[k]   = csk
-        if lrad
-            if ng == 1
-                kapR_z === nothing || (kapR_z[k] = pval(chi_m[1, k]))
-                kap_z[k] = lcond ? one(T) / (one(T) / chi_m[1, k] + inv_kappa_cond(kcond[k])) : chi_m[1, k]
-            else
-                # Exact multigroup Rosseland mean opacity across all ng groups (reduces to chi_m[1,k] for ng=1)
-                planck_dB_group_fracs!(w_ross, Tθ[k], ng, cfg.radiation.edges_ev)
-                inv_kR = zero(T)
-                w_sum  = zero(T)
-                for g in 1:ng
-                    inv_kR += w_ross[g] / chi_m[g, k]
-                    w_sum  += w_ross[g]
-                end
-                # The blob's thermal diffusion (TDC) is a diffusion-limit quantity: it carries the photon AND the
-                # electron-conduction flux, 1/κ_tot = 1/κ_R,rad + 1/κ_cond (conduction is not in chi_m).
-                kapR_z === nothing || (kapR_z[k] = pval(w_sum / inv_kR))
-                lcond && (inv_kR += w_sum * inv_kappa_cond(kcond[k]))
-                kap_z[k] = w_sum / inv_kR
-            end
-        else
-            χk, _, _ = eval_opacity(dθ[k], Tθ[k], cfg; Y_nuc = Yk)
-            kap_z[k] = lcond ? one(T) / (one(T) / χk + inv_kappa_cond(kcond[k])) : χk
-        end
+        rad_wt_z[k] = rad_wt_k
     end
 
-    a_if   = rws === nothing ? zeros(T, nb) : (fill!(rws.a_if, zero(T)); rws.a_if)
-    U_if   = rws === nothing ? zeros(T, nb) : (fill!(rws.U_if, zero(T)); rws.U_if)
-    sup_if = rws === nothing ? zeros(T, nb) : (fill!(rws.sup_if, zero(T)); rws.sup_if)
-    ell_if = rws === nothing ? zeros(T, nb) : (fill!(rws.ell_if, zero(T)); rws.ell_if)
-    eps_if = rws === nothing ? zeros(T, nb) : (fill!(rws.eps_if, zero(T)); rws.eps_if)
-    has_g  = rws === nothing ? fill(false, nb) : (fill!(rws.has_g_tdc, false); rws.has_g_tdc)
+    a_if       = rws === nothing ? zeros(T, nb) : (fill!(rws.a_if, zero(T)); rws.a_if)
+    U_if       = rws === nothing ? zeros(T, nb) : (fill!(rws.U_if, zero(T)); rws.U_if)
+    sup_if     = rws === nothing ? zeros(T, nb) : (fill!(rws.sup_if, zero(T)); rws.sup_if)
+    ell_if     = rws === nothing ? zeros(T, nb) : (fill!(rws.ell_if, zero(T)); rws.ell_if)
+    eps_if     = rws === nothing ? zeros(T, nb) : (fill!(rws.eps_if, zero(T)); rws.eps_if)
+    inv_cs2_if = rws === nothing ? zeros(T, nb) : (fill!(rws.inv_cs2_if, zero(T)); rws.inv_cs2_if)
+    has_g      = rws === nothing ? fill(false, nb) : (fill!(rws.has_g_tdc, false); rws.has_g_tdc)
     fill!(D_if, zero(T))
 
     @inbounds for j in 2:nz
@@ -1127,9 +1166,17 @@ end
         kap_j = 0.5 * (kap_z[j - 1] + kap_z[j])
         cs_j  = 0.5 * (cs_z[j - 1] + cs_z[j])
 
+        P_lo_j, P_hi_j = if lrad
+            w_lo = rad_wt_z[j - 1]
+            w_hi = rad_wt_z[j]
+            w_if = (2.0 * w_lo * w_hi) / (w_lo + w_hi + 1.0e-300)
+            (pθ[j - 1] + w_if * Pambient_z[j - 1], pθ[j] + w_if * Pambient_z[j])
+        else
+            (pθ[j - 1], pθ[j])
+        end
         has_gj, rho_j, _, g_raw, HP_j, del_j, sup_j = _tdc_face_geom_sup(
             rθ[j], rcθ[j] - rcθ[j - 1], mθ[j], dθ[j - 1], dθ[j],
-            Pambient_z[j - 1], Pambient_z[j], eθ[j - 1], eθ[j],
+            P_lo_j, P_hi_j, eθ[j - 1], eθ[j],
             gam1_z[j - 1], gam1_z[j], del_z[j - 1], del_z[j], ext_halo, cfg, sph)
         if !has_gj
             # Zero gravity: convection cannot drive buoyancy; R_tdc[j] = wn[j], D_if[j] = 0
@@ -1141,12 +1188,26 @@ end
         ell_j  = cfg.convection.alpha_mlt * HP_j
         ell_if[j] = ell_j
 
-        a_j, U_j = tdc_ay(ell_j, g_raw, del_j, HP_j, cp_j, rho_j, kap_j, T_j)
-        a_if[j]   = a_j
-        U_if[j]   = U_j
-        sup_if[j] = sup_j
-        eps_if[j] = cfg.convection.fb_eps * cs_j
-        F_conv[j] = tdc_flux(wθ[j], a_j, U_j, sup_j, ell_j, rho_j, cp_j, T_j, HP_j, tdc_par)
+        # Smooth C∞ positive heat capacity floor `c_{V,ideal} = 1.5 P_gas / (ρ T)` when `lchem` is active so non-LTE
+        # chemically cooling zones never encounter `c_P ≤ 0` poles (`U < 0` radiative anti-damping), while remaining
+        # exact (`=== cp_j`) in LTE (`!lchem`).
+        cp_eff_j = if lchem
+            p_gas_j  = 0.5 * (pθ[j - 1] + pθ[j])
+            cp_flr_j = 1.5 * p_gas_j / (rho_j * T_j)
+            cp_eps2  = (0.05 * cp_flr_j)^2
+            dcp_j    = cp_j - cp_flr_j
+            cp_flr_j + 0.5 * (dcp_j + sqrt(dcp_j * dcp_j + cp_eps2))
+        else
+            cp_j
+        end
+
+        a_j, U_j = tdc_ay(ell_j, g_raw, del_j, HP_j, cp_eff_j, rho_j, kap_j, T_j)
+        a_if[j]       = a_j
+        U_if[j]       = U_j
+        sup_if[j]     = sup_j
+        eps_if[j]     = cfg.convection.fb_eps * cs_j
+        inv_cs2_if[j] = (dθ[j - 1] + dθ[j]) / (pθ[j - 1] + pθ[j])
+        F_conv[j] = tdc_flux(wθ[j], a_j, U_j, sup_j, ell_j, rho_j, cp_eff_j, T_j, HP_j, tdc_par)
         D_if[j] = tdc_dmix(wθ[j], ell_j, cs_j, tdc_par)
     end
 
@@ -1167,7 +1228,7 @@ end
         dVdt[k] = Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]
     end
     G_tdc = TDCGeom(nz, rθ, Azθ, dmn, dm_old, dmdt, dVdt)
-    B_tdc = TDCBack(a_if, U_if, sup_if, ell_if, dθ, ell_z)
+    B_tdc = TDCBack(a_if, U_if, sup_if, ell_if, dθ, ell_z, inv_cs2_if)
     F_tdc = rws === nothing ? Vector{T}(undef, nb) : rws.F_tdc
     tdc_F!(F_tdc, wn, w_old, G_tdc, B_tdc, dt, tdc_par; wθ, dmθ)
     if lcache !== nothing && length(lcache.f_pos) == nb && (T === Float64 || !lcache.f_pos_valid)
@@ -1609,7 +1670,7 @@ struct _ResidWS{T,CR}
     F_conv::Vector{T}; Q_gas::Vector{T}; R_tdc::Vector{T}; D_if::Vector{T}; C_mix::Vector{T}; F_cond::Vector{T}
     gam1_z::Vector{T}; del_z::Vector{T}; cp_z::Vector{T}; Pambient_z::Vector{T}; cs_z::Vector{T}; kap_z::Vector{T}
     ell_z::Vector{T}; dVdt_tdc::Vector{T}
-    a_if::Vector{T}; U_if::Vector{T}; sup_if::Vector{T}; ell_if::Vector{T}; eps_if::Vector{T}; F_tdc::Vector{T}
+    a_if::Vector{T}; U_if::Vector{T}; sup_if::Vector{T}; ell_if::Vector{T}; eps_if::Vector{T}; inv_cs2_if::Vector{T}; F_tdc::Vector{T}
     has_g_tdc::Vector{Bool}
     row_z::Vector{T}; row_f1::Vector{T}; row_f2::Vector{T}
 end
@@ -1647,7 +1708,7 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Vector{T}(undef, nb), Vector{T}(undef, nz), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
-        Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
+        Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{Bool}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nb), Vector{T}(undef, nb),
     )

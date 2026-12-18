@@ -133,12 +133,14 @@ Interface effective opacity `avchi` [cm² g⁻¹] between zones `j-1` and `j`:
     # Harmonic optical-depth mean across slab: τ_eff = (τ_m + τ_p) when smooth,
     # Scharfetter-Gummel logarithmic mean across large opacity jumps
     ratio = chi_p / chi_m
-    rv = value(ratio)
-    if abs(rv - 1.0) < 1e-4
-        return chi_arith
+    u = ratio - 1.0
+    # Smooth C∞ logarithmic mean χ_lm = (χ_p - χ_m) / ln(χ_p / χ_m) (4th-order Taylor series for |u| < 1e-4
+    # matches to full 64-bit precision without jumping to mass-weighted chi_arith when dm_m != dm_p).
+    chi_lm = if abs(value(u)) < 1.0e-4
+        chi_m * (1.0 + u * (0.5 + u * (-1.0 / 12.0 + u * (1.0 / 24.0 - (19.0 / 720.0) * u))))
+    else
+        (chi_p - chi_m) / log(ratio)
     end
-    # Smooth logarithmic mean χ_lm = (χ_p - χ_m) / ln(χ_p / χ_m)
-    chi_lm = (chi_p - chi_m) / log(ratio)
     # Blend toward arithmetic when optically thin (τ_m + τ_p ≪ 1) so thin radiation force is exact
     tau_sum = tau_m + tau_p
     w_thick = tau_sum / (1.0 + tau_sum)

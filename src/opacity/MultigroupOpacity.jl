@@ -36,7 +36,7 @@ using ..AtomicData: KRAMERS_C, FF_KRAMERS, gaunt_bf, sigma_hm_bf, k_hm_ff, sigma
 import ..CollisionInduced as CIA
 using ..ModelAtom: CR_SUMMARY_MAXG, CRTripletSummary, solve_cr_triplet, solve_cr_triplet_summary
 using ..FreeEnergyEOS: EOSConvergenceError
-using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants, _scx
+using ..PrimordialNet: GroupPhotoTable, get_photo_table, radiation_spectral_T, equilibrium_constants, _scx, _he1_ion_ub_shift
 using ..MultigroupRad: planck_tail, planck_frac_scaled
 
 const _INV_PI4_15 = 15.0 / (π^4)
@@ -159,8 +159,8 @@ function build_opacity_table(ng::Int, edges_ev::Vector{Float64};cia=nothing)
         ε_h = (H_PLANCK * ν) / CHI_H_ERG
         if ε_h < 0.72
             σ_ray_h[q] = sigma_ray_H_low(ν)
-        elseif ε_h < 0.995
-            # Smooth non-resonant fallback for non-LW groups; LW group uses exact harmonic LWSubgrid
+        elseif ε_h < 1.0 - 1.0 / 1600.0
+            # Smooth non-resonant fallback for non-LW groups up to the n_eff = 40 series-limit cut; LW group uses LWSubgrid
             σ_ray_h[q] = sigma_ray_H_low(min(ε_h, 0.72) * νH)
         end
         σ_ray_he[q] = sigma_ray_He(ν)
@@ -384,7 +384,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         dlnZ_Hep = lnZ_atom(HEII_DATA, Tgas, nc, αHe3) - eqk.lnZHep_id
         dmu_H   = (dμ_H   + dlnZ_H)   - dμ_Hp   - dμ_e
         dmu_He2 = (dμ_Hep + dlnZ_Hep) - dμ_Hepp - dμ_e
-        dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - nc * αHe3 * HEII_DATA[1][3]
+        dmu_He1 = (dμ_He  + dlnZ_He)  - (dμ_Hep + dlnZ_Hep) - dμ_e - _he1_ion_ub_shift(nc * αHe3 * HEII_DATA[1][3])
         if ng <= CR_SUMMARY_MAXG
             solve_cr_triplet_summary(Tgas, ne, nH, nHp, nHe, nHep, nHepp,
                                      E_g, ng, pt.edges_ev;
@@ -512,22 +512,33 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                 sHe = ot.σ_he2_bf[n, q]
                 sHe > 0.0 && (σHe2_exc += nHe2_sh[n] * sHe)
             end
-            # Add HHL94 dissolved-level bound–free continuation below thresholds
+            # Add HHL94 dissolved-level bound–free continuation below thresholds (plus undissolved n_eff >= 40
+            # Doppler-merged series-limit quasi-continuum resonant scattering so low-density Lyman/He II groups
+            # have continuous extinction across [1 - 1/1600, 1] χ without spurious sub-threshold Rosseland windows).
             α_dis = zero(T)
+            α_qcont_scat = zero(T)
             if !isempty(dh_list)
                 for de in dh_list
                     de.q == q || continue
                     dv = _potekhin_v_cont(de.n_eff, 1) - HI_DATA[de.n][3]
-                    d_frac = -expm1(-nc * αH3 * max(dv, 0.0))
-                    α_dis += d_frac * nH_sh[de.n] * de.σ_edge
+                    arg_ub = -nc * αH3 * max(dv, 0.0)
+                    d_frac = -expm1(arg_ub)
+                    b_frac = exp(arg_ub)
+                    α_tot_de = nH_sh[de.n] * de.σ_edge
+                    α_dis += d_frac * α_tot_de
+                    α_qcont_scat += b_frac * α_tot_de * stim
                 end
             end
             if !isempty(dhe_list)
                 for de in dhe_list
                     de.q == q || continue
                     dv = _potekhin_v_cont(de.n_eff, 2) - HEII_DATA[de.n][3]
-                    d_frac = -expm1(-nc * αHe3 * max(dv, 0.0))
-                    α_dis += d_frac * nHe2_sh[de.n] * de.σ_edge
+                    arg_ub = -nc * αHe3 * max(dv, 0.0)
+                    d_frac = -expm1(arg_ub)
+                    b_frac = exp(arg_ub)
+                    α_tot_de = nHe2_sh[de.n] * de.σ_edge
+                    α_dis += d_frac * α_tot_de
+                    α_qcont_scat += b_frac * α_tot_de * stim
                 end
             end
             α_dis_st = α_dis * stim
@@ -549,8 +560,8 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             α_abs_P = α_cont_abs
             α_abs_R = α_cont_abs + α_bf_exc + α_bf1_abs + α_cia
 
-            # 7. Smooth scattering (KN+degen Thomson + He I Rayleigh + H₂ Rayleigh [+ H(1s) if non-LW])
-            α_scat_smooth = ne_pos * SIGMA_T * f_kn_deg + nHe * ot.σ_ray_he[q] + nH2 * ot.σ_ray_h2[q]
+            # 7. Smooth scattering (KN+degen Thomson + He I Rayleigh + H₂ Rayleigh + series-limit quasi-continuum [+ H(1s) if non-LW])
+            α_scat_smooth = ne_pos * SIGMA_T * f_kn_deg + nHe * ot.σ_ray_he[q] + nH2 * ot.σ_ray_h2[q] + α_qcont_scat
             if xo_lw !== nothing
                 xo_lw[q - i1 + 1] = α_abs_R + α_scat_smooth
             end
