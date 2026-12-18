@@ -22,6 +22,8 @@ The last archived central temperature is 68,997 K and central density
 0.15285 g cm⁻³. The candidate surface encloses 0.0095753 solar masses
 at 2.425 solar radii. Nuclear luminosity remains zero. This segment
 reached its wall time limit during early accretion.
+The [next 22 steps](mass/README.md) bracket 0.01 solar masses
+inside the candidate surface and measure pressure support.
 
 ## Reproduction
 
