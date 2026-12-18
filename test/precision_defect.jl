@@ -82,6 +82,12 @@ end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
 first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
+if first(ARGS) in ("--ir-reference","--ir-adjacent","--ir-prior")
+    method=popfirst!(ARGS)[6:end]
+    @assert first(ARGS)=="--single" && basename(ARGS[4])==method
+    include("ir_reference.jl")
+    install_reference(Symbol(method,"_input"))
+end
 if first(ARGS) in ("--factored","--restored")
     # These process-local methods are strictly for verification. A trial
     # checkpoint does not encode the energy convention or isotope algebra.

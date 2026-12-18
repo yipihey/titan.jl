@@ -1,5 +1,9 @@
 # How a shell energy correction changes infrared transport
 
+The [follow-up tests](projection/README.md) compare three attempts
+to preserve equilibrium, test early responses to localized emission
+and isolate spatial errors in angular direction and along each ray.
+
 The [earlier coupled comparison](../comparison/README.md) found an
 increasing IR difference on refinement. Two finer replays confirm it.
 An isolated test shows how the shell energy correction feeds back into
