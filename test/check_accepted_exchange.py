@@ -44,15 +44,21 @@ def stage(block, theta, duration, state):
     return data,dt*(1+B if theta==0.5 else 1.),None,state
 
 
-def gas(block,post=False):
+def signed_gas(block,post=False):
+    """Gas equation after undoing any sum with radiation, in tolerance units."""
     cell=block[0]
     p=cell["post_temp" if post else "temp"]
     if cell["combined"]:
         p-=sum(x["post" if post else "power"] for x in block)
-    return abs(p)*cell["dt"]/(cell["tol"]*cell["dm"]*cell["cs"]**2)
+    return p*cell["dt"]/(cell["tol"]*cell["dm"]*cell["cs"]**2)
 
 
-def audit(folder,p,totals,peaks):
+def gas(block,post=False):
+    return abs(signed_gas(block,post))
+
+
+def accepted_stages(folder,p):
+    """Reconstruct each stage pair and verify its integrated radiation ledger."""
     blocks=groupby(records(folder/"exchange.csv"),lambda x:int(x["step"]))
     steps=list(records(folder/"radiation.csv"))
     assert len(steps)==p
@@ -65,6 +71,11 @@ def audit(folder,p,totals,peaks):
         assert [x[0][0]["theta"] for x in stages]==[0.5,1.]
         before=budget(stages,"power")
         assert all(float(s[k])==v for k,v in before.items())
+        yield step,stages,before
+
+
+def audit(folder,p,totals,peaks):
+    for step,stages,before in accepted_stages(folder,p):
         after=budget(stages,"post")
         k=before["shell"]
         g=before["group"]

@@ -1,5 +1,8 @@
 # Measuring gas solve retries during accretion after Run 100 step 1454
 
+[Refining trial step 1459](refinement/README.md) tests the largest
+local continuum residual and identifies an unresolved IR flux at face 33.
+
 The two solvers start from the same evolving 101-shell z = 19 cloud.
 Run 100 remains the continuous reference. The separate trial includes
 the [atomic response](../README.md), the [line transfer optimizations](../../../wings/README.md)

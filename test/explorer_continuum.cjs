@@ -29,6 +29,12 @@ async function check(browser, mobile) {
   await page.evaluate(()=>window.__ex.seek(0));
   assert(await page.isVisible("#continuumBudget"));
   assert.match(await page.textContent("#continuumNote"),/No accepted/);
+  assert(await page.isDisabled("#continuumProbe"));
+  assert.deepEqual(await page.evaluate(()=>{
+    const test = (k,g)=>!!peakRadiationSample({n:2,s:{radiation_shell:k,radiation_group:g},
+      f:{logE_2:[NaN,0]}});
+    return [test(0,2),test(1,2),test(2,2),test(2,3),test(3,2),test(1.5,2)];
+  }),[false,false,true,false,false,false]);
   const height=()=>page.locator("#continuumBudget").evaluate(el=>el.getBoundingClientRect().height);
   const firstHeight=await height();
   for (const key of ["relative","absolute_erg"]) {
@@ -74,6 +80,18 @@ async function check(browser, mobile) {
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   }
   assert(checked>0);
+  const peak = peakStep("relative"), row = records[Number(peak)-1];
+  await page.evaluate(i=>window.__ex.seek(i),Number(peak));
+  const field = "logE_"+row.group;
+  const expected = await page.evaluate(([field,k])=>
+    RUNS[ST.run].frames[ST.i].f[field]?.[k-1],[field,+row.shell]);
+  if (Number.isFinite(expected)) {
+    await page.click("#continuumProbe");
+    assert.equal(await page.inputValue("#zone"),row.shell);
+    assert.equal(await page.inputValue("#field"),field);
+    assert.equal(await page.textContent("#sample"),expected.toPrecision(9));
+    assert.equal(await page.inputValue("#frame"),peak);
+  } else assert(await page.isDisabled("#continuumProbe"));
   assert.deepEqual(errors,[]);
   console.log(mobile?"phone":"desktop",checked,"continuum fields, frame selection and history export");
   await page.close();

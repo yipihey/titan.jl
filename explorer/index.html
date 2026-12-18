@@ -54,6 +54,7 @@ input[type=number]::placeholder { color: var(--faint) }
 #continuumValues { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18ch),1fr)) }
 #continuumValues .chip { flex-direction:column; gap:2px; overflow-wrap:anywhere }
 #continuumNote strong { display:block }
+#continuumProbe { min-height:44px }
 .specwarn { border-left: 3px solid var(--c4); padding: 6px 10px; margin: 6px 0 10px; color: var(--fg); font-size: 13px; line-height: 1.45; max-width: 75ch }
 .key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); align-items: center }
 #energyTerms { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px; margin:12px 0 }
@@ -249,6 +250,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <section id="continuumBudget" hidden>
     <div class="bar">
       <h2>Continuum radiation residuals</h2>
+      <button type="button" id="continuumProbe">Probe peak zone</button>
       <div class="ctl"><label for="continuumJump">Jump to</label>
         <select id="continuumJump">
           <option value="">Saved peak…</option>
@@ -1568,7 +1570,7 @@ for (const [name,title,note] of [
   couplingTracks["tracer_"+name] = ["Central H₂ · "+title,false];
   couplingNotes["tracer_"+name] = [tracerNote,note].filter(Boolean).join(" ");
 }
-const continuumNote = "The solver integrates unweighted energy residuals over the accepted step. Gross sums magnitudes across groups and stages before cancellation. The local ratio divides a zone’s gross residual by its final stored radiation energy. The group shown contributes most in the peak zone. Gas and radiation residuals can cancel in the total energy balance. The ratio does not measure temperature error.";
+const continuumNote = "The solver integrates unweighted energy residuals over the accepted step. Gas and radiation residuals can cancel. Gross sums magnitudes across groups and stages. The local ratio divides a zone’s gross residual by its final stored radiation energy. Rapid absorption can produce a large ratio even for a small change in radiation energy. The ratio does not measure temperature error or fractional error in the field. Probe peak zone selects the final energy density of the group contributing most in that zone.";
 for (const [name,title,log] of [
   ["centre_group1_erg","Centre · group 1 signed residual (erg)",false],
   ["signed_erg","Signed residual across the mesh (erg)",false],
@@ -3941,12 +3943,28 @@ $("continuumJump").addEventListener("change",event=>{
   if (i>=0) seek(i);
   else $("continuumStatus").textContent = "No saved value for this quantity.";
 });
+function peakRadiationSample(frame) {
+  const zone = frame?.s?.radiation_shell, g = frame?.s?.radiation_group;
+  if (!Number.isInteger(zone) || zone<1 || zone>frame.n || !Number.isInteger(g) || g<1) return;
+  const key = "logE_"+g;
+  if (finite(frame.f?.[key]?.[zone-1])) return {zone,key};
+}
+$("continuumProbe").addEventListener("click",()=>{
+  const target = peakRadiationSample(RUNS[ST.run]?.frames[ST.i]);
+  if (!target) return;
+  if (ST.playing) $("play").click();
+  $("zone").value = target.zone;
+  $("field").value = target.key;
+  selectZone();
+  $("probe").scrollIntoView({block:"center"});
+});
 function drawContinuumBudget() {
   const run = RUNS[ST.run], s = run?.frames[ST.i]?.s;
   const show = run?.scalars.includes("radiation_absolute_erg");
   $("continuumBudget").hidden = !show;
   if (!show) return;
   const available = finite(s?.radiation_absolute_erg);
+  $("continuumProbe").disabled = !available || !peakRadiationSample(run.frames[ST.i]);
   const zeroEnergy = zeroRadiationEnergy(s);
   $("continuumStatus").textContent = available ?
     "Accepted radiation budget for this frame." : "No accepted radiation budget for this frame.";
