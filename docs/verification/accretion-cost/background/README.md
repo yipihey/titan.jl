@@ -7,6 +7,14 @@ hemisphere still dominates the scale of the problem. Its magnitude is
 inward at 2.94748 km s⁻¹. Using the raw comoving flux of 0.02623 alone
 would overstate the escaping signal by six orders of magnitude.
 
+[Follow-up snapshots](followup.csv) at steps 1250 and 1324 still show
+outward net IR. At 1324 the net estimate is 1.46053 × 10⁻⁸ erg cm⁻² s⁻¹
+and the fractional energy excess in the last shell is 9.244 × 10⁻¹².
+The coldest gas is 262.84 K. The gas, zone IR energies and half-chord
+means remain above the background in both samples. These two extra
+endpoints do not cover all intervening stages. The [accretion replay](../ionization/correction/interval/README.md)
+also measures the effect of LW errors separately from incident IR.
+
 The [light travel calculation](../ionization/angular/delay/README.md)
 estimates where the net IR signal originated at step 1021 and checks
 the effect of resolving its travel through the outer shells.
@@ -98,4 +106,15 @@ scan_cloud 101 "$Z" "$R101" 0 281
 scan_cloud 99 "$H" "$R99" 1059 1773
 python3 -B test/check_cmb_surface_series.py "$w" "$w/live.csv" "$R100" "$R101" "$R99"
 cmp "$w/live.csv" "$d/summary.csv"
+```
+
+To check the [three preserved snapshots](followup.tar.xz) without
+access to a managed run, use the same H checkout and environment.
+
+```bash
+tar -xJf "$d/followup.tar.xz" -C "$w"
+julia --project="$H" --startup-file=no --compiled-modules=existing -t1 -O1 \
+    test/ir_surface_snapshot.jl --scan "$w"/ck/ck_00000{1324,1250,1204}.h5 \
+    >"$w/followup.csv"
+cmp "$w/followup.csv" "$d/followup.csv"
 ```
