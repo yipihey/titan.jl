@@ -53,6 +53,8 @@ magnitude. **Both estimates use snapshots.** Neither includes the
 internal stage fluxes needed for the actual energy transfer. The
 [stage replay](refinement/README.md) recovers those fluxes and
 compares one, two and four steps over this same interval. The
+[subsequent work comparison](after/README.md) follows the cost and
+profile differences through Run 100 step 1629. The
 frames table includes the bracketing records and uses seconds
 relative to the beginning of trial step 1489. Its speeds are checked
 against the full precision checkpoint. Flux and parcel diagnostics
