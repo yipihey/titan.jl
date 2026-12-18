@@ -5,6 +5,8 @@ The net chemical destruction rates differ by 0.78%. At this point the
 neutral three-body channel alone would give the wrong sign. There is
 also an unresolved inconsistency in the HD reaction cycle on both meshes.
 Agreement under refinement cannot establish that the rates are physical.
+The [next four density decades](dissociation/README.md) separate
+timing differences from changes in the H₂ destruction rate.
 
 [Matched ages](ages.csv) · [Radial measurements](moments.csv) ·
 [Integrated chemistry](cycle.csv) · [Stationary tests](pools.csv) ·

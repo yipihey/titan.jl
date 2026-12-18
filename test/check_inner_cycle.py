@@ -73,7 +73,7 @@ def compare(data,cycles,report):
     base,x,r,a = audit(data/"cloud101",cycles/"cycle101.csv",36)
     fine,y,s,b = audit(data/"cloud137",cycles/"cycle137.csv",72)
     check(r==s,"Different integration volumes")
-    rows = []
+    rows,matched = [],[]
     for age in records(report/"ages.csv"):
         k = int(age["step"])
         t = time(base[k])
@@ -85,6 +85,18 @@ def compare(data,cycles,report):
         values = interpolate(x[k],y[lo-1],y[lo],y[hi],y[hi+1],w,*offsets)
         for diff in differences(values,x[k]):
             rows.append(dict(logn=age["logn"],r_cm=r,**diff))
+        if "coarse_weight" in age:
+            j = int(age["fine_cross"])
+            wc,wf = (float(age[p+"_weight"]) for p in ("coarse","fine"))
+            check(0<=wc<=1 and 0<=wf<=1,"Density match outside bracket")
+            # Integrate each signed rate on the native grid before interpolation.
+            for field in x[k]:
+                coarse = x[k-1][field]+wc*(x[k][field]-x[k-1][field])
+                refined = y[j-1][field]+wf*(y[j][field]-y[j-1][field])
+                matched.append(dict(logn=age["logn"],r_cm=r,field=field,base=coarse,
+                                    fine=refined,change=refined-coarse))
+    if matched:
+        save(report/"matched_cycle.csv",matched)
     save(report/"cycle.csv",rows)
     save(report/"pools.csv",a+b)
 

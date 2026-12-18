@@ -1,5 +1,6 @@
 """Compare nested Eulerian ABN02 runs at shared ages through the molecular transition."""
 import argparse
+from fractions import Fraction
 from math import fsum
 from pathlib import Path
 from shutil import copyfile
@@ -13,7 +14,7 @@ from cloud_prefix import INPUTS, collect, file_digest, history as committed_rows
 from cloud_slice import select_frames
 from cloud_spectrum import check, checkpoint, density_crossing
 from compare_cloud_forces import snapshot
-from compare_cloud_states import read
+from compare_cloud_states import read, shell_volume
 from compare_line_profiles import combine, endpoint
 from compare_projection_window import records, save
 
@@ -111,7 +112,17 @@ def capture_limits(runs,power):
     return k,max(j,hi+1)
 
 
-def compare(data,out,*,runs=None,after=None,through=12):
+def at_density(first,last,t0,t1,target):
+    """Interpolate in first-aperture mass on a fixed grid, then form intensive quantities."""
+    x,y = first[1]["mass_g"],last[1]["mass_g"]
+    check(x<target<=y and t0<t1,"Common central sphere does not bracket this density")
+    weight=(target-x)/(y-x)
+    def value(a,b):
+        return combine([{k:v+weight*(b[k]-v) for k,v in a.items()}])
+    return t0+(t1-t0)*Fraction(weight),weight,[value(a,b) for a,b in zip(first,last,strict=True)]
+
+
+def compare(data,out,*,runs=None,after=None,through=12,density_match=False):
     levels=range(7 if after is None else after+1,through+1)
     check(len(levels)>0,"Expected an increasing density interval")
     roots=[data/name for name in ("cloud101","cloud137")]
@@ -146,7 +157,7 @@ def compare(data,out,*,runs=None,after=None,through=12):
         grids.append(snapshot(root,0).state["r"])
     faces=nested_faces(*grids,35)
     check(len(faces)==102 and faces[36]==72 and faces[-1]==137,"Changed nested grid")
-    moments,ages=[],[]
+    moments,ages,matched=[],[],[]
     for n,k,t in zip(levels,indices,targets,strict=True):
         lo,hi,w=bracket(fine,t)
         width=time(fine[hi])-time(fine[lo])
@@ -159,12 +170,26 @@ def compare(data,out,*,runs=None,after=None,through=12):
             latest_delay_s=float(time(fine[j])-time(states[k-1]))))
         a=evaluate(roots[0],states,k,range(102))
         group=[evaluate(roots[1],fine,i,faces) for i in (lo-1,lo,hi,hi+1)]
+        if density_match:
+            target=10**n*M_H*shell_volume(0.,grids[0][1])/cfg["microphysics"]["x_primordial"]
+            prev=evaluate(roots[0],states,k-1,range(102))
+            tc,wc,coarse=at_density(prev,a,time(states[k-1]),t,target)
+            local=dict(zip((lo-1,lo,hi,hi+1),group,strict=True))
+            pair=[local[i] if i in local else evaluate(roots[1],fine,i,faces) for i in (j-1,j)]
+            tf,wf,refined=at_density(*pair,time(fine[j-1]),time(fine[j]),target)
+            ages[-1].update(coarse_weight=wc,fine_weight=wf,delay_s=float(tf-tc))
+            for i,(c,f) in enumerate(zip(coarse,refined,strict=True)):
+                for field in ("mass_g","T_mass_K","xH2","u_cm_s","net_molecules_s","line_erg_s"):
+                    matched.append(dict(logn=n,shell=i,r_cm=grids[0][i or 36],field=field,
+                                        base=c[field],fine=f[field],change=f[field]-c[field]))
         for i,rows in enumerate(zip(a,*group,strict=True)):
             for row in match(*rows,w,*offsets):
                 moments.append(dict(logn=n,shell=i,r_cm=grids[0][i or 36],**row))
     out.mkdir()
     save(out/"ages.csv",ages)
     save(out/"moments.csv",moments)
+    if density_match:
+        save(out/"matched.csv",matched)
     def start(rows):
         return 0 if after is None else density_crossing(rows,cfg,after)
     save(out/"work.csv",(work(str(run),"first-crossing",s,c,start(s),density_crossing(s,cfg,through))
@@ -173,6 +198,8 @@ def compare(data,out,*,runs=None,after=None,through=12):
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--density-match",action="store_true",
+                        help="Also compare at equal mean density inside the original first face")
     parser.add_argument("data",type=Path)
     parser.add_argument("out",type=Path)
     parser.add_argument("runs",type=Path,nargs="*",help="Original Run 100 and 101 directories for capture")
