@@ -1,15 +1,11 @@
 """Independently reconcile restrictive offline Newton experiments on Run 66."""
-import csv
 from itertools import groupby
 import math
 from pathlib import Path
 import sys
 import tomllib
 
-
-def rows(path):
-    with path.open() as f:
-        return list(csv.DictReader(f))
+from verification_csv import records, rows
 
 
 def fields(records, key):
@@ -19,7 +15,7 @@ def fields(records, key):
 def check(path, trace, tol, lagged, *, budget=8, early=frozenset()):
     """Check every recorded update. Only original coordinates can use the native trace."""
     log = rows(path/"block.csv")
-    data = iter(rows(path/"shells.csv"))
+    data = records(path/"shells.csv")
     last, resolved = {}, {}
     accepted=set()
     for key, group in groupby(log, lambda v: (v["step"], v["solve"], v["start"])):

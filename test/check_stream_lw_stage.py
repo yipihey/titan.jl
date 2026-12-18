@@ -1,6 +1,5 @@
 """Relate the actual Newton exit weights to unscaled Run 66 LW equations."""
 from collections import defaultdict
-import csv
 import re
 from hashlib import sha256
 from pathlib import Path
@@ -11,10 +10,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"scripts"))
 from check_lw_rows import C, C2, GAMMA, check_stage, frozen_transport, read, save, summarize
 
-
-def rows(path):
-    with path.open() as f:
-        return list(csv.DictReader(f))
+from verification_csv import rows
 
 
 def native(series, step, *, synthetic=False, controller=None):

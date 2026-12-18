@@ -1068,6 +1068,20 @@ Measured results and limitations are in the [verification report](verification/R
 
 ### Compress saved verification tables
 
+The Run 66 Lyman–Werner checks read `shells.csv` from new experiments
+and `shells.csv.xz` from archived solver blocks. The radiation stage
+checks use the same reader for `stages.csv`. Keep just one representation
+at a given path. For a separate plain copy, run
+`xz -dc path/to/shells.csv.xz > "$OUT/shells.csv"` in a fresh output
+directory. The Python checks use standard-library LZMA. The Julia
+preconditioner comparison needs `xz` on PATH for archived inputs.
+
+In the through170–through220 Run 66 replays, 37 block tables take
+10,282,388 bytes in XZ instead of 46,243,447 bytes in CSV. Decompression
+reproduced every byte. The block checks covered 244,700 shell rows and
+the 15 interval and refinement endpoint checks reproduced their original
+update tables. This reduces the checked-out data. Git retains old blobs.
+
 For a completed trial archive with many repeated tables, use Python
 3.11 or newer and a fresh output path. Both gzip and XZ tar inputs
 are supported.

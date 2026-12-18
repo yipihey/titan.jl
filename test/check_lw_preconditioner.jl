@@ -2,6 +2,13 @@
 # Only work and unused linear directions may change in the joint check.
 include("check_stream_lw_path.jl")
 
+function verification_bytes(path)
+    packed = path * ".xz"
+    isfile(packed) || return read(path)
+    ispath(path) && error("Ambiguous verification records for $path")
+    read(`xz -dc -- $packed`)
+end
+
 function verify_preconditioner(lit,root,pin,schedule,series,control,trial,out,target=nothing)
     verify_cloud_inputs(root,pin,0,23)
     base=stream_contract(root,pin,schedule,128,true)
@@ -35,7 +42,8 @@ function verify_preconditioner(lit,root,pin,schedule,series,control,trial,out,ta
     y=inspect_leg(out,trial,changed,seed,geo,:angular,cfg,bc)
     matched(out,k,:partition,x,:angular,y)
     for name in ("block","shells","material")
-        @assert read(joinpath(control,name*".csv"))==read(joinpath(trial,name*".csv"))
+        @assert verification_bytes(joinpath(control,name*".csv")) ==
+                verification_bytes(joinpath(trial,name*".csv"))
     end
     # Audit all right-preconditioned GMRES calls. A direct Jv at each
     # returned direction must meet the actual tolerance for that call.
