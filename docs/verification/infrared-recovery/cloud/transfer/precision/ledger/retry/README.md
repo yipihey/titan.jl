@@ -1,5 +1,9 @@
 # Why Run 98 spends many iterations in the hot core
 
+The [IR flux refinement study](front/README.md) compares five
+timestep schedules and tests angular sensitivity at the transition
+between momentum transport and ray matching.
+
 The [surface flux](../README.md#surface-at-step-1038) is outward and
 tiny relative to the incident CMB. The expensive solver returns five
 steps later involve the separate gas energy balance deep inside the
