@@ -4,10 +4,14 @@ using Titan.MultigroupRad: planck_dB_group_fracs!
 using Titan.Constants: A_RAD
 using LinearAlgebra: BLAS
 
-function background(lit,data,path;control=false)
+function background(lit,data,path;control=false,step=790)
     @assert !ispath(path) && BLAS.get_num_threads()==Threads.nthreads()==1
     root=control ? data : joinpath(data,"cloud")
-    source=control ? joinpath(data,"ck","ck_000000789.h5") : joinpath(data,"late","initial.h5")
+    if control
+        @assert step>0
+        verify_cloud_inputs(root,joinpath(root,"inputs.sha256"),step-1:step)
+    end
+    source=control ? joinpath(root,@sprintf("ck/ck_%09d.h5",step-1)) : joinpath(data,"late","initial.h5")
     initial,cfg=Titan.load_checkpoint(source)
     tables=replay_tables(lit,cfg)
     bc=Experiment.read_boundary(joinpath(root,"boundary.toml"))
@@ -45,8 +49,8 @@ function background(lit,data,path;control=false)
         end
     end
     if control
-        verify_cloud_inputs(root,joinpath(root,"inputs.sha256"),789:790)
-        target=archived_cloud_state(root,cfg,790)
+        @assert initial.step==step-1
+        target=archived_cloud_state(root,cfg,step)
         b=copy(initial)
         tr=copy(initial)
         nk=NKWorkspace(L.neqn,b.nz+1;max_gmres=cfg.solver.gmres_max_iter)
@@ -72,4 +76,5 @@ end
 
 control=first(ARGS)=="--run98"
 control && popfirst!(ARGS)
-background(ARGS...;control)
+step=control && length(ARGS)==4 ? parse(Int,pop!(ARGS)) : 790
+background(ARGS...;control,step)

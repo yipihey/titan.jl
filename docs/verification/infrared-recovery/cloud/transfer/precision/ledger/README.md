@@ -73,6 +73,72 @@ At 54.5 K the lower LW edge of 11.2 eV is about 2385 kT. The thermal
 CMB has negligible direct LW intensity. The [hot core LW test](../matched.md)
 addresses radiation produced by the cloud.
 
+### Later surface check at step 969
+
+The [second replay](step969.csv) reproduced the complete saved state
+after advancing 334.52826796 s from 968. The endpoint flux in the
+cloud frame is +1.46007158729e−8 erg cm⁻² s⁻¹. The moment and angular
+results differ by 1.28e−19 in the same units. Each hemisphere carries
+about 500.2623 erg cm⁻² s⁻¹ from the nearly isotropic background.
+The signed remainder is only 2.92e−11 of the incident magnitude.
+The shared equations make this an internal consistency check.
+The absolute physical accuracy of the remainder is unverified.
+
+The [profiles](profiles969.csv) include both stored words for the IR
+energy. The outer fractional excess over the bath is 9.241e−12.
+Shell 32 has 1.314e6 times the background energy density. Only
+4.0154 days have elapsed since the first protostar flag, compared
+with 283.46 years for light to travel from the center to this boundary.
+The coldest shell is at 262.84 K. A hard 54.5 K gas or radiation
+floor would be inactive in this state. Replacing the incoming
+hemisphere with a floor would also change the boundary problem.
+
+To check both surface snapshots, run the following in Bash from
+the verification root. The [later inputs](surface969.tar.xz) include
+the two HDF5 states, boundary, configuration and time history through
+969. The Python check uses the previously archived cloud for its
+initial and earlier snapshots.
+
+```bash
+set -eo pipefail
+export PYTHONPATH=test:scripts
+a=docs/verification/infrared-recovery/cloud/transfer/precision/ledger
+(cd "$a" && shasum -a 256 -c inputs.sha256)
+w=$(mktemp -d)
+tar -xJf "$a/run98.tar.xz" -C "$w" sample
+tar -xJf "$a/surface969.tar.xz" -C "$w"
+(cd "$w/sample" && shasum -a 256 -c inputs.sha256)
+(cd "$w/surface" && shasum -a 256 -c inputs.sha256)
+python3 -B - "$w" "$a" <<'PY'
+from pathlib import Path
+import sys
+from shutil import copyfile
+from check_hot_background import snapshot, fluxes, rows
+
+w,a = map(Path,sys.argv[1:])
+prior,new = w/"sample",w/"surface"
+for name in ("config.toml","boundary.toml"):
+    assert (prior/name).read_bytes()==(new/name).read_bytes()
+assert list(rows(prior/"clocks.csv"))==list(rows(new/"clocks.csv"))[:801]
+for i in (0,576,790):
+    name = f"ck/ck_{i:09d}.h5"
+    copyfile(prior/name,new/name)
+p = snapshot(new,w,steps=(0,576,790,968,969))
+for r in (p[2],p[-1]):
+    stage = fluxes(a/f"step{r['step']}.csv",[1],r)
+    assert stage[-1]["comoving"]==r["comoving"]
+PY
+cmp "$a/profiles969.csv" "$w/profiles.csv"
+```
+
+To rerun the solve, use the same J, LIT and single-thread environment
+as for step 790 below. Continue with the same w directory.
+
+```bash
+julia --project="$J" --startup-file=no --compiled-modules=existing -t1 test/hot_background.jl --run98 "$LIT" "$w/surface" "$w/step969.csv" 969
+cmp "$a/step969.csv" "$w/step969.csv"
+```
+
 ### Sign and scale controls
 
 The 36 single-state probes use the Run 98 group edges and angular options

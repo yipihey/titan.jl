@@ -15,16 +15,17 @@ A_RAD = 4*5.670374419e-5/C
 YEAR = 365.25*86400
 
 
-def snapshot(sample, out):
+def snapshot(sample, out, *, steps=(0,200,490,576,706,789,790,800)):
+    check(steps and steps[0]==0 and sorted(set(steps))==list(steps), "Expected ordered snapshots from step zero")
     clocks = list(rows(sample/"clocks.csv"))
-    check([r["step"] for r in clocks]==list(range(801)), "Missing clock")
+    check([r["step"] for r in clocks]==list(range(steps[-1]+1)), "Missing clock")
     origin = next(r for r in clocks if r["has_protostar"]==1)
     bc = tomllib.loads((sample/"boundary.toml").read_text())
     t = bc["T_rad_outer"]
     bath = A_RAD*t**4
     first = None
     profiles = []
-    for step in (0,200,490,576,706,789,790,800):
+    for step in steps:
         cfg,clock,s = read(sample/"ck"/f"ck_{step:09d}.h5",precise=True)
         rec = clocks[step]
         check(clock==(rec["time_s"],rec["time_lo_s"]), "Checkpoint time mismatch")
