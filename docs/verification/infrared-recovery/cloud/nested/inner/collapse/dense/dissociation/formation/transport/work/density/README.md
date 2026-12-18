@@ -148,6 +148,11 @@ the radiation equation separately even when total energy closes.
 
 ### Decision
 
+The [tolerance comparison](tolerance/README.md) traces the larger
+global imbalance to cold exterior gas rows. Tightening convergence
+reverses the ordering of the two fluxes on this step. The radiation
+residual in the central shells remains a separate local concern.
+
 Keep this as a numerical trial. The original project's 28 gravitational
 potential and 188 gravity work checks passed with the alternative flux.
 The discrete stationary sphere remained within 7.20 × 10⁻¹⁰ cm/s of

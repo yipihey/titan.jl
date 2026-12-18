@@ -1,54 +1,28 @@
-# Diagnostic only. Change a single mass flux expression in an isolated Julia
-# process. The same method supplies the ordinary and ForwardDiff evaluations.
 include("../scripts/refine_cloud_step.jl")
 include("../scripts/verified_cloud.jl")
 include("../scripts/cloud_window_steps.jl")
-include("isotope_arithmetic.jl")
-using LinearAlgebra: BLAS
-using ForwardDiff: value
+include("inverse_area_trial.jl")
 
-const inverse_area_trial = Ref(false)
+const density_cases = (("control",false,1),("area",true,1),("half",true,2),("reference",false,2))
 
-@inline function inverse_area_density(d,r,v,j,n)
-    i = value(v)>=0 ? j-1 : j
-    (i==1 || i==n) && return d[i]
-    left,right = d[i]-d[i-1],d[i+1]-d[i]
-    ((value(left)>0 && value(right)>0) || (value(left)<0 && value(right)<0)) || return d[i]
-    mean_x(k) = -3/(r[k]^2+r[k]*r[k+1]+r[k+1]^2)
-    x = mean_x(i)
-    low,high = -1/r[i]^2,-1/r[i+1]^2
-    a,b = left/(x-mean_x(i-1)),right/(mean_x(i+1)-x)
-    slope = 2*a*(b/(a+b))
-    for limit in (left/(x-low),right/(high-x))
-        abs(value(limit))<abs(value(slope)) && (slope=limit)
-    end
-    d[i]+slope*((j==i ? low : high)-x)
-end
-
-function install_density()
-    original = "vanleer_face(dθ, rθ, rcθ, ur[j], j, nz)"
-    trial = "Main.inverse_area_density(dθ,rθ,ur[j],j,nz)"
-    change_method(Titan.Residuals,"src/hydro/ResidualAssembly.jl",
-        ("7e488dfb5af5743429208859c5c1d89c7e7f5e25f86445a7d41f5ae661f24c3e",),
-        "@noinline function _residual_core!(",
-        [original=>"Main.inverse_area_trial[] ? $trial : $original"])
-end
-
-function replay_density(lit,root,out,step)
+function replay_density(lit,root,out,step;cases=density_cases,settings=(name,cfg)->cfg,capture=nothing)
     pin = joinpath(root,"pin","prefix.sha256")
-    stop,cfg,bc = verified_replay_context(root,pin,step-1:step)
-    start = archived_cloud_state(root,cfg,step-1)
-    @assert cfg.hydro.compatible_gravity_work && cfg.mesh.geometry===:spherical
-    @assert cfg.mesh.mode===:eulerian && cfg.mesh.regular_centre && start.r[1]==0
+    stop,base,bc = verified_replay_context(root,pin,step-1:step)
+    start = archived_cloud_state(root,base,step-1)
+    @assert base.hydro.compatible_gravity_work && base.mesh.geometry===:spherical
+    @assert base.mesh.mode===:eulerian && base.mesh.regular_centre && start.r[1]==0
     @assert Titan.State.clock_after(_clock(start)...,stop.dt)==_clock(stop)
     mkdir(out)
-    for (name,trial,bins) in (("control",false,1),("area",true,1),
-                              ("half",true,2),("reference",false,2))
+    for (name,trial,bins) in cases
+        cfg = settings(name,base)
         inverse_area_trial[] = trial
         dir = mkdir(joinpath(out,name))
         goals = [Titan.State.clock_after(_clock(start)...,stop.dt*i/bins) for i in 1:bins]
         @assert last(goals)==_clock(stop)
-        record(mid,b,L,lines,res,budget) = save_checkpoint(joinpath(dir,"tr-$(b.step).h5"),mid,cfg)
+        function record(mid,b,L,lines,res,budget)
+            save_checkpoint(joinpath(dir,"tr-$(b.step).h5"),mid,cfg)
+            isnothing(capture) || capture(dir,b,L,lines,res)
+        end
         s = copy(start)
         advance_window(lit,root,dir,s,cfg,bc,goals,_->name=="control";observe_stage=record)
         @assert _clock(s)==_clock(stop)
