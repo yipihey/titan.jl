@@ -32,10 +32,11 @@ def startup(root):
 
 
 def breakdown(root,data,*,retry=True):
-    managed,=records(root/"pin/solver.csv")
+    history=records(root/"pin/solver.csv")
+    managed=history[0]
     step=int(managed["step"])
-    pinned_provenance(root,root/"pin/prefix.sha256",[step-1,step])
-    midpoint,endpoint=records(root/"pin/h2_stages.csv")
+    pinned_provenance(root,root/"pin/prefix.sha256",range(step-1,step+len(history)))
+    midpoint,endpoint=(s for s in records(root/"pin/h2_stages.csv") if int(s["step"])==step)
     check(all(int(row["step"])==step and row["stage"]==stage
               for row,stage in ((midpoint,"midpoint"),(endpoint,"endpoint"))),"Wrong H2 stages")
     seq,=records(data/"sequence.csv")
@@ -47,8 +48,21 @@ def breakdown(root,data,*,retry=True):
     starts=records(data/"residuals.csv")
     gas=records(data/"closures.csv")
     if retry:
-        check(step==1197,"Expected the pinned 1197 retry")
-        stages=(("full_TR",3),("full_BDF",28),("fresh_BDF",53),("half_TR",57),("half_BDF",59))
+        # This diagnostic covers a single reduction after exhausting
+        # the endpoint coupling loop, with or without a fresh retry.
+        check(int(managed["rejected_newton"])==1 and int(managed["rejected_error"])==0
+              and managed["mode"]=="trbdf2","Expected one Newton retry")
+        cap=tomllib.loads((root/"config.toml").read_text())["solver"]["newton_max_iter"]
+        n=next(i for i,s in enumerate(ends) if float(s["theta"])==1)
+        rejected=len(ends)-int(midpoint["solves"])-int(endpoint["solves"])
+        check(0<n<=cap and rejected-n in (cap,2*cap),"Unexpected coupling budget")
+        stages=[("full_TR",n),("full_BDF",n+cap)]
+        if rejected-n==2*cap:
+            stages.append(("fresh_BDF",rejected))
+        stages.extend([("half_TR",rejected+int(midpoint["solves"])),("half_BDF",len(ends))])
+        for i,j in ((0,rejected),(n,rejected+int(midpoint["solves"]))):
+            check(float(ends[i]["dt"])==2*float(ends[j]["dt"]),
+                  "Unexpected step reduction")
     else:
         check(int(managed["rejected_newton"])==int(managed["rejected_error"])==0 and
               managed["mode"]=="trbdf2","Expected a single accepted TR-BDF2 attempt")
@@ -61,12 +75,12 @@ def breakdown(root,data,*,retry=True):
           "Missing thermal check")
     # The reused preconditioner changes the first solve's path. Compare
     # measured diagnostics thereafter without inferring full state equality.
-    if retry:
-        for table,first in ((ends,4),(starts,5)):
+    if retry and rejected-n==2*cap:
+        for table,first in ((ends,n+1),(starts,n+2)):
             def attempt(offset):
                 return [{k:v for k,v in row.items() if k not in ("call","gmres")}
-                        for row in table if first+offset<=int(row["call"])<29+offset]
-            check(attempt(0)==attempt(25),"Repeated endpoint traces differ")
+                        for row in table if first+offset<=int(row["call"])<=n+cap+offset]
+            check(attempt(0)==attempt(cap),"Repeated endpoint traces differ")
     for s in starts:
         check(float(s["largest"])==abs(float(s["residual"]))/float(s["scale"])*float(s["weight"]),
               "Wrong weighted residual")
@@ -111,13 +125,13 @@ def breakdown(root,data,*,retry=True):
         tested={}
         for trial in trials:
             tested.setdefault(trial["call"],trial)
-        if retry:
+        if retry and step==1197:
             check(len(tested)==len(held),"Missing trial in the original retry")
         first=list(tested.values())
         bad=[s for s in first if s["ok"]=="false"]
         def fraction(s,g):
             return abs(float(s[f"E{g}"])/float(s["gas"]))
-        if name in ("full_BDF","fresh_BDF"):
+        if step==1197 and name in ("full_BDF","fresh_BDF"):
             check(len(bad)==24 and all(s["k"]=="17" and s["combined"]=="true" for s in bad),
                   "Changed endpoint gas error location")
         peak=max(held,key=lambda s:float(s["ratio"]))
@@ -137,9 +151,9 @@ def breakdown(root,data,*,retry=True):
 
 
 if __name__=="__main__":
-    if len(sys.argv)==5 and sys.argv[1]=="--accepted":
+    if len(sys.argv)==5 and sys.argv[1] in ("--accepted","--retry"):
         root,data,out=map(Path,sys.argv[2:])
-        save(out,list(breakdown(root,data,retry=False)))
+        save(out,list(breakdown(root,data,retry=sys.argv[1]=="--retry")))
         raise SystemExit
     start,root,data,out=map(Path,sys.argv[1:])
     out.mkdir()

@@ -23,7 +23,7 @@ START = 1059
 TRIALS = ("factored", "shifted", "paired", "restored", "corrected")
 
 
-def samples(root,folder,probes,steps,*,start=START,name=None):
+def samples(root,folder,probes,steps,*,start=START,name=None,managed=False):
     cfg,clock,initial = read(checkpoint(root,start),precise=True)
     bc = tomllib.loads((root/"boundary.toml").read_text())
     params = tomllib.loads((root/"config.toml").read_text())
@@ -38,7 +38,8 @@ def samples(root,folder,probes,steps,*,start=START,name=None):
     prev = initial
     for row in steps:
         step = int(row["step"])
-        c,t,s = read(folder/f"trial-{step}.h5",precise=True)
+        file = checkpoint(root,step) if managed else folder/f"trial-{step}.h5"
+        c,t,s = read(file,precise=True)
         check(c==cfg and t==stamp(row,"time")==clock_after(clock,float(row["dt_s"])),"Changed time or config")
         cells = []
         for k in range(len(s["T"])):
@@ -80,8 +81,8 @@ def samples(root,folder,probes,steps,*,start=START,name=None):
     check(next(pairs,None) is None,"Extra precision samples")
 
 
-def totals(name,steps,work,rad):
-    row = summary(name,work)
+def storage_stats(steps):
+    row = {}
     for field in ("original","correction","wide","isotope","outer_isotope","residual"):
         v = [r[field] for r in steps]
         row[field] = fsum(v)
@@ -92,6 +93,12 @@ def totals(name,steps,work,rad):
         row[field] = max(r[field] for r in steps)
     row["baryon_g"] = steps[-1]["baryon_g"]
     row["mass_gap_g"] = fsum(r["mass_gap_g"] for r in steps)
+    return row
+
+
+def totals(name,steps,work,rad):
+    row = summary(name,work)
+    row.update(storage_stats(steps))
     peak = max(rad,key=lambda r:float(r["relative"]))
     row.update(rad_peak=float(peak["relative"]),rad_shell=peak["shell"],rad_group=peak["group"],
                calls=0,taken=0,failed=0)

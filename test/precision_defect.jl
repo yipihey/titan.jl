@@ -43,22 +43,30 @@ function observe_passes()
     Base.include_string(Titan.Trbdf2,replace(src,marker=>extra),file)
 end
 
-function compare(lit,root,out,start,parts...;finish=start+2,chords=nothing,projection=nothing)
+function compare(lit,root,out,start,parts...;finish=start+2,chords=nothing,projection=nothing,schedule=:partition)
     stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),start:finish)
     s=archived_cloud_state(root,cfg,start)
-    @assert Titan.State.clock_after(_clock(s)...,s.dt_next)==_clock(stop)
+    if schedule==:partition
+        @assert Titan.State.clock_after(_clock(s)...,s.dt_next)==_clock(stop)
+    end
     mkdir(out)
     if chords!==nothing
         prepare_chords(lit,s,cfg,bc,out,chords...)
     end
-    Base.invokelatest(partitions,lit,root,out,start,finish,s,cfg,bc,stop,parts,projection)
+    Base.invokelatest(partitions,lit,root,out,start,finish,s,cfg,bc,stop,parts,projection,schedule)
 end
 
-function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection)
+function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection,schedule)
     for p in parse.(Int,parts)
-        dir=mkdir(joinpath(out,string(p)))
+        dir=schedule==:partition ? mkdir(joinpath(out,string(p))) : out
         empty!(events)
-        goals=[Titan.State.clock_after(_clock(s)...,s.dt_next*i/p) for i in 1:p]
+        goals=if schedule==:matched
+            [_clock(archived_cloud_state(root,cfg,k)) for k in start+1:finish]
+        elseif schedule==:adaptive
+            [_clock(stop)]
+        else
+            [Titan.State.clock_after(_clock(s)...,s.dt_next*i/p) for i in 1:p]
+        end
         @assert last(goals)==_clock(stop)
         a=copy(s)
         observe=isnothing(projection) ? nothing : track_projection(a,projection,
@@ -108,6 +116,13 @@ if first(ARGS) in ("--chords","--reuse-chords")
     exit()
 end
 first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
+if first(ARGS) in ("--adaptive","--matched")
+    @assert length(ARGS)==6
+    schedule=Symbol(ARGS[1][3:end])
+    start,finish=parse.(Int,ARGS[5:6])
+    Base.invokelatest(compare,ARGS[2:4]...,start,"1";finish,schedule)
+    exit()
+end
 if first(ARGS) in ("--ir-tracked","--ir-faces")
     method=popfirst!(ARGS)=="--ir-faces" ? :face_input : :prior_input
     include("ir_reference.jl")
@@ -135,10 +150,11 @@ if first(ARGS) in ("--factored","--restored")
         restore_error_reference()
     end
 end
-if first(ARGS)=="--single"
+if first(ARGS) in ("--single","--retry-pair")
     let finish=parse(Int,ARGS[5])
         @assert length(ARGS)>=6
-        Base.invokelatest(compare,ARGS[2:4]...,finish-1,ARGS[6:end]...;finish)
+        span=first(ARGS)=="--single" ? 1 : 2
+        Base.invokelatest(compare,ARGS[2:4]...,finish-span,ARGS[6:end]...;finish)
     end
 else
     Base.invokelatest(verify,ARGS...)

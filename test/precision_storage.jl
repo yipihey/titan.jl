@@ -2,7 +2,8 @@
 # The comparison also freezes Y as an independent sensitivity check.
 include("check_hot_thermo.jl")
 
-function write_storage(dir,out,name,start,config,shifted;both=false)
+function write_storage(dir,out,name,start,config,shifted;both=false,managed=false)
+    ledger=managed ? joinpath(dir,"pin","solver.csv") : joinpath(dir,"sequence.csv")
     for bits in (128,192)
         setprecision(BigFloat,bits) do
             path=joinpath(out,"$name-$bits.csv")
@@ -10,10 +11,11 @@ function write_storage(dir,out,name,start,config,shifted;both=false)
             open(path,"w") do io
                 print(io,"step,k,T,rho,mass,gap,change,isotope,ychange,spacing")
                 println(io,both ? ",native_gap,shifted_gap" : "")
-                for (i,row) in enumerate(eachline(joinpath(dir,"sequence.csv")))
+                for (i,row) in enumerate(eachline(ledger))
                     i==1 && continue
                     step=start.step+i-1
-                    s,c=load_checkpoint(joinpath(dir,"trial-$step.h5"))
+                    file=managed ? joinpath(dir,@sprintf("ck/ck_%09d.h5",step)) : joinpath(dir,"trial-$step.h5")
+                    s,c=load_checkpoint(file)
                     @assert s.step==step==parse(Int,first(split(row,','))) && s.r==start.r && c==config
                     b=sample(s,c,start,shifted || both)
                     for k in eachindex(a)
@@ -69,7 +71,20 @@ function endpoint_gaps(lit,root,data,out,finish)
 end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
-if first(ARGS)=="--difference"
+if first(ARGS)=="--window"
+    lit,data,out=ARGS[2:4]
+    root=joinpath(data,"window")
+    pin=joinpath(root,"pin","prefix.sha256")
+    _,cfg,_=verified_replay_context(root,pin,1494:1502)
+    initial=archived_cloud_state(root,cfg,1494)
+    replay_tables(lit,cfg)
+    mkdir(out)
+    write_storage(root,out,"managed",initial,cfg,false;managed=true)
+    for name in ("adaptive","matched")
+        write_storage(joinpath(data,name),out,name,initial,cfg,false)
+    end
+    verify_cloud_inputs(root,pin,1494:1502)
+elseif first(ARGS)=="--difference"
     define_reference()
     Base.invokelatest(endpoint_gaps,ARGS[2:5]...,parse(Int,ARGS[6]))
 else
