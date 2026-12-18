@@ -66,10 +66,12 @@ function run_case(lit,root,out,n;control_only=false)
     verify_cloud_inputs(root,manifest,n:n+2)
 end
 
-@assert Base.isprecompiled(Base.PkgId(Titan))
-const control_only=first(ARGS)=="--control-only"
-control_only && popfirst!(ARGS)
-@assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)%3==1 && length(ARGS)>1
-for j in 2:3:length(ARGS)
-    run_case(ARGS[1],ARGS[j],ARGS[j+1],parse(Int,ARGS[j+2]);control_only)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert Base.isprecompiled(Base.PkgId(Titan))
+    const control_only=first(ARGS)=="--control-only"
+    control_only && popfirst!(ARGS)
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)%3==1 && length(ARGS)>1
+    for j in 2:3:length(ARGS)
+        run_case(ARGS[1],ARGS[j],ARGS[j+1],parse(Int,ARGS[j+2]);control_only)
+    end
 end
