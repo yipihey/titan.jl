@@ -3,6 +3,9 @@
 The [matched solver comparisons](comparison/README.md) test the
 second continuum correction, timestep refinement, restart and the
 effect of isotope and gas energy arithmetic on conservation.
+The [infrared refinement study](transport/README.md) follows the
+flux difference through sixteen substeps and tests the angular
+history against steady radiation and an escaping pulse.
 
 Two isolated replays of the 8262.455 s interval from checkpoint 1396
 reproduced the entire saved endpoint. One observed Newton and the
