@@ -5,6 +5,8 @@ the original states on both sides of the coupling rejection.
 The [two replay tests](correction/README.md) recover the original
 proposals at steps 1197 and 1241 with unchanged tolerances. Interior
 IR flux differences persist under timestep refinement.
+The [subsequent managed interval](through1308/README.md) retains the
+original solver and includes the second retry.
 
 Keep the incoming 54.5 K field and solve for the signed difference in
 infrared intensity. The uniform part has zero flux in the fixed cloud

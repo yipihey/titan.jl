@@ -45,6 +45,8 @@ compares incident and net flux and traces the cost of step 1197.
 The [second continuum correction](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/correction/README.md)
 avoids two retries in isolated replays. A local IR flux discrepancy
 persists under time refinement.
+The [Run 99 archive through 1308](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/README.md)
+continues the original solver through the later retries.
 
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The
