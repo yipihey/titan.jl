@@ -6,7 +6,9 @@ under timestep refinement by a factor of about 2040. Yet the two
 transport methods disagree by **0.125%** at face 33 on the finer
 schedule. This repeats the pattern seen [earlier in accretion](../../../interface/README.md).
 It is evidence of sensitivity to the transport discretization.
-An independent reference for the physical flux is still needed.
+The [stationary reference](static/README.md) separates angular and
+radial sensitivity from direct illumination. An independent reference
+for the evolving flux is still needed.
 
 [Flux differences](flux.csv) · [Profiles](profiles.csv) ·
 [Work and energy](effort.csv) · [Gas and bands](bands.csv) ·
