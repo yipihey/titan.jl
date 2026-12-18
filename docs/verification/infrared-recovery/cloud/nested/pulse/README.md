@@ -1,0 +1,78 @@
+# Heat transport through the CMB temperature
+
+The [matched grids](../README.md) have a shared face at
+5.31439464 × 10¹⁶ cm. On 202 shells the inner neighbour, shell 136,
+cools through 54.5 K between steps 104 and 105. The radiation field in
+that shell remains **above** the CMB. Shell 137 heats up. The temperature
+inversion begins much earlier, between steps 82 and 83 at about 128 K.
+
+![Temperatures and convective heating at the affected face](pulse.svg)
+
+| Step | Inner K | Outer K | Inner convection | Outer convection | Inner H₂ loss |
+|---:|---:|---:|---:|---:|---:|
+| 94 | 87.00 | 160.69 | −0.447 | +0.347 | +2.79 × 10⁻⁶ |
+| 104 | 56.01 | 186.54 | −0.736 | +0.575 | +3.66 × 10⁻⁸ |
+| 105 | 53.25 | 188.85 | −0.757 | +0.593 | −2.62 × 10⁻⁸ |
+| 108 | 45.47 | 195.40 | −0.813 | +0.640 | −1.25 × 10⁻⁷ |
+
+Rates are instantaneous erg g⁻¹ s⁻¹. Positive convection heats and
+positive H₂ loss cools. The latter includes the return from absorption
+by the continuum. Each shell exchanges heat at two faces and has its
+own mass. The two specific heating rates need not cancel. The analysis
+recovers the common face power independently from both shell luminosities
+and heating rates, then checks it against the exported face flux.
+
+The fractional IR excess at shell 136 is about 2.70 × 10⁻¹⁰ at the
+crossing. The minimum over all shells is nonnegative at every checkpoint
+sampled. We subtract the initial bath using both stored parts of the
+group energy. A lower bound on that energy would have no effect in these
+states. A gas temperature floor would supply unaccounted energy while
+the convective flux continues. See the [outer radiation balance](../../transfer/precision/ledger/storage/run99/boundary/README.md)
+for a separate check during early accretion.
+
+## Why examine the convective response?
+
+At step 94 the speed at this face is 3.35 cm s⁻¹. Dividing the
+outward heat flux by the speed gives 33.7 times the mean evolved
+radiation energy density and 70,257 times the mean ρ kT / m_H of
+the adjacent shells. These scales are diagnostics, not bounds on
+enthalpy. The model predicts a fractional temperature contrast of
+4.53 × 10⁻⁶ and a linear density deficit of 0.516. The integral of
+2w/ℓ by trapezoids over all accepted snapshots at this fixed face
+is only 4.34 × 10⁻⁶. This measures the local crossing rate integrated
+in time. It does not follow a moving parcel.
+
+In solver `d8a19c71`, `src/hydro/ZoneResponse.jl` uses the evolved radiation
+stress for the ambient pressure gradient but equilibrium radiation at gas
+temperature for parcel derivatives and heat capacity. The large linear
+density perturbation and enthalpy contrast warrant testing that approximation
+in the dilute limit. Temperature inversion alone is insufficient to reject
+a buoyancy model. These diagnostics do not isolate the trigger or close the
+full stage energy budget. No convection, transport or floor change was made.
+
+On 101 shells, steps 49 and 50 bracket the fine-grid crossing in time.
+The gas just inside the common face is at 159.20 and 157.20 K and the
+face speed is zero at both samples. The long coarse timestep could miss
+an excursion. These runs do not establish spatial convergence.
+
+[101 history](cloud101.csv) · [101 samples](cloud101-samples.csv) ·
+[202 history](matched202.csv) · [202 samples](matched202-samples.csv)
+
+## Reproduction
+
+From the verification checkout with Python 3.12 and HDF5 tools.
+The [archive](states.tar.xz) retains the emitted profiles, pinned histories
+and selected HDF5 snapshots. Logarithmic profile data use Float32. Sample
+temperatures and radiation contrasts use the checkpoints.
+
+```bash
+set -eo pipefail
+export PYTHONPATH=test:scripts
+g=docs/verification/infrared-recovery/cloud/nested/pulse
+w=$(mktemp -d)
+(cd "$g" && shasum -a 256 -c inputs.sha256)
+tar -xJf "$g/states.tar.xz" -C "$w"
+python3 -B test/check_nested_pulse.py "$w/review" "$w/out"
+python3 -B test/plot_nested_pulse.py "$w/out/matched202.csv" > "$w/out/pulse.svg"
+for f in "$w/out/"*; do cmp "$f" "$g/${f##*/}"; done
+```

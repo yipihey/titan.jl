@@ -38,6 +38,8 @@ checks the viscous energy balance and the resolution of a spherical shock
 on subdivisions of the inner cloud grid.
 The [101 and 202 shell starts](infrared-recovery/cloud/nested/README.md)
 match the pressure fit at a common radius and refine the central sphere.
+The [cold shell on the finer grid](infrared-recovery/cloud/nested/pulse/README.md)
+shows how convection and H₂ exchange behave as the gas crosses 54.5 K.
 The [radiation boundary and retry audit](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/README.md)
 compares incident and net flux and traces the cost of step 1197.
 

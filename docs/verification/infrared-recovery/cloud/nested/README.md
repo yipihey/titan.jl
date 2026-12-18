@@ -35,6 +35,9 @@ H₂ escape differs by 0.257% relative to the coarse result. This short
 interval tests initialization and comparison at identical times. It is
 too early to assess collapse or shock convergence.
 
+The [later cold shell](pulse/README.md) crosses the CMB temperature on
+the finer grid while convective transport heats its outer neighbour.
+
 ## Reproduction
 
 In Bash in the verification checkout, with Python 3.12 and HDF5 tools
