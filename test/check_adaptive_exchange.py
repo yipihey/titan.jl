@@ -56,7 +56,7 @@ def subdivide(start,steps,n):
     return result
 
 
-def compare(data,out,matched=False,parts=1):
+def compare(data,out,matched=False,parts=1,interface=None):
     root=data/"span"
     pin=root/"pin"
     diag,costs=history(pin)
@@ -74,10 +74,13 @@ def compare(data,out,matched=False,parts=1):
         methods.append("matched")
     refinements=[n for n in (2,4) if n<=parts]
     methods.extend(f"parts-{n}" for n in refinements)
+    folders={name:data/name for name in methods}
+    if interface is not None:
+        check(parts==4,"The interface comparison needs both subdivisions")
+        folders.update({f"interface-{n}":interface/f"parts-{n}" for n in refinements})
     targets_by_name={"matched":[stamp(r,"time") for r in ref]}
-    for name in methods:
-        folder=data/name
-        targets=targets_by_name.get(name)
+    for name,folder in folders.items():
+        targets=targets_by_name.get(folder.name)
         steps,endpoints[name]=trajectory(root,folder,first,diag[0],ref,targets=targets)
         if name=="baseline":
             save(out/"control.csv",control(root,folder,ref,steps,costs))
@@ -86,7 +89,7 @@ def compare(data,out,matched=False,parts=1):
                 targets_by_name[f"parts-{n}"]=subdivide(stamp(diag[0],"time"),steps,n)
         if targets is not None:
             check([stamp(s,"time") for s in steps]==targets,"Unexpected intermediate steps")
-        if name=="parts-2":
+        if folder.name=="parts-2":
             final=endpoints[name]
             subprocess.run(["h5diff","-q",final,folder/"restart"/final.name],check=True)
         verify=summary(name,steps)
@@ -116,6 +119,9 @@ def compare(data,out,matched=False,parts=1):
         if matched:
             pairs.append(("matched",case))
         previous=case
+    if interface is not None:
+        pairs.extend((f"parts-{n}",f"interface-{n}") for n in refinements)
+        pairs.append(("interface-2","interface-4"))
     save(out/"profiles.csv",(dict(left=a,right=b,**row) for a,b in pairs
          for row in profiles(endpoints[a],endpoints[b])))
     save(out/"flux.csv",(row for pair in pairs for row in peaks(config,initial,flux,pair,interior=False)))
@@ -129,4 +135,5 @@ if __name__=="__main__":
     parser.add_argument("out",type=Path)
     parser.add_argument("--matched",action="store_true")
     parser.add_argument("--parts",type=int,choices=(1,2,4),default=1)
+    parser.add_argument("--interface",type=Path,help="Compare two-sided IR at both subdivision levels")
     compare(**vars(parser.parse_args()))

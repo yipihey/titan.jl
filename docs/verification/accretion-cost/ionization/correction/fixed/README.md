@@ -66,6 +66,8 @@ from 0.01438 to 0.00397 K and the H₂ difference from 1.32 × 10⁻⁶ to
 3.18 × 10⁻⁷. At face 33 the mean IR difference grows from 5.30 × 10⁻⁵
 to 8.42 × 10⁻⁵ and the final difference grows from 1.30 × 10⁻⁴ to
 1.38 × 10⁻⁴. Neither flux measure shows convergence here.
+The [two-sided IR experiment](interface/README.md) repeats both
+schedules with a different treatment of the interior face powers.
 
 The absolute difference between held and escaped H₂ energy, summed
 over steps, goes from 1.50 × 10³⁰ to 3.92 × 10²⁹ to 9.72 × 10³² erg.

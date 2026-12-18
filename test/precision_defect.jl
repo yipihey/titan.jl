@@ -215,10 +215,15 @@ if first(ARGS) in ("--factored","--restored")
     end
 end
 if first(ARGS)=="--refine"
-    @assert length(ARGS)==7
-    start,finish,bins=parse.(Int,ARGS[5:7])
-    @assert bins in (2,4)
-    Base.invokelatest(compare,ARGS[2:4]...,start,string(bins);finish,schedule=:refine)
+    # Reuse compiled code for a pair, with fresh state, solver and line cache.
+    @assert length(ARGS)>=7 && iseven(length(ARGS)-7)
+    start,finish=parse.(Int,ARGS[5:6])
+    for i in 7:2:length(ARGS)
+        bins=parse(Int,ARGS[i])
+        @assert bins in (2,4)
+        dir=i==7 ? ARGS[4] : ARGS[i-1]
+        Base.invokelatest(compare,ARGS[2],ARGS[3],dir,start,string(bins);finish,schedule=:refine)
+    end
     exit()
 end
 if first(ARGS) in ("--adaptive","--matched")
