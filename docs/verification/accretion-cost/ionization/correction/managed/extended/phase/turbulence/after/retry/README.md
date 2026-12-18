@@ -106,6 +106,8 @@ Both solutions gained 2.64489 × 10⁻⁷ M☉ from the imposed inflow.
 The relative discrepancies at the outer face were 6.0 × 10⁻¹⁶
 and −3.12 × 10⁻¹⁴. The rate at a fixed face is the change in
 enclosed gas mass from the origin divided by the elapsed time.
+The [gravity work audit](gravity/README.md) finds a large local
+correction at face 22 in both solutions.
 
 Maximum absolute endpoint differences were 0.01133 K in shell 13,
 1.764 cm/s at face 22 and 1.952 × 10⁻⁶ in H₂ fraction in shell 23.
