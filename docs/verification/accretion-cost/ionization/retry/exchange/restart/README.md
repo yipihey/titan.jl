@@ -19,9 +19,10 @@ when checked just after step 1184. The verifier checked the index,
 history and profile bytes against the local run and reconstructed
 central quantities, outer radii and masses, temperatures, densities
 and six species in steps 1180–1182 from HDF5. A later live check with 1,191
-frames and the archived test both extend the comparison through 1184. This checks continuity
-of the data and the published fields. Exact equality to an uninterrupted
-integration across this particular restart remains untested.
+frames and the archived test both extend the comparison through 1184.
+The [uninterrupted control](#uninterrupted-control) reproduced every
+checkpoint from 1181 through 1184 exactly in memory and under
+`h5diff`. All four radiation budget rows matched byte for byte.
 
 ## A second difficult interval
 
@@ -122,4 +123,41 @@ and the private local viewer URL, use the URL for the viewer root.
 
 ```bash
 python3 -B scripts/explorer/verify.py "$URL" run100 "$RUN" --checkpoints 1180 1184
+```
+
+### Uninterrupted control
+
+The [control sequence](sequence.csv) starts one step before the restart
+with an empty H₂ transfer cache. The first step reproduces both
+retries and all 399 linear iterations. Seven of 63 thermal correction
+attempts were accepted. The managed run reused one more transfer in
+this step. At step 1182 the restarted process begins with an empty
+cache while the control carries the preceding workspace.
+
+Use the same `w`, H and LIT as above. The control runs the original
+solver with the stored proposals and no observer or timestep cap.
+It checks every full state in memory, then compares the saved HDF5
+datasets. The sequence includes physical times and solver decisions. The original replay
+measurements are in [cost.csv](cost.csv).
+
+```bash
+set -eo pipefail
+julia --project="$H" --startup-file=no --compiled-modules=existing -t1 -e '
+include("scripts/refine_cloud_step.jl")
+include("scripts/verified_cloud.jl")
+include("scripts/cloud_window_steps.jl")
+using LinearAlgebra: BLAS
+@assert BLAS.get_num_threads()==Threads.nthreads()==1
+lit,root,out=ARGS
+stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),1180:1184)
+s=archived_cloud_state(root,cfg,1180)
+goals=[_clock(archived_cloud_state(root,cfg,k)) for k in 1181:1184]
+advance_window(lit,root,mkdir(out),s,cfg,bc,goals,_->true;record_thermal=true)
+@assert isequal(s,stop)
+' "$LIT" "$w/later" "$w/uninterrupted" >"$w/uninterrupted.log" 2>&1
+for i in 1181 1182 1183 1184;do
+    h5diff -q "$w/uninterrupted/trial-$i.h5" "$w/later/ck/ck_00000$i.h5"
+done
+cmp "$w/uninterrupted/sequence.csv" "$d/sequence.csv"
+cmp "$w/uninterrupted/radiation.csv" "$w/later/pin/radiation_budget.csv"
 ```
