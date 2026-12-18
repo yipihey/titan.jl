@@ -7,7 +7,7 @@ import sys
 from check_growth_window import trajectory
 from check_hot_proposal import targets
 from check_hot_recovery import audit, reference
-from check_thermal_grid import profiles
+from check_thermal_grid import lw_history, profiles
 from cloud_spectrum import check, checkpoint
 from compare_cloud_states import read, shell_volume, verify_same_start
 from compare_projection_window import records, reference_window, save, summary
@@ -73,6 +73,7 @@ def verify(data,out,label,root,window):
     out.mkdir()
     work=[]
     budgets=[]
+    doses=[]
     paths={}
     for name in ("2","1","4","control"):
         control=name=="control"
@@ -95,6 +96,8 @@ def verify(data,out,label,root,window):
             check(final.name==end.name,"Restart missed the endpoint")
         row=summary(name,steps)
         budgets.extend(radiation(steps,folder))
+        doses.extend(lw_history(root,name,steps,folder,
+                                start=checkpoint(root,n) if control else initial))
         del row["wall_s"]
         check(row["duration_s"]==dt,"Different elapsed times")
         work.append(dict(row,thermal_trials=sum(int(r["thermal_trials"]) for r in steps),
@@ -102,6 +105,7 @@ def verify(data,out,label,root,window):
         paths[name]=end
     save(out/"work.csv",work)
     save(out/"radiation.csv",budgets)
+    save(out/"exposure.csv",doses)
     pairs=[("control","2"),("control","1"),("1","2"),("2","4")]
     save(out/"profiles.csv",(dict(reference=x,trial=y,**r) for x,y in pairs
                              for r in profiles(paths[x],paths[y],compensated_exchange=x=="control")))

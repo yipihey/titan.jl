@@ -52,8 +52,8 @@ def profiles(left,right,**flags):
     yield differences(rows[0]["time_s"],"ir_history",x,y,(a,b))
 
 
-def lw_history(root,name,steps,folder=None):
-    previous=checkpoint(root,665)
+def lw_history(root,name,steps,folder=None,*,start=None):
+    previous=checkpoint(root,665) if start is None else start
     for r in steps:
         k=int(r["step"])
         path=checkpoint(root,k) if folder is None else folder/f"trial-{k}.h5"
