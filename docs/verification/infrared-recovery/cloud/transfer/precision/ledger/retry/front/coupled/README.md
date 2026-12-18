@@ -34,6 +34,11 @@ flux](../../../README.md#frame-and-boundary) to within 1.0e−18 in the
 same units. The estimate for step 1059 uses saved data only. This check
 does not measure the physical error in the escaping luminosity.
 
+Across all 101 shells at steps 576, 790 and 1059 the minimum gas
+temperature exceeds 262 K. The smallest IR excess is in the last
+shell at every sample and is positive. Neither a 54.5 K gas floor
+nor a CMB energy floor would activate at these three times.
+
 The edge is 283.46 light years from the origin. The last sample is
 375251.55 s (4.34 days) after the first protostar flag at step 576.
 Radiation emitted at the centre after that flag cannot physically
@@ -126,6 +131,24 @@ tar -xJf "$d/../../checks.tar.xz" -C "$w" window
 tar -xJf "$d/trials.tar.xz" -C "$w"
 python3 -B test/check_coupled_rings.py "$w/window" "$w" "$w/check"
 for file in "$w/check/"*; do cmp "$file" "$d/${file##*/}"; done
+python3 -B - "$w/saved" "$d/snapshot.csv" <<'PY'
+from pathlib import Path
+import csv, hashlib, math, sys
+from check_hot_background import A_RAD
+from compare_cloud_states import read
+folder, table = map(Path,sys.argv[1:])
+rows = list(csv.DictReader(table.open()))
+assert [int(r["step"]) for r in rows] == [576,790,1059]
+for r in rows:
+    file = folder / f"ck_{int(r['step']):09d}.h5"
+    assert hashlib.sha256(file.read_bytes()).hexdigest() == r["sha256"]
+    state = read(file,precise=True)[2]
+    bath = A_RAD*float(r["T"])**4
+    excess = [math.fsum((hi,lo,-bath))/bath for hi,lo in
+              zip(state["E_1"],state["ir_lo"],strict=True)]
+    assert min(state["T"]) == float(r["T_min"]) > float(r["T"])
+    assert min(excess) == excess[-1] == float(r["excess"]) > 0
+PY
 ```
 
 To reproduce the solves, set T to the solver checkout at
