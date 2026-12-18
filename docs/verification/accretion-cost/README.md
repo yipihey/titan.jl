@@ -1,5 +1,8 @@
 # Accretion through fixed spheres after the first protostellar surface
 
+The [surface IR survey](background/README.md) checks the incident CMB,
+escaping flux and light travel time across 2,202 saved states.
+
 The independent 101-shell collapse with compensated storage from
 initialization reaches **0.18387 M☉ yr⁻¹** through 3.140 R☉ over a
 6.922-day interval. At the same age, Run 99 gives **0.18385 M☉ yr⁻¹**.
