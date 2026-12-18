@@ -106,11 +106,13 @@ function measure(mode,lit,root,out,levels)
     end
 end
 
-@assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==5
-mode,lit,root,out,bits = ARGS
-@assert mode in ("late","both","fine","factored","paired") && !ispath(out)
-mode in ("both","paired") && define_reference()
-setprecision(BigFloat,parse(Int,bits)) do
-    levels = mode=="fine" ? (1,2,4,8,16) : mode in ("late","both") ? (1,2,4) : (1,4,16)
-    Base.invokelatest(measure,mode,lit,root,out,levels)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==5
+    mode,lit,root,out,bits = ARGS
+    @assert mode in ("late","both","fine","factored","paired") && !ispath(out)
+    mode in ("both","paired") && define_reference()
+    setprecision(BigFloat,parse(Int,bits)) do
+        levels = mode=="fine" ? (1,2,4,8,16) : mode in ("late","both") ? (1,2,4) : (1,4,16)
+        Base.invokelatest(measure,mode,lit,root,out,levels)
+    end
 end

@@ -71,11 +71,7 @@ end
 if mode in ("restored","combined")
     # Return the error controller to its original reference. Do not
     # change the thermal weights or tolerance to obtain the same step.
-    change_method(Titan.Trbdf2,"src/solver/ErrorControl.jl",
-        ("bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b",),
-        "function estimate_error(",[
-            "ρk * eint_z[k]" =>
-            "ρk * (eint_z[k] + Main.E0_H*cfg.microphysics.x_primordial/Main.Titan.Constants.M_H)"])
+    restore_error_reference()
 end
 mode in ("bounded","allfaces") && install_graded(mode=="allfaces")
 mode in ("balanced","guard") && install_balanced()

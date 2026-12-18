@@ -1,0 +1,42 @@
+// Verify outward moves on a mobile live view against a pinned Run 99 prefix.
+const assert = require("node:assert/strict");
+const {chromium} = require("playwright");
+const {read,download} = require("./explorer_numeric_csv.cjs");
+const [source,reference] = process.argv.slice(2);
+const keys = ["surface_start_step","surface_flow","surface_shift","surface_growth",
+              "surface_flow_radius","surface_inflow_rate"];
+
+(async()=>{
+  const target = new URL(source);
+  target.searchParams.set("run","run99");
+  target.searchParams.set("view","accretion");
+  const expected = read(reference);
+  assert.equal(expected.length,72);
+  assert.equal(expected.at(-1).step,1131);
+  assert(expected.at(-1).selection_solar>0);
+  const browser = await chromium.launch({args:["--disable-gpu","--renderer-process-limit=1",
+    "--js-flags=--single-threaded","--num-raster-threads=1"]});
+  try {
+    const page = await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true});
+    const errors = [];
+    page.on("pageerror",e=>errors.push(String(e)));
+    await page.goto(target.href);
+    await page.waitForFunction(()=>window.__ready);
+    assert.equal(await page.inputValue("#ty"),"@accretion");
+    assert(await page.isVisible("#accretionInfo"));
+    const history = new Map((await download(page,"#trackCSV")).map(r=>[r.step,r]));
+    for (const key of keys) {
+      assert(Number.isNaN(history.get(1059)[key]));
+      for (const row of expected) {
+        const actual = history.get(row.step)[key];
+        // One face change, plus rounding of the subtraction,
+        // conversion to years and division by the step duration.
+        assert(Math.abs(actual-row[key])<=4*Number.EPSILON*Math.abs(row[key]),key+" at "+row.step);
+      }
+    }
+    assert.deepEqual(errors,[]);
+    console.log("Verified",keys.length,"fields across",expected.length,"intervals through 1131.");
+  } finally {
+    await browser.close();
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});

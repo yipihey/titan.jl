@@ -2,7 +2,7 @@
 
 python3 -B test/check_surface_history.py RUN OUTPUT
 Use the original run or the compact verification archive.
-For a cloud_slice with checkpoint zero, use --slice RUN OUTPUT FIRST LAST.
+For a pinned cloud_slice, use --slice RUN OUTPUT FIRST LAST.
 """
 from fractions import Fraction
 import json
@@ -116,7 +116,7 @@ def check_slice(root,out,start,stop):
     pinned_provenance(root,pin/"prefix.sha256",range(first,stop+1))
     keys=("dt_s","time_s","time_lo_s","j_surface","M_surface","R_surface")
     rows,mass={},{}
-    grid=read(root/"ck/ck_000000000.h5")[2]["r"]
+    grid=read(root/"ck"/f"ck_{first:09d}.h5")[2]["r"]
     for i,d in enumerate(diagnostic,first):
         assert float(d["step"])==i
         if i<start:
@@ -129,7 +129,10 @@ def check_slice(root,out,start,stop):
         assert t==clock(row) and grid==s["r"]
         mass[i]=[x/M_SUN for x in s["m"]]
     assert max(rows)==stop
-    checked=list(support(root.parent,root.name,{i:["accretion"] for i in rows},source=pin))
+    epoch=tuple(float(diagnostic[0][k]) for k in ("time_s","time_lo_s"))
+    if first==0:
+        assert epoch==(0.,0.)
+    checked=list(support(root.parent,root.name,{i:["accretion"] for i in rows},source=pin,anchor=(first,epoch)))
     ledger=flow_history(rows,mass,grid,start,stop)
     out.mkdir()
     save(out/"support.csv",checked)

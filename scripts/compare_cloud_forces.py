@@ -46,7 +46,7 @@ class Snapshot(NamedTuple):
     time_lo: float = 0.
 
 
-def snapshot(root, step, *, initial_root=None):
+def snapshot(root, step, *, initial_root=None, anchor=(0,(0.,0.))):
     config = tomllib.loads((root / "config.toml").read_text())
     mesh = config["mesh"]
     if mesh["mode"] != "eulerian" or mesh["geometry"] != "spherical" or not mesh["regular_centre"]:
@@ -57,9 +57,13 @@ def snapshot(root, step, *, initial_root=None):
     populations = micro.get("include_h2_ali") is not False or bool(micro.get("h2_tables_sha256"))
     # For a verified continuation use the original cloud for the grid test.
     origin = root if initial_root is None else initial_root
-    cfg, t0, initial = read(origin / "ck/ck_000000000.h5",include_h2=populations)
+    # A pinned branch can start at a nonzero step and two-part epoch.
+    first,expected = anchor
+    if not 0<=first<=step:
+        raise ValueError("Expected a snapshot at or after the anchor")
+    cfg, t0, initial = read(origin / "ck" / f"ck_{first:09d}.h5",include_h2=populations,precise=True)
     current, (time,lo), state = read(root / "ck" / f"ck_{step:09d}.h5",include_h2=populations,precise=True)
-    if checkpoint_config(cfg) != config or cfg != current or t0 != 0 or initial["r"] != state["r"]:
+    if checkpoint_config(cfg) != config or cfg != current or t0 != expected or initial["r"] != state["r"]:
         raise ValueError("Configuration or grid changed")
     (_, frame_time, frame), = saved_frames(root, step, step, precise=True)
     if not math.isfinite(time) or (time,lo) != frame_time:
