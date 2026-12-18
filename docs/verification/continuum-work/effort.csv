@@ -1,0 +1,5 @@
+path,steps,retries,linear,managed_linear,managed_retained,total_saved,fixed_schedule_saved,corrections,installed,first_attempt_s
+matched,5,0,243,773,318,530,75,24,20,7077.884372009018
+adaptive,2,0,157,773,318,616,,20,8,14155.768744018036
+grid2,4,0,235,773,318,538,,27,16,7077.884372009018
+grid4,8,0,349,773,318,424,,33,32,3538.942186004509

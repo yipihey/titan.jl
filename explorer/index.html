@@ -49,6 +49,11 @@ input[type=number]::placeholder { color: var(--faint) }
 .chip { display: flex; gap: 6px; align-items: baseline }
 .chip b { font-weight: 500; color: var(--fg) }
 .chip span { color: var(--faint); font-size: 11px; letter-spacing: 0.04em }
+/* A missing step budget still occupies the same cells. Otherwise switching
+   frames reflows this panel and moves the plots below the pointer. */
+#continuumValues { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18ch),1fr)) }
+#continuumValues .chip { flex-direction:column; gap:2px; overflow-wrap:anywhere }
+#continuumNote strong { display:block }
 .specwarn { border-left: 3px solid var(--c4); padding: 6px 10px; margin: 6px 0 10px; color: var(--fg); font-size: 13px; line-height: 1.45; max-width: 75ch }
 .key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); align-items: center }
 #energyTerms { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px; margin:12px 0 }
@@ -248,7 +253,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       </div>
     </div>
     <div class="chips" id="continuumValues"></div>
-    <p class="note" id="continuumNote"></p>
+    <p class="note" id="continuumNote"><strong id="continuumStatus"></strong><span id="continuumDefinition"></span></p>
   </section>
   <section id="tracerBudget" hidden>
     <div class="bar">
@@ -429,7 +434,8 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="sechead"><h3 id="intervalTitle"></h3><button id="intervalCSV" disabled>Interval CSV</button></div>
       <div class="chips" id="intervalChips"></div>
       <p class="note">Compare the signed energy imbalance with the sum of its absolute values to see cancellation. The H₂ ratio divides that absolute sum by the sum of absolute escaping H₂ energies. Each energy total requires matching saved records for every step. The peak step has the largest absolute imbalance, shown with its sign.</p>
-      <p class="note">The interval begins after the earlier profile and includes the later step. Central extrema use all accepted steps in that interval. Ties use the first step. A missing measurement leaves that quantity blank. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation and retries. GMRES requires iteration counts for every step.</p>
+      <p class="note">The interval begins after the earlier profile and includes the later step. Central extrema use all accepted steps in that interval. Ties use the first step. A missing measurement leaves that quantity blank. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation and retries.</p>
+      <p class="note" id="outsideNote" hidden>GMRES outside accepted H₂ stages includes rejected steps and repeated stage attempts. The percentage divides their iteration count by all GMRES iterations in this interval. The peak identifies the first step with the largest extra count. Both require complete stage records.</p>
       <p class="note">Δt changes include the earlier profile’s positive timestep when available. A reversal switches between growth and shrinkage, ignoring equal steps. The largest drop is relative to the preceding accepted Δt. Output limits can also shorten a step. Newton and H₂ gas solve totals cover accepted attempts. GMRES includes retries.</p>
     </div>
     <div class="grid2">
@@ -3404,7 +3410,7 @@ function intervalCost(rows, a, b) {
   const count = x => Number.isSafeInteger(x) && x >= 0 ? x : NaN;
   const elapsed = elapsedTime();
   let time = a, wall = 0, gmres = 0, newton = 0, error = 0;
-  let recorded = 0, outside = 0;
+  let recorded = 0, outside = 0, peakOutside = 0, peakOutsideStep = NaN;
   let solves = 0, iterations = 0, comparisons = 0, reversals = 0, direction = 0;
   // Frame zero stores a proposal, before any accepted duration.
   let previous = a.step > 0 ? a.dt_s : NaN, drop = 0, dropStep = NaN;
@@ -3416,7 +3422,9 @@ function intervalCost(rows, a, b) {
     wall += o.wall_s > 0 && finite(o.wall_s) ? o.wall_s : NaN;
     gmres += count(o.gmres);
     recorded += count(o.gmres_h2);
-    outside += count(o.gmres_outside_h2);
+    const extra = count(o.gmres_outside_h2);
+    outside += extra;
+    if (extra > peakOutside) { peakOutside = extra; peakOutsideStep = o.step; }
     solves += count(o.h2_gas_solves);
     iterations += count(o.newton_iters);
     if (finite(previous) && previous > 0) {
@@ -3435,10 +3443,14 @@ function intervalCost(rows, a, b) {
   }
   if (!sameClock(time,b) || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
   const t = centralExtrema(rows,start,n,"T_c"), d = centralExtrema(rows,start,n,"rho_c");
+  const complete = Number.isSafeInteger(gmres) && recorded + outside === gmres;
   return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
     clock_increment_s:clockDifference(b,a), wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
     gmres, rejected_newton:newton, rejected_error:error,
-    gmres_h2:count(recorded), gmres_outside_h2:count(outside),
+    gmres_h2:complete ? recorded : NaN, gmres_outside_h2:complete ? outside : NaN,
+    gmres_outside_h2_fraction:complete && gmres>0 ? outside/gmres : NaN,
+    gmres_outside_h2_peak:complete ? peakOutside : NaN,
+    gmres_outside_h2_peak_step:complete ? peakOutsideStep : NaN,
     accepted_newton:iterations, accepted_h2_gas_solves:solves,
     dt_comparisons:comparisons, dt_reversals:comparisons >= 2 ? reversals : NaN,
     dt_largest_drop_fraction:comparisons ? drop : NaN, dt_largest_drop_step:dropStep,
@@ -3454,6 +3466,7 @@ function drawInterval(R) {
   const pinned = R.frames.find(f=>f.s.step === ST.pin);
   const span = intervalCost(R.perf,pinned?.s,current);
   $("intervalCSV").disabled = !span;
+  $("outsideNote").hidden = !span || !finite(span.gmres_outside_h2);
   panel._span = span;
   $("intervalTitle").textContent = span ? "Steps " + (span.from_step+1) + "–" + span.to_step :
     "Interval unavailable · incomplete or inconsistent step history";
@@ -3468,7 +3481,10 @@ function drawInterval(R) {
     ["physical time (s)",fmt(span.duration_s)],["wall time (s)",fmt(span.wall_s)],
     ["simulated s / wall s",fmt(span.simulated_s_per_wall_s)],["GMRES iterations",integer(span.gmres)],
     ...(finite(span.gmres_h2) ? [["GMRES in accepted H₂ stages",integer(span.gmres_h2)],
-      ["GMRES outside accepted H₂ stages",integer(span.gmres_outside_h2)]] : []),
+      ["GMRES outside accepted H₂ stages",integer(span.gmres_outside_h2) +
+        (finite(span.gmres_outside_h2_fraction) ? " · "+fmt(100*span.gmres_outside_h2_fraction)+"%" : "")],
+      ["peak outside accepted stages",span.gmres_outside_h2_peak>0 ?
+        at(span.gmres_outside_h2_peak,span.gmres_outside_h2_peak_step) : "–"]] : []),
     ["accepted Newton iterations",integer(span.accepted_newton)],["accepted H₂ gas solves",integer(span.accepted_h2_gas_solves)],
     ["Δt reversals",integer(span.dt_reversals)],
     ["largest Δt drop",finite(span.dt_largest_drop_step) ? at(fmt(100*span.dt_largest_drop_fraction)+"%",span.dt_largest_drop_step) :
@@ -3860,7 +3876,7 @@ $("continuumJump").addEventListener("change",event=>{
   menu.value = "";
   if (ST.playing) $("play").click();
   if (i>=0) seek(i);
-  else $("continuumNote").textContent = "No saved value for this quantity.";
+  else $("continuumStatus").textContent = "No saved value for this quantity.";
 });
 function drawContinuumBudget() {
   const run = RUNS[ST.run], s = run?.frames[ST.i]?.s;
@@ -3869,7 +3885,9 @@ function drawContinuumBudget() {
   if (!show) return;
   const available = finite(s?.radiation_absolute_erg);
   const zeroEnergy = zeroRadiationEnergy(s);
-  $("continuumNote").textContent = available ? continuumNote : "No accepted radiation budget for this frame.";
+  $("continuumStatus").textContent = available ?
+    "Accepted radiation budget for this frame." : "No accepted radiation budget for this frame.";
+  $("continuumDefinition").textContent = continuumNote;
   $("continuumValues").innerHTML = costChips([
     ["Largest local ratio",zeroEnergy ? "∞ · zero energy" : fmt(s?.radiation_relative)],
     ["Zone / group",[s?.radiation_shell,s?.radiation_group].map(x=>finite(x)?String(x):"–").join(" / ")],

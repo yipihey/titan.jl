@@ -8,7 +8,7 @@ from check_precision_defect import (checkpoint, fluxes, peaks, profiles, read, r
                                     reference_window, report, save, stamp, summary, trajectory)
 from check_precision_newton import breakdown
 from check_precision_storage import samples, storage_stats
-from cloud_prefix import pinned_provenance
+from cloud_prefix import clock_after, pinned_provenance
 
 
 def verify_retry(root, data, output):
@@ -47,8 +47,20 @@ def cost(name, folder, steps):
     return result
 
 
-def audit(data, output):
-    start, stop = 1494, 1502
+def subdivisions(clock,coarse,n):
+    """Exactly subdivide every coarse interval, including the first one."""
+    goals = []
+    for row in coarse:
+        for _ in range(n):
+            clock = clock_after(clock,float(row["dt_s"])/n)
+            goals.append(clock)
+        assert clock == stamp(row,"time")
+    return goals
+
+
+def audit(data, output, start=1494, stop=1502, *, retry=True, refine=False):
+    """Validate the managed, adaptive and matched trajectories at the same final clock."""
+    assert start<stop and (not retry or (start,stop)==(1494,1502))
     root = data/"window"
     pin = root/"pin"
     pinned_provenance(root, pin/"prefix.sha256", range(start, stop+1))
@@ -58,24 +70,38 @@ def audit(data, output):
     ref = reference_window(pin, start, stop, slice_clock=stamp(previous, "time"))
     cfg, _, initial = read(checkpoint(root, start), precise=True)
     output.mkdir()
-    verify_retry(root, data, output)
+    if retry:
+        verify_retry(root, data, output)
     work = [cost("managed", None, ref)]
     gas = list(samples(root, root, data/"storage", ref, start=start, name="managed", managed=True))
     budgets = [dict(path="managed", **storage_stats(gas))]
     paths = {"managed": checkpoint(root, stop)}
     flux, fields, equal_times = {}, [], []
-    for name in ("adaptive", "matched"):
+    methods = ["adaptive","matched"]
+    if refine:
+        methods.extend(("grid2","grid4"))
+    for name in methods:
         directory = data/name
         targets = [stamp(s, "time") for s in ref]
         if name == "adaptive":
             targets = targets[-1:]
+        elif name.startswith("grid"):
+            targets = subdivisions(stamp(previous,"time"),coarse,int(name[4:]))
         steps, last = trajectory(root, directory, start, previous, ref, targets=targets)
+        if name=="adaptive":
+            coarse = steps
+        elif name.startswith("grid"):
+            # Extra steps would invalidate a comparison at this refinement ratio.
+            assert len(steps)==len(targets) and all(stamp(r,"time")==t for r,t in zip(steps,targets,strict=True))
+            if name=="grid2":
+                subprocess.run(["h5diff","-q",last,directory/"restart"/last.name],check=True)
         # Both independent starts must reproduce the corresponding short
         # replays until the different time schedules can affect a step.
-        p = 1 if name == "adaptive" else 2
-        for k in range(start+1, start+p+1):
-            file = f"trial-{k}.h5"
-            subprocess.run(["h5diff", "-q", directory/file, data/"candidate"/str(p)/file], check=True)
+        if retry:
+            p = 1 if name == "adaptive" else 2
+            for k in range(start+1, start+p+1):
+                file = f"trial-{k}.h5"
+                subprocess.run(["h5diff", "-q", directory/file, data/"candidate"/str(p)/file], check=True)
         work.append(cost(name, directory, steps))
         storage = list(samples(root, directory, data/"storage", steps, start=start))
         budgets.append(dict(path=name, **storage_stats(storage)))
@@ -98,6 +124,9 @@ def audit(data, output):
     save(output/"profiles.csv", fields)
     save(output/"matched.csv", equal_times)
     save(output/"peak.csv", peaks(cfg, initial, flux, ("adaptive", "matched"), interior=False))
+    if refine:
+        save(output/"flux_refinement.csv",
+             peaks(cfg,initial,flux,("adaptive","grid2","grid4"),interior=False))
 
 
 if __name__ == "__main__":

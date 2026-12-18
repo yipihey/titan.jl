@@ -71,28 +71,32 @@ function endpoint_gaps(lit,root,data,out,finish)
 end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
-function window_storage(lit,data,out,isotopes)
+function window_storage(lit,data,out,mode,first_step=1494,last_step=1502)
+    isotopes=mode=="--isotopes"
     root=joinpath(data,"window")
     pin=joinpath(root,"pin","prefix.sha256")
-    _,cfg,_=verified_replay_context(root,pin,1494:1502)
-    initial=archived_cloud_state(root,cfg,1494)
+    @assert first_step < last_step
+    _,cfg,_=verified_replay_context(root,pin,first_step:last_step)
+    initial=archived_cloud_state(root,cfg,first_step)
     replay_tables(lit,cfg)
     mkdir(out)
     if !isotopes
         write_storage(root,out,"managed",initial,cfg,false;managed=true)
     end
-    names=isotopes ? ("matched","factored","restored") : ("adaptive","matched")
+    names=isotopes ? ("matched","factored","restored") :
+          mode=="--refine" ? ("adaptive","matched","grid2","grid4") : ("adaptive","matched")
     for name in names
         precisions=isotopes ? (128,192,256) : (128,192)
         write_storage(joinpath(data,name),out,name,initial,cfg,name=="restored";both=isotopes,precisions)
     end
-    verify_cloud_inputs(root,pin,1494:1502)
+    verify_cloud_inputs(root,pin,first_step:last_step)
 end
 
-if first(ARGS) in ("--window","--isotopes")
+if first(ARGS) in ("--window","--isotopes","--refine")
+    @assert length(ARGS) in (4,6)
     isotopes=first(ARGS)=="--isotopes"
     isotopes && define_reference()
-    Base.invokelatest(window_storage,ARGS[2:4]...,isotopes)
+    Base.invokelatest(window_storage,ARGS[2:4]...,first(ARGS),parse.(Int,ARGS[5:end])...)
 elseif first(ARGS)=="--difference"
     define_reference()
     Base.invokelatest(endpoint_gaps,ARGS[2:5]...,parse(Int,ARGS[6]))

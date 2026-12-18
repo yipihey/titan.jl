@@ -1,5 +1,9 @@
 # Why did Run 99 reject step 1495?
 
+The [later test at steps 1552–1556](../../../../../../../../../continuum-work/README.md)
+separates the work saved at fixed step lengths from work in discarded
+attempts and tests the adaptive schedule under time refinement.
+
 The [isotope inventory and energy comparison](isotopes/README.md)
 tests the arithmetic behind the measured conservation differences.
 

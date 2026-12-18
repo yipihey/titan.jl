@@ -64,6 +64,9 @@ function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection,sch
             [_clock(archived_cloud_state(root,cfg,k)) for k in start+1:finish]
         elseif schedule==:adaptive
             [_clock(stop)]
+        elseif schedule==:refine
+            accepted_clocks(joinpath(dirname(out),"adaptive","sequence.csv"),
+                            s,[_clock(stop)],1;subdivide=p,warmup=false)
         else
             [Titan.State.clock_after(_clock(s)...,s.dt_next*i/p) for i in 1:p]
         end
@@ -85,9 +88,9 @@ function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection,sch
             # Restore a saved intermediate state with a fresh workspace
             # and no transfer cache. Require the same complete endpoint.
             middle=only(k for k in start+1:a.step-1 if
-                        _clock(first(Titan.load_checkpoint(joinpath(dir,"trial-$k.h5"))))==first(goals))
+                        _clock(first(Titan.load_checkpoint(joinpath(dir,"trial-$k.h5"))))==goals[end-1])
             b,c=Titan.load_checkpoint(joinpath(dir,"trial-$middle.h5"))
-            @assert c==cfg && _clock(b)==first(goals)
+            @assert c==cfg && _clock(b)==goals[end-1]
             restart=mkdir(joinpath(out,"restart"))
             resume=isnothing(projection) ? nothing : track_projection(b,joinpath(dir,"projection-$middle.h5"),
                 joinpath(dir,"trial-$middle.h5"),restart)
@@ -127,6 +130,13 @@ if first(ARGS) in ("--factored","--restored")
         define_reference(;install=true)
         restore_error_reference()
     end
+end
+if first(ARGS)=="--refine"
+    @assert length(ARGS)==7
+    start,finish,bins=parse.(Int,ARGS[5:7])
+    @assert bins in (2,4)
+    Base.invokelatest(compare,ARGS[2:4]...,start,string(bins);finish,schedule=:refine)
+    exit()
 end
 if first(ARGS) in ("--adaptive","--matched")
     @assert length(ARGS)==6

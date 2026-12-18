@@ -1,5 +1,9 @@
 # Explorer verification
 
+The [Run 99 interval test](../continuum-work/README.md#explorer-check)
+checks the share and peak of GMRES iterations outside accepted stages,
+frame changes on a phone and exports against the recorded solver data.
+
 These are diagnostic tests of the Eulerian recipe and a separate saved
 stellar fixture. The short cloud run uses analytic molecular cooling.
 Neither experiment demonstrates a continuous stellar trajectory.

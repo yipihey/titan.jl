@@ -1,5 +1,5 @@
 // node test/explorer_continuum.cjs EXPLORER_URL radiation_budget.csv
-// Select a contiguous, every-step run in the URL. The first frame is the origin.
+// Select a contiguous, every-step run in the URL. Frame zero may be a handoff.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("playwright");
@@ -12,7 +12,8 @@ function csv(path) {
 const records = csv(file);
 function peakStep(key) {
   const value = r=>r[key]==="Inf" ? Infinity : Number(r[key]);
-  return records.reduce((a,b)=>value(b)>value(a) ? b : a).step;
+  const peak=records.reduce((a,b)=>value(b)>value(a) ? b : a);
+  return String(records.indexOf(peak)+1);
 }
 async function check(browser, mobile) {
   const page = await browser.newPage({viewport:{width:mobile?375:1280,height:812},isMobile:mobile,hasTouch:mobile});
@@ -28,11 +29,14 @@ async function check(browser, mobile) {
   await page.evaluate(()=>window.__ex.seek(0));
   assert(await page.isVisible("#continuumBudget"));
   assert.match(await page.textContent("#continuumNote"),/No accepted/);
+  const height=()=>page.locator("#continuumBudget").evaluate(el=>el.getBoundingClientRect().height);
+  const firstHeight=await height();
   for (const key of ["relative","absolute_erg"]) {
     await page.selectOption("#continuumJump",key);
     assert.equal(await page.inputValue("#frame"),peakStep(key));
     assert.equal(await page.inputValue("#continuumJump"),"");
     assert.match(await page.textContent("#continuumNote"),/can cancel/);
+    assert.equal(await height(),firstHeight);
   }
   assert.deepEqual(await page.evaluate(()=>{
     const frames = [null,3,3,null].map(radiation_relative=>({s:{radiation_relative}}));
@@ -62,6 +66,7 @@ async function check(browser, mobile) {
       ++checked;
     }
     await page.evaluate(k=>window.__ex.seek(k),i+1);
+    assert.equal(await height(),firstHeight);
     const values = await page.locator("#continuumValues b").allTextContents();
     assert.equal(values[1],expected.shell+" / "+expected.group);
     assert.equal(values[0],await page.evaluate(x=>fmt(x),Number(expected.relative)));

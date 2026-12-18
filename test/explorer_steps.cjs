@@ -195,6 +195,20 @@ async function verifyCentralHistory(page) {
     const a={step:0,time_s:0}, b={step:4,time_s:4};
     const data=[204,281,241,281].map((T_c,i)=>({step:i+1,t_s:i+1,dt_s:1,T_c,rho_c:4-i}));
     const sparse=intervalCost(data,a,b);
+    const linear=[0,8,2,8].map((extra,i)=>({...data[i],gmres:extra+1,gmres_h2:1,gmres_outside_h2:extra}));
+    const full=intervalCost(linear,a,b);
+    if (full.gmres_outside_h2_fraction!==18/22 || full.gmres_outside_h2_peak!==8 ||
+        full.gmres_outside_h2_peak_step!==2) throw Error("Wrong linear work or peak tie");
+    const noExtra=intervalCost(linear,a,{step:1,time_s:1});
+    if (noExtra.gmres_outside_h2_fraction!==0 || noExtra.gmres_outside_h2_peak!==0 ||
+        !Number.isNaN(noExtra.gmres_outside_h2_peak_step)) throw Error("Spurious peak");
+    linear[0].gmres=linear[0].gmres_h2=0;
+    if (!Number.isNaN(intervalCost(linear,a,{step:1,time_s:1}).gmres_outside_h2_fraction))
+      throw Error("Fraction defined with no linear work");
+    delete linear[1].gmres_h2;
+    const missing=intervalCost(linear,a,b);
+    if (![missing.gmres_outside_h2_fraction,missing.gmres_outside_h2_peak,
+          missing.gmres_outside_h2_peak_step].every(Number.isNaN)) throw Error("Incomplete stages");
     data[1].T_c=NaN;
     const partial=intervalCost(data,a,b);
     const changes=[2,2,1,2].map((dt_s,i)=>({step:i+1,t_s:[2,4,5,7][i],dt_s,
@@ -230,6 +244,11 @@ async function verifyCentralHistory(page) {
   if (rows.every(([k])=>times.has(k) && linear.has(k))) {
     assert.equal(result.gmres_h2,rows.reduce((s,[k])=>s+linear.get(k),0));
     assert.equal(result.gmres_outside_h2,rows.reduce((s,[k])=>s+counts.get(k)-linear.get(k),0));
+    const extra=rows.map(([k])=>counts.get(k)-linear.get(k));
+    const peak=extra.reduce((a,b)=>Math.max(a,b),0);
+    assert.equal(result.gmres_outside_h2_fraction,result.gmres_outside_h2/result.gmres);
+    assert.equal(result.gmres_outside_h2_peak,peak);
+    assert.equal(result.gmres_outside_h2_peak_step,peak ? rows[extra.indexOf(peak)][0] : NaN);
   } else {
     assert(Number.isNaN(result.gmres_h2) && Number.isNaN(result.gmres_outside_h2));
   }
@@ -260,6 +279,17 @@ async function verifyCentralHistory(page) {
   }
   assert.match(await page.textContent("#intervalChips"),/central T range/);
   assert.match(await page.textContent("#intervalChips"),/Δt reversals/);
+  assert.equal(await page.isVisible("#outsideNote"),Number.isFinite(summary.gmres_outside_h2));
+  if (Number.isFinite(summary.gmres_outside_h2_fraction)) {
+    const fraction=await page.evaluate(x=>fmt(100*x),summary.gmres_outside_h2_fraction);
+    const countChip=page.locator("#intervalChips .chip").filter({hasText:"GMRES outside accepted H₂ stages"});
+    assert.equal(await countChip.locator("b").textContent(),summary.gmres_outside_h2+" · "+fraction+"%");
+  }
+  if (summary.gmres_outside_h2_peak>0) {
+    const peakChip=page.locator("#intervalChips .chip").filter({hasText:"peak outside accepted stages"});
+    assert.equal(await peakChip.locator("b").textContent(),
+      summary.gmres_outside_h2_peak+" · step "+summary.gmres_outside_h2_peak_step);
+  }
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.click("#pin");
   console.log("Verified interval",result.from_step,result.to_step,"T range (K)",result.range_T_c_K);
