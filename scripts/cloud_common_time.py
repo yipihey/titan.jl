@@ -90,6 +90,18 @@ def work(label,phase,states,costs,lo,hi):
                 abs_erg=fsum(abs(s["imbalance"]) for s in steps))
 
 
+def enclosed_mass(state):
+    """Cumulative gas mass in solar masses, retaining both density words."""
+    # A small mass gain can sit below the spacing of the entire cloud.
+    grid=state["r"]
+    enclosed=Fraction()
+    masses=[]
+    for a,b,rho,low in zip(grid[:-1],grid[1:],state["rho"],state["rho_lo"],strict=True):
+        enclosed += (Fraction(rho)+Fraction(low))*Fraction(shell_volume(a,b))
+        masses.append(enclosed/Fraction(M_SUN))
+    return masses
+
+
 def sample(root,states,target,grid):
     lo,hi,w = bracket(states,target)
     left,right = (int(float(states[i]["step"])) for i in (lo,hi))
@@ -102,15 +114,7 @@ def sample(root,states,target,grid):
         if (checkpoint_config(header)!=cfg or t!=clock(states[i]) or x["r"]!=grid
                 or x["T"][0]!=float(states[i]["T_c"])):
             raise ValueError("Different checkpoint or diagnostic")
-        # The small accreted mass can sit below the spacing of the
-        # total cloud mass. Keep both density words through subtraction.
-        enclosed = Fraction()
-        masses = []
-        for a,b,rho,low in zip(grid[:-1],grid[1:],x["rho"],x["rho_lo"],strict=True):
-            vol = shell_volume(a,b)
-            enclosed += (Fraction(rho)+Fraction(low))*Fraction(vol)
-            masses.append(enclosed/Fraction(M_SUN))
-        return x,masses
+        return x,enclosed_mass(x)
     a,ma = load(left,lo)
     b,mb = (a,ma) if left==right else load(right,hi)
     def interp(x,y):

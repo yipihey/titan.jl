@@ -1,0 +1,2 @@
+method,parts,newton,gmres,transfers,attempts,accepted,wall_s,compile_s,allocated_bytes,peak_rss_bytes,abs_rad_erg,signed_rad_erg,max_ratio,error,imbalance_erg,escape_erg,cap_count,next_s
+trial,15,154,826,76,63,60,872.8102326640001,400.83785741300005,43199046176,7216873472,5.8594934152008946e+38,-4.549268653111886e+37,0.7377857563004097,0.6604547465769101,3.595962791269258e+35,4.513518171195684e+41,2,4181.480061075694

@@ -10,6 +10,8 @@ as the earlier experiment at step 1143. The live solver was unchanged.
 The [fixed-clock comparison](fixed/README.md) isolates the correction
 from the effect of longer steps. It also checks the restart and
 shows why the low energy error here needs further refinement tests.
+The [longer replay](interval/README.md) extends the same comparison to
+2.65 days and checks accretion, radiation and H₂ sensitivity.
 
 [Control and discarded work](control.csv) · [Totals](effort.csv) ·
 [Accepted gas checks](bands.csv) · [Local radiation residuals](local.csv) ·
