@@ -1,5 +1,8 @@
 # Two Run 99 retries with a second continuum correction
 
+The [continuous comparison](interval/README.md) tests the correction
+over 20 managed steps with two output schedules.
+
 The [first retry](../README.md) followed convergence of the inner Newton
 solves. A held-field gas energy check at shell 17 was still open.
 In solver `1be8caa9`, when an existing local radiation correction leaves

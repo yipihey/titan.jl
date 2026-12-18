@@ -15,21 +15,32 @@ from compare_projection_window import records, reference_window, save, summary
 from refinement_cost import stamp
 
 
-def fluxes(initial,folder,steps):
+def fluxes(initial,folder,steps,*,stage_files=False):
     """Average only the gas-frame IR moment, without advection or pressure work."""
     radii,old=initial["r"],initial["F_1"]
     gamma=2-sqrt(2)
     c=(1-gamma)/(2-gamma)
     terms=[[] for _ in radii]
-    groups=groupby(records(folder/"stage.csv"),lambda r:int(r["step"]))
+    def from_files():
+        # These are stage-only states. Their clocks do not label physical endpoints.
+        for s in steps:
+            step=int(s["step"])
+            _,_,stage=read(folder/f"tr-only-{step}.h5",precise=True)
+            check(stage["r"]==radii,"Moving stage grid")
+            yield step,stage["F_1"]
+    groups=from_files() if stage_files else groupby(records(folder/"stage.csv"),lambda r:int(r["step"]))
     for s,(step,chunk) in zip(steps,groups,strict=True):
         check(step==int(s["step"]),"Wrong stage step")
         _,_,state=read(folder/f"trial-{step}.h5",precise=True)
         end=state["F_1"]
         for j,(r,row) in enumerate(zip(radii,chunk,strict=True)):
-            check(int(row["face"])==j+1 and float(row["r"])==r and
-                  float(row["endpoint"])==end[j],"Wrong flux face")
-            mean=(old[j]+float(row["tr"]))/2
+            if stage_files:
+                tr=row
+            else:
+                check(int(row["face"])==j+1 and float(row["r"])==r and
+                      float(row["endpoint"])==end[j],"Wrong flux face")
+                tr=float(row["tr"])
+            mean=(old[j]+tr)/2
             terms[j].append(float(s["dt_s"])*((1-c)*mean+c*end[j]))
         old=end
     duration=fsum(float(s["dt_s"]) for s in steps)
