@@ -32,6 +32,55 @@ def startup(root):
                        min_excess=min(excess),max_excess=max(excess),outer_excess=excess[-1])
 
 
+def stage_blocks(ends,accepted,dt,retries,cap):
+    """Reconstruct halved TR-BDF2 attempts that exhausted a gas coupling loop."""
+    last=0
+    stages=[]
+    for i in range(retries+1):
+        h=dt*2**(retries-i)
+        # Keep the names used in the original one-retry tables.
+        prefix=(("full_","half_")[i] if retries==1 else
+                f"attempt{i+1}_" if retries else "")
+        def count(theta,duration):
+            n=0
+            for r in ends[last:]:
+                if float(r["theta"])!=theta or float(r["dt"])!=duration:
+                    break
+                n+=1
+            return n
+        tr=count(.5,GAMMA*h)
+        check(0<tr<=cap,"Missing or oversized TR stage")
+        last+=tr
+        stages.append((prefix+"TR",last))
+        bdf=count(1.,C2*h)
+        if i==retries:
+            check((tr,bdf)==accepted and 0<bdf<=cap,"Different retained stages")
+        else:
+            check((not bdf and tr==cap) or bdf in (cap,2*cap),"Unexpected coupling budget")
+        if bdf:
+            stages.append((prefix+"BDF",last+min(cap,bdf)))
+            if bdf==2*cap:
+                stages.append((("fresh_BDF" if retries==1 else prefix+"fresh_BDF"),last+bdf))
+            last+=bdf
+    check(last==len(ends),"Unaccounted Newton exits")
+    return stages
+
+
+def verify_gas(row):
+    terms=[float(row["temperature"])]
+    if row["combined"]=="true":
+        terms.extend(-float(row[f"E{g}"]) for g in range(1,7))
+    # Allow one ulp per term at the scale of the absolute sum for
+    # different summation orders in the independent gas check.
+    gas=float(row["gas"])
+    check(abs(fsum(terms)-gas)<=len(terms)*ulp(fsum(map(abs,terms))),
+          "Incorrect gas residual")
+    signed=gas*float(row["dt"])
+    limit=float(row["tol"])*float(row["energy"])
+    check(abs(signed)/limit==float(row["ratio"]) and (abs(signed)<=limit)==(row["ok"]=="true"),
+          "Inconsistent gas balance")
+
+
 def breakdown(root,data,*,retry=True):
     history=records(root/"pin/solver.csv")
     managed=history[0]
@@ -48,27 +97,12 @@ def breakdown(root,data,*,retry=True):
     ends=records(data/"returns.csv")
     starts=records(data/"residuals.csv")
     gas=records(data/"closures.csv")
-    if retry:
-        # One reduction after exhausting the intermediate or endpoint
-        # coupling loop. The latter may include a fresh endpoint solve.
-        check(int(managed["rejected_newton"])==1 and int(managed["rejected_error"])==0
-              and managed["mode"]=="trbdf2","Expected one Newton retry")
-        cap=tomllib.loads((root/"config.toml").read_text())["solver"]["newton_max_iter"]
-        rejected=len(ends)-int(midpoint["solves"])-int(endpoint["solves"])
-        n=next((i for i,s in enumerate(ends[:rejected]) if float(s["theta"])==1),rejected)
-        check(0<n<=cap and (n==rejected==cap or rejected-n in (cap,2*cap)),
-              "Unexpected coupling budget")
-        stages=[("full_TR",n)]
-        if n<rejected:
-            stages.append(("full_BDF",n+cap))
-        if rejected-n==2*cap:
-            stages.append(("fresh_BDF",rejected))
-        stages.extend([("half_TR",rejected+int(midpoint["solves"])),("half_BDF",len(ends))])
-    else:
-        check(int(managed["rejected_newton"])==int(managed["rejected_error"])==0 and
-              managed["mode"]=="trbdf2","Expected a single accepted TR-BDF2 attempt")
-        n=int(midpoint["solves"])
-        stages=(("TR",n),("BDF",n+int(endpoint["solves"])))
+    retries=int(managed["rejected_newton"])
+    check((retries>0)==retry and retries>=0 and int(managed["rejected_error"])==0
+          and managed["mode"]=="trbdf2","Unexpected TR-BDF2 retry history")
+    cap=tomllib.loads((root/"config.toml").read_text())["solver"]["newton_max_iter"]
+    stages=stage_blocks(ends,(int(midpoint["solves"]),int(endpoint["solves"])),
+                        float(seq["dt_s"]),retries,cap)
     calls=list(range(1,stages[-1][1]+1))
     check([int(s["call"]) for s in ends]==calls and
           all(s["converged"]=="true" for s in ends),"Unexpected Newton exit")
@@ -76,7 +110,10 @@ def breakdown(root,data,*,retry=True):
           "Missing thermal check")
     # The reused preconditioner changes the first solve's path. Compare
     # measured diagnostics thereafter without inferring full state equality.
-    if retry and rejected-n==2*cap:
+    for name,last in stages:
+        if not name.endswith("fresh_BDF"):
+            continue
+        n=last-2*cap
         for table,first in ((ends,n+1),(starts,n+2)):
             def attempt(offset):
                 return [{k:v for k,v in row.items() if k not in ("call","gmres")}
@@ -91,17 +128,7 @@ def breakdown(root,data,*,retry=True):
     for s in gas:
         check(s["phase"] in ("held","trial") and int(s["call"]) in calls and
               s["dt"]==ends[int(s["call"])-1]["dt"],"Wrong thermal solve")
-        terms=[float(s["temperature"])]
-        if s["combined"]=="true":
-            terms.extend(-float(s[f"E{g}"]) for g in range(1,7))
-        # Allow one ulp per term at the scale of the absolute sum for
-        # different summation orders in the independent gas check.
-        check(abs(fsum(terms)-float(s["gas"]))<=len(terms)*ulp(fsum(map(abs,terms))),
-              "Incorrect gas residual")
-        signed=float(s["gas"])*float(s["dt"])
-        limit=float(s["tol"])*float(s["energy"])
-        check(abs(signed)/limit==float(s["ratio"]) and (abs(signed)<=limit)==(s["ok"]=="true"),
-              "Inconsistent gas balance")
+        verify_gas(s)
     # Check the actual crossover to the accepted attempt against native H2 records.
     check(int(ends[-1]["gmres"])==int(seq["gmres"]) and
           int(managed["newton"])==int(seq["accepted_newton"])==int(midpoint["newton"])+int(endpoint["newton"]),
@@ -110,11 +137,6 @@ def breakdown(root,data,*,retry=True):
     accepted=dict(zip((s[0] for s in stages[-2:]),(midpoint,endpoint)))
     for name,last in stages:
         block=ends[prev:last]
-        duration=float(seq["dt_s"])*(2 if retry and prev<rejected else 1)
-        theta,factor=(.5,GAMMA) if name.endswith("TR") else (1.,C2)
-        check(block and all(float(s["dt"])==duration*factor and
-                            float(s["theta"])==theta for s in block),
-              "Unexpected stage")
         work=int(block[-1]["gmres"])-(int(ends[prev-1]["gmres"]) if prev else 0)
         if name in accepted:
             native=accepted[name]

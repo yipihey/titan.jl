@@ -45,6 +45,9 @@ endpoint. This leaves 313 outside those stages. The two Newton retries
 and the accepted time-error estimate of 0.00675 refer to different
 attempts. The latter gives no error estimate for either rejected
 proposal. Counts alone cannot isolate a failed residual row.
+The [step 1629 replay](retry/README.md) identifies the failing
+post-Newton gas check and tests the atomic line correction at the
+same saved state.
 
 ## Interpolation and disagreement
 
