@@ -1,5 +1,8 @@
 # Testing the isotope option in the solver
 
+The [active burning and temperature study](arithmetic/README.md)
+tests the isotope and gas energy arithmetic on three time grids.
+
 The [joint flux and projection trials](../README.md) can now be
 reproduced without substituting functions in a running solver.
 The fresh-run flag `--balanced-isotopes` selects bounded joint

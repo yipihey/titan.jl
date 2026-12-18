@@ -10,8 +10,8 @@ include("../scripts/cloud_refinement.jl")
 include("burning_fixture.jl")
 include("balanced_faces.jl")
 
-function replay(label,out,parts,compatible)
-    (;st,cfg,bc) = fixture(label,compatible)
+function replay(label,out,parts,compatible,joint;first_interval=false)
+    (;st,cfg,bc) = fixture(label,compatible;joint)
     @assert cfg.hydro.gravity===:newtonian && cfg.microphysics.include_nucnet
     @assert cfg.microphysics.include_deuterium && cfg.microphysics.kinetics===:primordial_coupled
     # These legacy fixtures have a stale transfer flag but no line state.
@@ -25,7 +25,7 @@ function replay(label,out,parts,compatible)
         s = copy(st)
         nk = NKWorkspace(L.neqn,s.nz+1;max_gmres=cfg.solver.gmres_max_iter)
         i = 0
-        for goal in 1:n
+        for goal in 1:(first_interval ? n÷32 : n)
             target = Titan.State.clock_after(_clock(st)...,st.dt_next*(goal/n))
             while _clock(s)<target
                 i += 1
@@ -62,18 +62,27 @@ end
 @assert Threads.nthreads()==BLAS.get_num_threads()==1 && length(ARGS)>=4
 mode,label,out = ARGS[1:3]
 parts = parse.(Int,ARGS[4:end])
-@assert mode in ("native","paired","restored","gravity","combined","bounded","allfaces","balanced","guard") && all(ispow2,parts) && allunique(parts)
+@assert all(ispow2,parts) && allunique(parts)
+if mode in ("first","temperature","finer_start","finest_start")
+    # Each partition must land on the first target of the 32-step run.
+    @assert label=="deuterium" && basename(out)==mode && minimum(parts)>=32
+    if mode=="temperature"
+        # Only the temperature curvature enters at full weight. All
+        # other terms and the rejection and retry rules stay intact.
+        change_method(Titan.Trbdf2,"src/solver/ErrorControl.jl",
+            ("bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b",),
+            "function estimate_error(",["e_T   = wc * fac *"=>"e_T   = fac *"])
+    end
+    mkdir(out)
+    Base.invokelatest(replay,label,out,parts,true,true;first_interval=true)
+    exit()
+end
+joint = mode in TYPED_BURNING_TRIALS
+@assert joint || mode in ("native","paired","restored","gravity","combined","bounded","allfaces","balanced","guard")
 mkdir(out)
-if mode in ("paired","restored","combined")
-    define_reference(;install=true)
-    install_factored()
-end
-if mode in ("restored","combined")
-    # Return the error controller to its original reference. Do not
-    # change the thermal weights or tolerance to obtain the same step.
-    restore_error_reference()
-end
+burning_arithmetic(mode)
 mode in ("bounded","allfaces") && install_graded(mode=="allfaces")
 mode in ("balanced","guard") && install_balanced()
 mode=="guard" && isotope_projection()
-Base.invokelatest(replay,label,out,parts,mode in ("gravity","combined","bounded","allfaces","balanced","guard"))
+compatible = joint || mode in ("gravity","combined","bounded","allfaces","balanced","guard")
+Base.invokelatest(replay,label,out,parts,compatible,joint)

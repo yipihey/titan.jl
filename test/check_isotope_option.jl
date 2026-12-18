@@ -3,6 +3,7 @@ using Titan, LinearAlgebra
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.Trbdf2: advance_step!
 include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
+include("burning_fixture.jl")
 
 function check_state(trial,ref,location)
     if !isequal(trial,ref)
@@ -12,25 +13,28 @@ function check_state(trial,ref,location)
 end
 
 function replay(archive,out,name,n)
-    @assert name in ("native","gravity","finer","balanced","refined","guard","guardfine")
+    last_only = name in TYPED_BURNING_TRIALS
+    @assert last_only || name in ("native","gravity","finer","balanced","refined","guard","guardfine")
     (;st,cfg,bc) = Experiment.reference("deuterium",-1.)
     final_clock = Titan.State.clock_after(st.time,st.time_lo,st.dt_next)
     base = Titan.Config.config_to_dict(cfg)
     base["hydro"]["compatible_gravity_work"] = name!="native"
     expected = Titan.Config.config_from_dict(base)
-    if name in ("balanced","refined","guard","guardfine")
+    if last_only || name in ("balanced","refined","guard","guardfine")
         base["hydro"]["balanced_isotope_flux"] = true
     end
-    if name in ("guard","guardfine")
+    if last_only || name in ("guard","guardfine")
         base["solver"]["isotope_projection"] = "underflow"
     end
     cfg = Titan.Config.config_from_dict(base)
+    last_only && (expected=cfg)
     L = Experiment.check_layout(st,cfg)
     fresh() = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     nk = fresh()
     dir = joinpath(archive,name)
     header,rows... = readlines(joinpath(dir,"steps.csv"))
     keys = Tuple(Symbol.(split(header,',')))
+    count_steps = count(line->parse(Int,first(split(line,',')))==n,rows)
     i = 0
     for line in rows
         r = NamedTuple{keys}(Tuple(split(line,',')))
@@ -38,6 +42,12 @@ function replay(archive,out,name,n)
         i += 1
         @assert parse(Int,r.i)==i
         path = joinpath(dir,string(n))
+        if last_only
+            i==count_steps || continue
+            @assert i>1
+            st,restored = load_checkpoint(joinpath(path,"end-$(i-1).h5"))
+            @assert cfg==restored
+        end
         ref,c = load_checkpoint(joinpath(path,"end-$i.h5"))
         tr,d = load_checkpoint(joinpath(path,"tr-$i.h5"))
         @assert c==d==expected
@@ -71,9 +81,21 @@ function replay(archive,out,name,n)
 end
 
 @assert Threads.nthreads()==BLAS.get_num_threads()==1
+if first(ARGS)=="--last"
+    _,archive,out,name = ARGS
+    @assert name in TYPED_BURNING_TRIALS
+    include("isotope_arithmetic.jl")
+    burning_arithmetic(name)
+    mkdir(out)
+    for n in (8,16,32)
+        Base.invokelatest(replay,archive,out,name,n)
+    end
+    exit()
+end
 archive,out = ARGS[1:2]
 mkdir(out)
 for item in ARGS[3:end]
     name,n = split(item,":")
+    @assert !(name in TYPED_BURNING_TRIALS)
     replay(archive,out,name,parse(Int,n))
 end

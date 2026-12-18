@@ -7,10 +7,10 @@ include("burning_fixture.jl")
 include("isotope_arithmetic.jl")
 include("balanced_faces.jl")
 
-function measure(label,root,n,out,isotope)
+function measure(label,root,n,out,isotope;typed=false)
     dir = joinpath(root,string(n))
     _,c = Titan.load_checkpoint(joinpath(dir,"end-1.h5"))
-    (;st,cfg,bc) = fixture(label,c.hydro.compatible_gravity_work)
+    (;st,cfg,bc) = fixture(label,c.hydro.compatible_gravity_work;joint=typed)
     @assert cfg==c && !ispath(out)
     L = Experiment.check_layout(st,cfg)
     a = st
@@ -24,13 +24,12 @@ function measure(label,root,n,out,isotope)
                                          (2,b,hist,C2*b.dt,1.,1.))
             sink = _line_snapshot(s,h,cfg,bc,L,dt,theta,nothing)
             w = _resid_ws(Float64,s.nz,L.ng,L.ns,s.nnuc)
-            j = isotope
-            for k in 1:s.nz
+            for j in (typed ? (2,3) : (isotope,)), k in 1:s.nz
                 r = sink[:residual][(k-1)*L.neqn+L.iy0+j]
                 row = (;n,i,stage,k,dt,r_cm=s.r[k+1],rho=s.rho[k],T=s.T[k],
                      mass=w.dmn[k],old=h.Y_nuc[j,k],Y=s.Y_nuc[j,k],reaction=weight*dt*w.dmθ[k]*w.Ydot_z[j,k],
                      residual=weight*dt*r,delta_Y=dt*r/w.dmn[k])
-                Experiment.append_row(out,row)
+                Experiment.append_row(out,typed ? (;j,row...) : row)
             end
         end
         a=b
@@ -79,6 +78,14 @@ if ARGS[1]=="--guard"
     exit()
 end
 mode = basename(ARGS[2])
+if first(ARGS)=="--typed"
+    @assert length(ARGS)==3 && mode in TYPED_BURNING_TRIALS
+    burning_arithmetic(mode)
+    for n in (8,16,32)
+        Base.invokelatest(measure,"deuterium",ARGS[2],n,joinpath(ARGS[3],"$mode-$n.csv"),2;typed=true)
+    end
+    exit()
+end
 @assert mode in ("gravity","bounded","allfaces","balanced")
 mode in ("bounded","allfaces") && install_graded(mode=="allfaces")
 mode=="balanced" && install_balanced()

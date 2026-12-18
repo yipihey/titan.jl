@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tomllib
 
-from check_burning_grid import inspect, trace, JOINT
+from check_burning_grid import inspect, trace, JOINT, TYPED
 from cloud_prefix import file_digest
 from cloud_spectrum import check
 from compare_cloud_states import read, differences
@@ -125,11 +125,29 @@ def compare(w,out):
     save(out/"decisions.csv",(r for m in ("gravity","bounded","balanced") for r in decisions(w,m)))
     save(out/"helium.csv",check_helium(w))
     samples = records(w/"old.csv")+records(w/"new.csv")+records(w/"guards.csv")
+    compare_transport(w,out,MODES,samples,original_pairs())
+
+
+def original_pairs():
+    for n in (1,2,4,8,16,32):
+        new = "balanced" if n<=8 else "refined"
+        guard = "guard" if n<=8 else "guardfine"
+        yield (new,guard,n,n)
+        yield ("bounded",new,n,n)
+        yield ("gravity" if n<=8 else "finer",new,n,n)
+        if n>1:
+            yield ("balanced" if n<=16 else "refined",new,n//2,n)
+            yield ("guard" if n<=16 else "guardfine",guard,n//2,n)
+
+
+def compare_transport(w,out,modes,samples,pairs):
     nuclides = []
     states,summary,profiles = {},[],[]
+    grids = {}
     original = None
-    for mode in MODES:
+    for mode in modes:
         totals,steps,settings,states[mode],faces = inspect(w,mode)
+        grids[mode] = totals
         if original is None:
             original = settings
         check(original==settings,"Different physical configurations")
@@ -148,7 +166,7 @@ def compare(w,out):
             check(min(float(r["D28"]) for r in rows)==next(
                 f["min_D"] for f in faces if f["n"]==n and f["face"]==28),"Unmatched flux")
             check(float(rows[0]["initial"])==float(samples[0]["initial"]),"Changed input")
-            if mode in JOINT:
+            if mode in (*JOINT,*TYPED):
                 check(maximum("overshoot")==0 and abs(float(peak["increment"]))<=19*ulp(1.),
                       "Joint reconstruction broke its bounds or donor total")
             summary.append(dict(mode=mode,n=n,steps=t["steps"],gmres=t["gmres"],retries=t["retries"],
@@ -159,25 +177,17 @@ def compare(w,out):
                 D_gap=t["D_gap"],D_destroyed=t["D_destroyed"],fraction=t["D_gap"]/t["D_destroyed"],
                 absolute=t["D_abs"]/t["D_destroyed"],dp=t["dp"],centre_K=t["centre_K"],
                 imbalance=t["imbalance"],gross=t["absolute"]))
-    def compare_states(left,right,na,nb):
+    for left,right,na,nb in pairs:
         ta,a = states[left][na]
         tb,b = states[right][nb]
         check(ta==tb and a["r"]==b["r"] and a.keys()==b.keys(),"Unmatched comparison")
         for key in a:
             profiles.append(dict(left=left,right=right,na=na,nb=nb,
                                  **differences(ta[0],key,a[key],b[key])))
-    for n in (1,2,4,8,16,32):
-        new = "balanced" if n<=8 else "refined"
-        guard = "guard" if n<=8 else "guardfine"
-        compare_states(new,guard,n,n)
-        compare_states("bounded",new,n,n)
-        compare_states("gravity" if n<=8 else "finer",new,n,n)
-        if n>1:
-            compare_states("balanced" if n<=16 else "refined",new,n//2,n)
-            compare_states("guard" if n<=16 else "guardfine",guard,n//2,n)
     save(out/"isotopes.csv",nuclides)
     save(out/"summary.csv",summary)
     save(out/"profiles.csv",profiles)
+    return grids
 
 
 if __name__=="__main__":

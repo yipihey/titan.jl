@@ -21,7 +21,8 @@ function controller_probe()
     @assert Experiment.digest(file)=="bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b"
     code = read(file,String)
     anchor = "emax = max(emax, e_E)"
-    for key in ("function estimate_error(","ρk * eint_z[k]",anchor)
+    thermal = "emax = max(emax, e_rho, e_T)"
+    for key in ("function estimate_error(","ρk * eint_z[k]",anchor,thermal)
         @assert count(key,code)==1
     end
     trace = """
@@ -29,9 +30,10 @@ function controller_probe()
         peak = (;k,g,value=e_E,w_rad,wc,egas_th,f_therm)
     end
     """
-    code = replace(code,"function estimate_error("=>"function burn_error(offset,",
+    code = replace(code,"function estimate_error("=>"function burn_error(offset,temperatures,",
                    "emax = 0.0"=>"emax = 0.0; peak = nothing",
                    "ρk * eint_z[k]"=>"ρk * (eint_z[k]+offset)",
+                   thermal=>"isnothing(temperatures) || push!(temperatures,(;k,wc,e_T,raw=e_T/wc))\n        "*thermal,
                    anchor=>trace*anchor,"return emax"=>"return emax,peak")
     Base.include_string(Titan.Trbdf2,code,file)
 end
@@ -86,7 +88,7 @@ function sources(a,b,bc,dt,theta,mode)
     D = avg.(a.Y_nuc[2,:],b.Y_nuc[2,:])
     density_face = mode=="allfaces" ? graded_face : vanleer_face
     isotope_face = mode in ("bounded","allfaces") ? graded_face : vanleer_face
-    joint = mode in JOINT_TRIALS ?
+    joint = (mode in JOINT_TRIALS || mode in TYPED_BURNING_TRIALS) ?
         balanced_faces!(similar(b.Y_nuc),avg.(a.Y_nuc,b.Y_nuc),r,centres,avg.(a.u,b.u),b.nz) : nothing
     advected = Float64[]
     violation = zeros(b.nz-1)
@@ -141,10 +143,20 @@ function step(row,a,mid,b,cfg,bc,faces_out,mode,species_out)
     k = argmax(energy[2,:])
     ordinary = check_trbdf2_energy(a,mid,b,cfg,bc,b.dt)
     original_error = Titan.Trbdf2.estimate_error(a,mid,b,cfg;dt=b.dt)
-    raw,peak = Titan.Trbdf2.burn_error(0.,a,mid,b,cfg;dt=b.dt)
+    temperatures = mode in TYPED_BURNING_TRIALS ? NamedTuple[] : nothing
+    raw,peak = Titan.Trbdf2.burn_error(0.,temperatures,a,mid,b,cfg;dt=b.dt)
     shift = -E0_H*cfg.microphysics.x_primordial/M_H
-    shifted,alt = Titan.Trbdf2.burn_error(shift,a,mid,b,cfg;dt=b.dt)
+    shifted,alt = Titan.Trbdf2.burn_error(shift,nothing,a,mid,b,cfg;dt=b.dt)
     @assert raw==original_error
+    if !isnothing(temperatures)
+        @assert length(temperatures)==a.nz
+        hot = argmax(t->t.raw,temperatures)
+        core = temperatures[2]
+        diag = (;n=Int(row.n),i=Int(row.i),dt=b.dt,limit=Titan.Trbdf2.TRBDF2_ACCEPT_LIMIT,
+                original_error,hot.k,hot.raw,hot.wc,hot.e_T,T2=a.T[2],stage2=mid.T[2],
+                end2=b.T[2],weight2=core.wc,weighted2=core.e_T,raw2=core.raw)
+        Experiment.append_row(joinpath(dirname(faces_out),mode*"-thermal.csv"),diag)
+    end
     before,after = (_energy_components(s,cfg,bc.ext_halo) for s in (a,b))
     dU = Float64(after.E_grav-before.E_grav)
     work_faces = combined(:work)
@@ -179,7 +191,8 @@ end
 function audit(label,root,out,species)
     first_grid = minimum(parse.(Int,filter(s->isdir(joinpath(root,s)),readdir(root))))
     _,trial = Titan.load_checkpoint(joinpath(root,string(first_grid),"end-1.h5"))
-    (;st,cfg,bc) = fixture(label,trial.hydro.compatible_gravity_work)
+    (;st,cfg,bc) = fixture(label,trial.hydro.compatible_gravity_work;
+                          joint=basename(root) in TYPED_BURNING_TRIALS)
     @assert st.nh2lev==0 && cfg.mesh.mode==:eulerian && cfg.microphysics.include_nucnet
     function load(file)
         b,c = Titan.load_checkpoint(file)

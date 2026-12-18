@@ -18,7 +18,7 @@ function measure(a,b,h,theta,mode)
     rho = interp.(a.rho,b.rho)
     Y = interp.(a.Y_nuc,b.Y_nuc)
     n = b.nz
-    joint = mode in JOINT_TRIALS
+    joint = mode in JOINT_TRIALS || mode in TYPED_BURNING_TRIALS
     F = similar(Y)
     if joint
         balanced_faces!(F,Y,r,rc,u,n)
@@ -54,8 +54,8 @@ function measure(a,b,h,theta,mode)
 end
 
 function report(root,mode,out)
-    @assert mode in ("gravity","finer","bounded",JOINT_TRIALS...)
-    (;st,cfg) = fixture("deuterium",true)
+    @assert mode in ("gravity","finer","bounded",JOINT_TRIALS...,TYPED_BURNING_TRIALS...)
+    (;st,cfg) = fixture("deuterium",true;joint=mode in TYPED_BURNING_TRIALS)
     load(path) = begin
         b,c = Titan.load_checkpoint(path)
         @assert c==cfg

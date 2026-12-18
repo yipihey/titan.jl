@@ -16,6 +16,7 @@ LEVELS = (1,2,4,8)
 FINER = (16,32)
 GRADED = ("bounded","allfaces")
 JOINT = ("balanced","refined","guard","guardfine")
+TYPED = ("joint","joint_restored")
 COMPATIBLE = ("gravity","finer",*GRADED,*JOINT)
 
 
@@ -34,6 +35,8 @@ def inspect(path,mode):
     totals,spatial = [],[]
     detail = []
     levels = LEVELS+FINER if mode in GRADED else FINER if mode in ("finer","refined","guardfine") else LEVELS
+    if mode in TYPED:
+        levels = (8,16,32)
     for n in levels:
         sequence = [r for r in steps if int(r["n"])==n]
         check(sequence,"Empty replay")
@@ -73,7 +76,7 @@ def inspect(path,mode):
             goal += int(clock==target)
             controller = float(r["err_est"])
             check(isfinite(controller) and controller>=0,"Invalid error estimate")
-            if mode in ("native",*COMPATIBLE):
+            if mode in ("native",*COMPATIBLE,"joint"):
                 check(s["original_error"]==controller and s["ordinary_imbalance"]==s["imbalance"],
                       "Unmodified control did not reproduce")
             # The two D counts use different operation orders for
@@ -93,7 +96,7 @@ def inspect(path,mode):
         for j,series in history.items():
             summed = {key:fsum(r[key] for r in series) for key in ("work","transport","dp_inner","dp_outer","negative")}
             outside = max(r["outside"] for r in series)
-            if mode in (*GRADED,*JOINT):
+            if mode in (*GRADED,*JOINT,*TYPED):
                 check(outside==0,"D reconstruction outside adjacent states")
             spatial.append(dict(mode=mode,n=n,face=j,r_cm=state["r"][j-1],
                                 outside=outside,min_D=min(min(r["D_tr"],r["D_bdf"]) for r in series),
@@ -116,8 +119,11 @@ def inspect(path,mode):
           and next(faces,None) is None,
           "Unexpected rows")
     settings = checkpoint_config(config)
-    check(settings["hydro"].pop("compatible_gravity_work",False)==(mode in ("combined",*COMPATIBLE)),
+    check(settings["hydro"].pop("compatible_gravity_work",False)==(mode in ("combined",*COMPATIBLE,*TYPED)),
           "Wrong gravity work mode")
+    if mode in TYPED:
+        check(settings["hydro"]["balanced_isotope_flux"] and settings["solver"]["isotope_projection"] == "underflow",
+              "Wrong isotope controls")
     return totals,detail,settings,endpoints,spatial
 
 
