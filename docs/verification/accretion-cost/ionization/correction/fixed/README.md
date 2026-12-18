@@ -73,7 +73,8 @@ In the finest run almost all the difference comes from the four
 540 s steps. Each uses four transfers and one reuse, one fewer transfer
 than the preceding warm 2161 s steps. Their combined contribution is
 4.56 × 10⁻⁸ of the line energy over the whole interval. This change in
-iteration count warrants a separate line closure check. At matched
+iteration count motivated a [fixed-time line closure test](closure/README.md).
+At matched
 clocks the gap is 2.28 × 10²⁹ erg, within 0.005% of the original.
 
 ## Reproduction
