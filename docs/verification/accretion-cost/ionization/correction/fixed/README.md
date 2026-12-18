@@ -25,6 +25,7 @@ words. The two four-step candidate calculations use different schedules.
 | matched | Atomic | 2161, 2161, 2594, 3890 | 150 | 0.0640 | 6.08 |
 | native | Atomic | 8645, 2161 | 89 | 0.3311 | 0.54 |
 | parts-2 | Atomic | 4323, 4323, 1081, 1081 | 153 | 0.0844 | 6.99 |
+| parts-4 | Atomic | 4 × 2161, 4 × 540 | 270 | 0.1493 | 8.45 |
 
 The original accepted stages used 190 linear iterations. Another 517
 were spent outside them. Prescribing the original four clocks avoids
@@ -39,8 +40,9 @@ The parts-2 run bisects each interval in the two-step candidate.
 Loading the checkpoint after the third substep in a fresh workspace
 and repeating the final substep reproduced the entire endpoint under
 h5diff. The ongoing stellar run never reads these experimental states.
-The first subdivision process was briefly suspended during compilation
-to keep within four CPU cores. Exclude that timing from comparisons.
+The parts-4 run quarters both original candidate intervals. Both
+subdivision processes were suspended during compilation to stay within
+four CPU cores. Exclude those timings from performance comparisons.
 
 ## Sensitivity to the schedule
 
@@ -56,19 +58,28 @@ interval.
 | matched | 8.73 × 10⁻¹¹ | 8.44 × 10⁻¹⁵ | 1.27 × 10⁻¹⁴ | 3.02 × 10⁻¹⁴ |
 | native | 0.01667 | 1.52 × 10⁻⁶ | 5.76 × 10⁻⁵ | 4.00 × 10⁻⁵ |
 | parts-2 | 0.00228 | 1.98 × 10⁻⁷ | 4.65 × 10⁻⁶ | 1.70 × 10⁻⁴ |
+| parts-4 | 0.00169 | 1.20 × 10⁻⁷ | 7.96 × 10⁻⁵ | 3.08 × 10⁻⁴ |
 
-The difference in the mean flux shrinks while the endpoint difference
-grows at face 33. The original solution has its own discretization
-error. This comparison cannot establish convergence of the instantaneous
-IR flux. The absolute difference between held and escaped H₂ energy,
-summed over steps, changes from 1.50 × 10³⁰ erg in the two-step run
-to 3.92 × 10²⁹ erg on subdivision. At matched clocks it is
-2.28 × 10²⁹ erg, within 0.005% of the original.
+Compare consecutive refinements directly to remove the original
+solution's own discretization error. The temperature difference falls
+from 0.01438 to 0.00397 K and the H₂ difference from 1.32 × 10⁻⁶ to
+3.18 × 10⁻⁷. At face 33 the mean IR difference grows from 5.30 × 10⁻⁵
+to 8.42 × 10⁻⁵ and the final difference grows from 1.30 × 10⁻⁴ to
+1.38 × 10⁻⁴. Neither flux measure shows convergence here.
+
+The absolute difference between held and escaped H₂ energy, summed
+over steps, goes from 1.50 × 10³⁰ to 3.92 × 10²⁹ to 9.72 × 10³² erg.
+In the finest run almost all the difference comes from the four
+540 s steps. Each uses four transfers and one reuse, one fewer transfer
+than the preceding warm 2161 s steps. Their combined contribution is
+4.56 × 10⁻⁸ of the line energy over the whole interval. This change in
+iteration count warrants a separate line closure check. At matched
+clocks the gap is 2.28 × 10²⁹ erg, within 0.005% of the original.
 
 ## Reproduction
 
 Use the [same environment](../README.md#reproduction). The archive
-contains only the additional two calculations. The parent supplies
+contains only the three additional calculations. The parent supplies
 the original and adaptive paths.
 
 ```bash
@@ -80,11 +91,11 @@ for p in "$d" "$d/.."; do (cd "$p" && shasum -a 256 -c inputs.sha256); done
 tar -xJf "$d/../trial.tar.xz" -C "$w"
 tar -xJf "$d/extras.tar.xz" -C "$w"
 python3 -B test/test_common_time.py
-python3 -B test/check_adaptive_exchange.py "$w" "$w/report" --matched --parts 2
+python3 -B test/check_adaptive_exchange.py "$w" "$w/report" --matched --parts 4
 for f in control effort bands local flux profiles; do cmp "$d/$f.csv" "$w/report/$f.csv"; done
 ```
 
-To regenerate both experiments, use solver A and LIT with single
+To regenerate the experiments, use solver A and LIT with single
 threads as in the parent. The adaptive sequence supplies durations,
 with no state transfer after the shared initial checkpoint.
 
@@ -96,8 +107,10 @@ cp "$w/native/sequence.csv" "$w/new/adaptive/"
 j=(julia --project="$A" --startup-file=no --compiled-modules=existing -t1)
 "${j[@]}" test/precision_defect.jl --exchange --native --matched \
     "$LIT" "$w/new/span" "$w/new/matched" 1250 1254
-"${j[@]}" test/precision_defect.jl --exchange --native --refine \
-    "$LIT" "$w/new/span" "$w/new/parts-2" 1250 1254 2
-python3 -B test/check_adaptive_exchange.py "$w/new" "$w/again" --matched --parts 2
+for n in 2 4; do
+    "${j[@]}" test/precision_defect.jl --exchange --native --refine \
+        "$LIT" "$w/new/span" "$w/new/parts-$n" 1250 1254 "$n"
+done
+python3 -B test/check_adaptive_exchange.py "$w/new" "$w/again" --matched --parts 4
 for f in control bands local flux profiles; do cmp "$d/$f.csv" "$w/again/$f.csv"; done
 ```
