@@ -42,7 +42,7 @@ function observe_trial(st,old,nk,cfg,bc,L,dt,θ,sink,status)
     end
 end
 
-function install_probe()
+function install_probe(;apply=false)
     closure = joinpath(pkgdir(Titan),"src","solver","ThermalClosure.jl")
     @assert bytes2hex(sha256(read(closure)))=="c76f263f433caaa444891b3e95f785dc12573d49e8ba7ceb09fabd251ce02ca6"
     file = joinpath(pkgdir(Titan),"src","solver","H2Coupling.jl")
@@ -50,10 +50,12 @@ function install_probe()
     @assert bytes2hex(sha256(source))=="e1fee1f7f52f0a9cf920f9f96a8f70d14a880790b666033e72b5028600eee721"
     head = "function _solve_stage!(lines::H2Coupling,"
     body = head*first(split(last(split(source,head;limit=2)),"_with_budget(::Nothing";limit=2))
-    anchor = "if small && !predicted"
+    anchor = apply ? "# A predicted iteration cannot close the endpoint." : "if small && !predicted"
     @assert count(anchor,body)==1
     call = "Main.observe_trial(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)"
-    Base.include_string(TS,replace(body,anchor=>anchor*"\n            "*call),file)
+    insertion = apply ? "sink,status = Main.polish!(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)" :
+                        anchor*"\n            "*call
+    Base.include_string(TS,replace(body,anchor=>insertion),file)
 end
 
 function probe(lit,root,samples,out)
@@ -85,7 +87,9 @@ function probe(lit,root,samples,out)
     end
 end
 
-@assert Base.isprecompiled(Base.PkgId(Titan))
-@assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==4
-install_probe()
-Base.invokelatest(probe,ARGS...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert Base.isprecompiled(Base.PkgId(Titan))
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1 && length(ARGS)==4
+    install_probe()
+    Base.invokelatest(probe,ARGS...)
+end

@@ -6,13 +6,14 @@ from check_compensated_exchange import interval, radiation
 from check_growth_window import trajectory
 from check_thermal_grid import lw_history, profiles
 from cloud_prefix import clock_after
+from cloud_boundary_work import records
 from cloud_spectrum import check, checkpoint
 from compare_cloud_states import read, verify_same_start
 from compare_projection_window import save, summary
 from refinement_cost import remaining, stamp
 
 
-def report(data,out):
+def report(data,out,*,polish=False):
     root = data/"cloud"
     prev,original,dt = interval(root,(700,709,706))
     start = data/"late"/"initial.h5"
@@ -22,13 +23,25 @@ def report(data,out):
     out.mkdir()
     work,budgets,doses,faces,gaps = [],[],[],[],[]
     previous = {}
-    for n in (1,2,4,8):
+    for n in ((1,2,4) if polish else (1,2,4,8)):
         grid = [clock_after(epoch,dt*(i/n)) for i in range(1,n+1)]
         name = str(n)
-        folder = data/"late"/name
+        folder = data/("polish" if polish else "late")/name
         steps,end = trajectory(root,folder,706,prev,original,targets=grid,anchor=start)
         stats = summary(name,steps)
         del stats["wall_s"]
+        if polish:
+            calls = list(records(folder/"calls.csv"))
+            check(len(calls)>=2*len(steps) and all(
+                float(r["θ"]) in (0.5,1.) and float(r["dt"])>0 and
+                r["outcome"] in ("taken","failed","mode","unchanged") and
+                (float(r["change"])>0)==(r["outcome"] in ("taken","failed"))
+                for r in calls),"Invalid correction log")
+            stats.update(calls=len(calls),taken=sum(r["outcome"]=="taken" for r in calls),
+                         failed=sum(r["outcome"]=="failed" for r in calls))
+            baseline = data/"late"/name/f"trial-{706+n}.h5"
+            for row in profiles(baseline,end):
+                gaps.append(dict(coarse=n,fine=n,elapsed_s=dt,**row))
         durations = [float(row["dt_s"]) for row in steps]
         check(stats["duration_s"]==dt and min(durations)>0,"Wrong interval")
         work.append(dict(stats,min_dt=min(durations),max_dt=max(durations)))
@@ -64,4 +77,9 @@ def report(data,out):
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable checkpoint assertions")
-    report(*map(Path,sys.argv[1:]))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("data",type=Path)
+    parser.add_argument("out",type=Path)
+    parser.add_argument("--polish",action="store_true")
+    report(**vars(parser.parse_args()))
