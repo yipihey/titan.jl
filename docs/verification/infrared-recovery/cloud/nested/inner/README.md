@@ -69,6 +69,16 @@ history. Later comparisons must bracket the same physical age once the
 step sequences diverge, and check accretion and radiation across
 shared spheres when the transition enters these shells.
 
+## Does the finer core reproduce the cold shell?
+
+The [temperature and IR history](cmb.csv) covers initialization and
+100 accepted endpoints through 1.141 Myr. No shell has a gas temperature
+below 54.5 K or IR energy below the initial bath. The minimum temperature
+is 152.27 K at step 70. At 263,857 and 276,879 years, bracketing the
+failed 202-shell run's last age, the minima are 156.50 and 156.26 K.
+These are samples at accepted endpoints. The unchanged coarse exterior
+does not resolve the convection problem on the finer exterior.
+
 ## Scope of the comparison
 
 The two revisions differ in three tracked runtime inputs, the launcher,
@@ -102,6 +112,11 @@ This archive contains both starts, checkpoints and binary frames through
 step 26. These slices support analysis only. Keep the original managed
 directories for restart.
 
+The longer CMB table records the hash of each original checkpoint.
+To verify it from the managed Run 101 directory after step 100,
+set RUN101 to that directory and use the environment of the first
+block below. Only steps 0–26 are bundled.
+
 ```bash
 set -eo pipefail
 export PYTHONPATH=test:scripts
@@ -114,6 +129,12 @@ python3 -B test/check_inner_start.py "$w/cloud101" "$w/cloud137" "$w/result"
 for x in "$w/result/"*.csv; do cmp "$x" "$d/${x##*/}"; done
 python3 -B test/check_supported_grid.py "$w/start/cloud101" 12 "$w/start/matched202" 12 "$w/full" --history
 for k in shared shells totals; do cmp "$d/../$k.csv" "$w/full/$k.csv"; done
+```
+
+```bash
+set -eo pipefail
+python3 -B test/check_cmb_history.py "$RUN101" 100 "$w/checkcmb.csv"
+cmp "$w/checkcmb.csv" "$d/cmb.csv"
 ```
 
 For a new 137-shell trajectory use solver
