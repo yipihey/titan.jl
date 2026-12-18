@@ -96,7 +96,7 @@ function spatial(out,r,bath,χ,q)
     end
 end
 
-function tests(lit,root,out,projection=nothing)
+function tests(lit,root,out,projection=nothing,policy=nothing)
     @assert BLAS.get_num_threads()==Threads.nthreads()==1
     pin=joinpath(root,"pin","prefix.sha256")
     stop,cfg,bc=verified_replay_context(root,pin,1396:1397)
@@ -153,7 +153,9 @@ function tests(lit,root,out,projection=nothing)
         low=minimum((bath+trial[i,d])+trial[i,d+2] for i in axes(trial,1),d in 1:2)
         (;trial,flux,shift,offset,defect,low)
     end
-    if !isnothing(projection)
+    if !isnothing(policy)
+        return local_tests(out,root,projection,s,w,geo,χ,q,bath,cfg,sweep,exact,stop,policy)
+    elseif !isnothing(projection)
         return release_tests(out,root,projection,s,w,geo,χ,q,bath,edge,cfg,sweep)
     end
     limit=sweep(exact.history,2s.r[end]/eps(Float64),:original)
@@ -203,9 +205,13 @@ function tests(lit,root,out,projection=nothing)
     verify_cloud_inputs(root,pin,1396:1397)
 end
 
-if length(ARGS)==4
+if length(ARGS) in (4,5)
     include("ir_projection_record.jl")
     include("check_ir_release.jl")
+    if length(ARGS)==5
+        include("check_ir_local.jl")
+        install_policy(ARGS[end])
+    end
 else
     @assert length(ARGS)==3
 end

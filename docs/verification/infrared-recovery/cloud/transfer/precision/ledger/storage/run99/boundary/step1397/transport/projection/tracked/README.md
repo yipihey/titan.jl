@@ -8,6 +8,10 @@ tests.** Keep these trials separate from the running calculations.
 [Checksums](inputs.sha256) · [Previous inference tests](../README.md) ·
 [Chord resolution](../chords/README.md)
 
+The [local retention test](local/README.md) isolates a shell that
+keeps the same material while both adjacent faces switch to direct
+propagation. It tests both the original and a harmonic face weight.
+
 ## Recover the initial correction
 
 Replay step 1396 from checkpoint 1395 with the original solver. Require

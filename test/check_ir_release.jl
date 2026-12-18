@@ -79,13 +79,13 @@ end
 # One implicit stage. A change beyond the intervening shell must be
 # exponentially suppressed at the observer as the stage length shrinks.
 # Include the momentum opacity so the face weights respond as well.
-function timing_tests(out,s,w,χ,q,sweep)
+function timing_tests(out,s,w,χ,q,sweep;methods=(
+    ("direct",:original),("tracked",prior_input),("faces",face_input)))
     for k in (34,30)
         gap=max(s.r[k]-s.r[33],s.r[33]-s.r[k+1])
         observer=k==34 ? 33 : 32
         original=w.chi_m[1,k]
-        for depth in (8,32,128,512,2048,8192), (name,method) in
-            (("direct",:original),("tracked",prior_input),("faces",face_input))
+        for depth in (8,32,128,512,2048,8192), (name,method) in methods
             h=gap/depth
             base=sweep(s.ir_history,h,method)
             for factor in (0.5,2.)
