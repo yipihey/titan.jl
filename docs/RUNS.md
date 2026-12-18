@@ -1221,6 +1221,35 @@ sum of advection_x, mixing_x and chemistry_x is closure_x, subject to
 roundoff. Treat this residual as a measurement. Always compare its size
 with the individual terms before interpreting a cancellation.
 
+### Check the nuclear isotope inventory
+
+For a spherical Eulerian cloud with an inner wall and prescribed inflow,
+select two or more saved steps in increasing order. The first is the
+reference for every row. This read-only command needs Python and h5dump.
+
+```sh
+python3 -B scripts/cloud_isotopes.py "$RUN" "$FIRST" "$LAST" > drift.csv
+```
+
+In each shell let q = Σ AᵢYᵢ − 1 for the 19 nuclear abundances. The
+calculation uses both density words when available and exact fractions
+of the stored numbers and binary64 shell volumes. `initial_g` is the
+initial sum of m q. Its change `defect_g` is the sum of `carried_g`
+(initial q times the mass change) and `abundance_g` (final mass times
+the change in q). The species columns split the latter by mass number.
+`gross_g` sums its shell magnitudes, and `outer_ten_g` sums the signed
+values over at most ten outermost shells. `changed_entries` counts
+individual abundances that differ from the initial checkpoint.
+
+`implied_inlet_defect` divides the change in the summed defect by
+the prescribed mass inflow integrated over the two-word clock.
+It estimates how far from unity the inflow normalization would need
+to be to explain the entire change. Compare it with the outer shell
+value `outer_defect`. Checkpoint endpoints alone cannot measure the
+intermediate fluxes. `proton_scale_erg` multiplies the proton term
+by −χ_H/m_H for comparison with the gas energy sensitivity. This
+scale excludes other species, temperature and excitation changes.
+
 ### Integrate H₂ chemistry across a cloud
 
 Use matched checkpoint and explorer records for the primordial network

@@ -7,13 +7,10 @@ from pathlib import Path
 
 from check_exchange_refinement import records, require, rows
 from check_exchange_install import audit as verify_install, save
+from cloud_isotopes import MASS_NUMBERS
 from cloud_binding import CHI_H, M_H
 from central_h2_budget import GAMMA, B, C2
 from compare_cloud_states import read
-
-
-# Titan.Composition.SPECIES, from protons through free neutrons.
-MASS_NUMBERS=(1,2,3,4,12,14,16,20,24,28,32,36,40,44,48,52,56,54,1)
 
 
 def isotope_changes(initial,state,k):
