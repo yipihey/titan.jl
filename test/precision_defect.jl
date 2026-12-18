@@ -1,0 +1,84 @@
+# Replay Run 99 at the exact original and refined clocks. The optional
+# observer records the worst gas residual around the second pass.
+include("../scripts/refine_cloud_step.jl")
+include("../scripts/verified_cloud.jl")
+include("../scripts/cloud_window_steps.jl")
+include("../scripts/cloud_gas_rows.jl")
+using LinearAlgebra: BLAS
+using Titan.Residuals: idx_E
+const events=NamedTuple[]
+
+function peak_gas(s,L,dt,tol)
+    function ratio(k)
+        i=(k-1)*L.neqn
+        gas=s[:residual][i+L.it]
+        if s[:rad_therm][k]
+            gas-=sum(s[:residual][i+idx_E(L,g)] for g in 1:L.ng)
+        end
+        abs(gas)*dt/(tol*s[:dm][k]*s[:cs][k]^2)
+    end
+    findmax(ratio,eachindex(s[:dm]))
+end
+
+function observe_passes()
+    path=joinpath(pkgdir(Titan),"src/solver/ThermalClosure.jl")
+    file,src=pinned_method(path,"_thermal_candidate!";
+        supported=("884754e0e11c69137e3f7d2d53173d147f9765a61a9d49b7aaa1db60bf578637",))
+    marker="sink = snapshot(trial)"
+    @assert count(marker,src)==1
+    extra="""
+    previous = sink
+    $marker
+    if pass==2
+        prev,zone=Main.peak_gas(previous,L,dt,tol)
+        post,nextzone=Main.peak_gas(sink,L,dt,tol)
+        push!(Main.events,(;dt,theta=θ,include_ir,prev,zone,post,nextzone,step,change))
+    end
+    """
+    Base.include_string(Titan.Trbdf2,replace(src,marker=>extra),file)
+end
+
+function compare(lit,root,out,start,parts...)
+    stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),start:start+2)
+    s=archived_cloud_state(root,cfg,start)
+    @assert Titan.State.clock_after(_clock(s)...,s.dt_next)==_clock(stop)
+    mkdir(out)
+    for p in parse.(Int,parts)
+        dir=mkdir(joinpath(out,string(p)))
+        empty!(events)
+        goals=[Titan.State.clock_after(_clock(s)...,s.dt_next*i/p) for i in 1:p]
+        @assert last(goals)==_clock(stop)
+        a=copy(s)
+        function record_flux(stage,state,L,lines,res,budget)
+            for j in eachindex(state.r)
+                Experiment.append_row(joinpath(dir,"stage.csv"),
+                    (;step=state.step,face=j,r=state.r[j],tr=stage.F[1,j],endpoint=state.F[1,j]))
+            end
+        end
+        advance_window(lit,root,dir,a,cfg,bc,goals,_->false;record_thermal=true,observe_stage=record_flux)
+        for row in events
+            Experiment.append_row(joinpath(dir,"defect.csv"),row)
+        end
+        if p==2
+            # Restore a saved intermediate state with a fresh workspace
+            # and no transfer cache. Require the same complete endpoint.
+            middle=only(k for k in start+1:a.step-1 if
+                        _clock(first(Titan.load_checkpoint(joinpath(dir,"trial-$k.h5"))))==first(goals))
+            b,c=Titan.load_checkpoint(joinpath(dir,"trial-$middle.h5"))
+            @assert c==cfg && _clock(b)==first(goals)
+            advance_window(lit,root,mkdir(joinpath(out,"restart")),b,cfg,bc,[last(goals)],_->false;
+                           record_thermal=true)
+            @assert isequal(a,b)
+        end
+    end
+end
+
+function verify(lit,root,second,out)
+    mkdir(out)
+    compare(lit,root,joinpath(out,"original"),1196,"1","2","4")
+    compare(lit,second,joinpath(out,"later"),1240,"1","2")
+end
+
+@assert BLAS.get_num_threads()==Threads.nthreads()==1
+first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
+Base.invokelatest(verify,ARGS...)

@@ -42,6 +42,9 @@ The [cold shell on the finer grid](infrared-recovery/cloud/nested/pulse/README.m
 shows how convection and H₂ exchange behave as the gas crosses 54.5 K.
 The [radiation boundary and retry audit](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/README.md)
 compares incident and net flux and traces the cost of step 1197.
+The [second continuum correction](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/correction/README.md)
+avoids two retries in isolated replays. A local IR flux discrepancy
+persists under time refinement.
 
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The
