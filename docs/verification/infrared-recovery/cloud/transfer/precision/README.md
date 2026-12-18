@@ -8,6 +8,8 @@ retries with the candidate disabled and track the gas, H₂ and flux
 differences on three nested grids with it enabled.
 The [local correction tests](corrections.md) identify why gas
 closure can leave large residuals in separate radiation equations.
+The [eight-step comparison](grid.md) follows the IR flux and
+angular history at every shared time.
 
 ## Where the linear work went
 
@@ -74,6 +76,9 @@ frames and 39,922,876 bytes of binary profiles, with independent
 checkpoint checks at 700–740. Repeat with the service URL and the
 full managed Run 98 directory using
 `python3 -B scripts/explorer/verify.py "$URL" run98 "$R98" --checkpoints 700 740`.
+The [next check](explorer-775.json) covered 778 frames and 41,803,496
+bytes, with checkpoint comparisons at 741–775 using the same command
+with those bounds.
 
 ## Verification commands
 
