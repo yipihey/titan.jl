@@ -10,6 +10,8 @@ The [local correction tests](corrections.md) identify why gas
 closure can leave large residuals in separate radiation equations.
 The [eight-step comparison](grid.md) follows the IR flux and
 angular history at every shared time.
+The [coupled correction replay](polish.md) reduces the continuum
+residual sharply while leaving the IR time discrepancy in place.
 
 ## Where the linear work went
 
@@ -82,7 +84,7 @@ with those bounds.
 
 ## Verification commands
 
-Use Bash, Python 3.11 and HDF5 tools from the verification checkout.
+Use Bash, Python 3.12.7 and HDF5 tools from the verification checkout.
 
 ```bash
 set -eo pipefail

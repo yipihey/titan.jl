@@ -115,7 +115,7 @@ the LW accuracy here.
 
 ## Reproduce
 
-Use the verification scripts at `9e73a5b6` with Bash, Python 3.11,
+Use the verification scripts at `9e73a5b6` with Bash, Python 3.12.7,
 HDF5 tools and the [trial archive](replays.tar.xz). The checker
 validates both clock components, the two controls and the restarts.
 
