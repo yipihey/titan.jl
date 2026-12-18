@@ -118,7 +118,7 @@ python3 -B test/check_ir_stiff_exchange.py "$a" "$b" "$b/stiff.csv"
 python3 -B test/check_ir_integrated.py "$z" "$b" "$v" "$b/integral.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$r/through200" "$a" 200 292 "$b/history.csv"
 python3 -B test/check_hot_stages.py "$v" "$z" "$b" "$b/lw-midpoints.csv"
-diff -r "$d/checked" "$b"
+python3 -B test/verification_csv.py "$d/checked" "$b"
 python3 -B test/check_lw_control.py --study "$OUT/weak292.csv" \
     "$p/early254/leg" "$p/early260/leg" "$p/early264/leg" "$v" "$z"
 cmp "$d/weak.csv" "$OUT/weak292.csv"

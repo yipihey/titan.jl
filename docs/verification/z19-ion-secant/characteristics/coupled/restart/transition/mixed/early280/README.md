@@ -194,7 +194,7 @@ python3 -B test/check_ir_restart.py "$z" "$z/midpoint-replay" 280 "$b/retry.csv"
 python3 -B test/check_ir_restart.py "$z" "$d/group" 280 "$b/group.csv"
 cmp "$z/midpoint-replay/midpoints.csv" "$d/group/midpoints.csv"
 python3 -B test/check_midpoint_groups.py "$z" "$d/group" "$b/guard.csv"
-diff -r "$d/checked" "$b"
+python3 -B test/verification_csv.py "$d/checked" "$b"
 python3 -B test/check_lw_control.py --study "$OUT/weak.csv" \
     "$p/early254/leg" "$p/early260/leg" "$v/leg" "$z"
 cmp "$d/weak.csv" "$OUT/weak.csv"

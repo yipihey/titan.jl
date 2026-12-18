@@ -125,5 +125,5 @@ python3 -B test/check_stream_closure.py --mixed "$v/leg" "$v/leg" "$d/closure.cs
 python3 -B test/check_ir_integrated.py --integral "$v/leg" "$d" "$q/leg" "$d/integral.csv"
 python3 -B test/compare_ir_integral_trial.py "$q/leg" "$v/leg" 200 "$d/differences.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$q/leg" "$v/leg" 259 260 "$d/history.csv"
-diff -r "$d" "$v/checked"
+python3 -B test/verification_csv.py "$d" "$v/checked"
 ```

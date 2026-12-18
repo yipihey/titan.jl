@@ -131,7 +131,7 @@ has been applied to either integration.
 
 ## Local and global energy accounting
 
-The [row reconstruction](checked/shells.csv) splits gas power
+The [row reconstruction](checked/shells.csv.xz) splits gas power
 out of the combined temperature row wherever the saved stage
 mask requires it. Integrate the rows using their TR-BDF2 weights.
 For both stages a common scale is the final number of hydrogen
@@ -272,7 +272,7 @@ python3 -B test/check_mixed_lw.py "$a" "$b/lw.csv"
 "${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$a" "$OUT/native254" 231 254 "$r/through230"
 diff -r "$q/native" "$OUT/native254"
 python3 -B test/check_lw_shielding.py "$a" "$OUT/native254" "$b/shielding.csv"
-diff -r "$q/checked" "$b"
+python3 -B test/verification_csv.py "$q/checked" "$b"
 "${j[@]}" test/check_lw_pair.jl "${inputs[@]}" "$a" "$OUT/pair254"
 "${j[@]}" test/check_lw_slab.jl "$OUT/slab.csv"
 cmp "$q/pair.csv" "$OUT/pair254/pair.csv"
@@ -286,7 +286,7 @@ python3 -B test/check_mixed_lw.py "$a" "$q/half" 2 "$h/compared/lw.csv"
 python3 -B test/compare_ir_phase.py "$q/checked/states.csv" "$h/states.csv" 2 "$h/phase.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$q/half" 230 278 "$h/history.csv"
 python3 -B test/check_ir_restart.py --half-prefix "$v/half" "$q/half" "$OUT/to240" "$a" "$h/half-prefix.csv"
-diff -r "$q/half-check" "$h"
+python3 -B test/verification_csv.py "$q/half-check" "$h"
 ```
 
 Repeat the longer refinement with the saved step schedule. The
@@ -307,5 +307,5 @@ python3 -B test/compare_ir_phase.py "$q/checked/states.csv" "$h/states.csv" 4 "$
 python3 -B test/compare_ir_phase.py "$q/half-check/states.csv" "$h/states.csv" 2 "$h/fine-phase.csv"
 python3 -B test/compare_ir_trials.py --refinement-work "$a" "$q/half" "$c" 14 "$h/timing.csv"
 python3 -B test/check_lw_temperature.py 230 "$LEG" "$a" "$q/half" "$c" "$h/thermal.csv"
-diff -r "$q/quarter-check" "$h"
+python3 -B test/verification_csv.py "$q/quarter-check" "$h"
 ```

@@ -229,7 +229,7 @@ python3 -B test/check_stream_closure.py --mixed "$a" "$d/leg" "$b/closure.csv" -
 python3 -B test/check_ir_stiff_exchange.py "$a" "$b" "$b/stiff.csv"
 python3 -B test/check_ir_integrated.py "$d/leg" "$b" "$q/leg" "$b/integral.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$r/through200" "$a" 200 264 "$b/history.csv"
-diff -r "$d/checked" "$b"
+python3 -B test/verification_csv.py "$d/checked" "$b"
 for n in 254 260 264
 do
     python3 -B test/check_lw_control.py 200 "$p/early$n/leg" "$OUT/range$n"
@@ -253,7 +253,7 @@ python3 -B test/check_stream_closure.py --mixed "$v" "$v" "$h/closure.csv" --she
 python3 -B test/check_ir_integrated.py --integral "$v" "$h" "$d/leg" "$h/integral.csv"
 python3 -B test/compare_ir_integral_trial.py "$d/leg" "$v" 200 "$h/differences.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$d/leg" "$v" 263 264 "$h/history.csv"
-diff -r "$d/integral/checked" "$h"
+python3 -B test/verification_csv.py "$d/integral/checked" "$h"
 ```
 
 For the refinement, compare all six coarse clocks without
@@ -273,7 +273,7 @@ python3 -B test/check_ir_integrated.py "$c" "$h" "$v/leg" "$h/integral.csv"
 python3 -B test/compare_ir_trials.py "$d/leg" "$c" 2 6 "$h/compared"
 python3 -B test/compare_ir_phase.py "$d/checked/states.csv" "$h/states.csv" 2 "$h/phase.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$v/leg" "$c" 258 270 "$h/history.csv"
-diff -r "$d/half-check" "$h"
+python3 -B test/verification_csv.py "$d/half-check" "$h"
 ```
 
 Repeat the last block replacing `half` by `quarter`, stop 270 by

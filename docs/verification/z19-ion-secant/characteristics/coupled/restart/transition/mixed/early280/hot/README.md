@@ -207,7 +207,7 @@ comparison independently integrates the spectrum from the group edges.
 for name in x1 x2 x4 thermal
 do
     bash test/verify_hot_steps.sh "$name" "$v" "$b" "$OUT/check-$name" "${j[@]}"
-    diff -r "$b/check-$name" "$OUT/check-$name"
+    python3 -B test/verification_csv.py "$b/check-$name" "$OUT/check-$name"
 done
 t="$OUT/hot-refinement"
 python3 -B test/compare_ir_trials.py "$b/x1" "$b/x2" 2 6 "$t" "$b/x4"
@@ -229,7 +229,7 @@ do
     "${j[@]}" -L scripts/ir_refine_restart.jl "${obs[@]}" scripts/ir_mixed_trial.jl \
         "$b/thermal/steps.csv" "$n" "${inputs[@]}" "$v/checkpoint-279" "$((279+n))" "$OUT/matched$n"
     bash test/verify_hot_steps.sh "matched$n" "$v" "$b" "$OUT/check-matched$n" "${j[@]}"
-    diff -r "$b/check-matched$n" "$OUT/check-matched$n"
+    python3 -B test/verification_csv.py "$b/check-matched$n" "$OUT/check-matched$n"
 done
 python3 -B test/compare_thermal_trial.py "$v" "$p/early292/leg" "$b/thermal" \
     "$b/matched4" "$b/matched8" "$OUT/compared"

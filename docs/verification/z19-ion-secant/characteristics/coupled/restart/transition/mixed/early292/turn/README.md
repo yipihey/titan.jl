@@ -72,7 +72,7 @@ do
         -L scripts/observe_hot_stages.jl scripts/ir_mixed_trial.jl \
         "$ref/steps.csv" "$n" "${inputs[@]}" "$v/leg/checkpoint-288" "$((288+4*n))" "$OUT/turn-x$n"
     bash test/verify_hot_steps.sh --lw "x$n" "$v/leg" "$b" "$OUT/verify-x$n" "${j[@]}"
-    diff -r "$b/check-x$n" "$OUT/verify-x$n"
+    python3 -B test/verification_csv.py "$b/check-x$n" "$OUT/verify-x$n"
 done
 t="$OUT/turn-comparison"
 python3 -B test/compare_ir_trials.py "$ref" "$b/x2" 2 4 "$t" "$b/x4"

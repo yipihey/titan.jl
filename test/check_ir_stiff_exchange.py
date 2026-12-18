@@ -4,7 +4,8 @@ from itertools import groupby
 import math
 import sys
 
-from check_ir_coupled import C_LIGHT, fields, rows, save, shell_volume
+from check_ir_coupled import C_LIGHT, fields, save, shell_volume
+from verification_csv import rows
 from cloud_ir_profile import weights
 
 

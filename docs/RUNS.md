@@ -1095,6 +1095,17 @@ reproduced every byte. The block checks covered 244,700 shell rows and
 the 15 interval and refinement endpoint checks reproduced their original
 update tables. This reduces the checked-out data. Git retains old blobs.
 
+The mixed IR checks also read paired `mixed.csv` and `shells.csv`
+tables from XZ. Across 21 verification directories, 73,052 data rows
+occupy 6,355,528 bytes, down from 17,774,763 bytes. All 42 files
+decompressed byte for byte. Repeating the early260 quarter-step
+checks reproduced both stiff.csv and integral.csv exactly.
+Compare an archived directory with fresh output using
+`python3 -B test/verification_csv.py "$ARCHIVED" "$FRESH"`.
+This compares all file contents including CSV headers and line endings,
+expanding only files with a `.csv.xz` suffix. Missing, extra or
+ambiguous entries fail the comparison.
+
 For a completed trial archive with many repeated tables, use Python
 3.11 or newer and a fresh output path. Both gzip and XZ tar inputs
 are supported.

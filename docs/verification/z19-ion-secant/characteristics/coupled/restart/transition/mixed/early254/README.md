@@ -20,7 +20,7 @@ The endpoints cannot be used for a matched profile comparison.
   is at most 2.41 × 10⁻⁶ of the local radiation energy.
   The maximum pair depth reaches 36,242. In the first stage of
   254 the [largest normalized IR residual](checked/stiff.csv)
-  is 0.149. Across the step the largest [absolute IR row](checked/shells.csv)
+  is 0.149. Across the step the largest [absolute IR row](checked/shells.csv.xz)
   is 4.21 × 10⁻⁹ or less of the final hydrogen nuclei count
   times kT. The combined gas and continuum ratio is below
   3.45 × 10⁻¹³. Across all 20 steps the [remaining energy error](checked/closure.csv)
@@ -64,7 +64,7 @@ python3 -B test/check_mixed_lw.py "$a" "$b/lw.csv"
 "${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$a" "$OUT/early-native" 201 254 "$r/through200"
 diff -r "$q/native" "$OUT/early-native"
 python3 -B test/check_lw_shielding.py "$a" "$OUT/early-native" "$b/shielding.csv"
-diff -r "$q/checked" "$b"
+python3 -B test/verification_csv.py "$q/checked" "$b"
 ```
 
 ## Run 67 in the explorer

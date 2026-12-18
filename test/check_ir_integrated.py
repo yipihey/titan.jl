@@ -7,7 +7,8 @@ import math
 from pathlib import Path
 import sys
 
-from check_ir_coupled import B, C_LIGHT, fields, rows, save, shell_volume
+from check_ir_coupled import B, C_LIGHT, fields, save, shell_volume
+from verification_csv import rows
 from cloud_ir_profile import weights
 
 

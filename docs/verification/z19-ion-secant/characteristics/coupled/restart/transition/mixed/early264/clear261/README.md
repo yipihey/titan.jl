@@ -79,5 +79,5 @@ python3 -B test/check_stream_closure.py --mixed "$v" "$v" "$h/closure.csv" --she
 python3 -B test/check_ir_integrated.py "$v" "$h" "$d/leg" "$h/integral.csv"
 python3 -B test/compare_ir_integral_trial.py --clear-lw "$d/leg" "$v" 200 "$h/differences.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$d/leg" "$v" 260 261 "$h/history.csv"
-diff -r "$d/clear261/checked" "$h"
+python3 -B test/verification_csv.py "$d/clear261/checked" "$h"
 ```

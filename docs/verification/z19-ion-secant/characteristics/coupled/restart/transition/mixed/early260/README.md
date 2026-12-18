@@ -83,7 +83,7 @@ In [stage one at 260](checked/stiff.csv), shell 4 has true
 absorption depth 2.96 × 10¹³ over the interval. A normalized
 mean error of 1.85 × 10⁻⁹ produces an IR residual of 54,944
 times the local angular energy. The [separate IR and gas
-rows](checked/shells.csv) contribute +1.31514 × 10³⁴ and
+rows](checked/shells.csv.xz) contribute +1.31514 × 10³⁴ and
 −1.31510 × 10³⁴ erg. The IR row is 2.33 × 10⁻⁴ of the local
 hydrogen nuclei count times kT. The combined gas and six
 continuum ratio is −2.73 × 10⁻¹⁵ there. Across all eight
@@ -201,7 +201,7 @@ python3 -B test/check_mixed_lw.py "$a" "$b/lw.csv"
 "${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$a" "$OUT/native260" 201 260 "$r/through200"
 diff -r "$q/native" "$OUT/native260"
 python3 -B test/check_lw_shielding.py "$a" "$OUT/native260" "$b/shielding.csv"
-diff -r "$q/checked" "$b"
+python3 -B test/verification_csv.py "$q/checked" "$b"
 "${j[@]}" test/check_lw_exchange.jl "${inputs[@]}" "$a" "$OUT/response260" 200 253 260
 cmp "$q/response.csv" "$OUT/response260/response.csv"
 ```
@@ -228,7 +228,7 @@ python3 -B test/check_mixed_lw.py "$q/leg" "$d" "$parts" 200 "$v/leg" "$h/lw.csv
 python3 -B test/compare_ir_trials.py "$q/leg" "$d" "$parts" 8 "$h/compared"
 python3 -B test/compare_ir_phase.py "$q/checked/states.csv" "$h/states.csv" "$parts" "$h/phase.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$v/leg" "$d" 252 "$stop" "$h/history.csv"
-diff -r "$q/$name-check" "$h"
+python3 -B test/verification_csv.py "$q/$name-check" "$h"
 ```
 
 Repeat with `parts=4` and `name=quarter`. Then compare all three
