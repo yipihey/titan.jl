@@ -3,6 +3,45 @@ using Titan, Test, TOML
 include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
 using .Experiment
 
+@testset "Widen storage only on explicit, independent experiments" begin
+    base = Titan.ABN02.production(:eulerian;nz=12)
+    @test_throws ArgumentError Experiment.widen_storage(base,true,false)
+    cloud = Titan.ABN02.production(:eulerian;nz=12,transient_ir=true)
+    cloud.st.ir_lo[1] = eps(cloud.st.E[1,1])/4
+    original = copy(cloud.st)
+    for (exchange,density) in ((true,false),(false,true),(true,true))
+        wider = Experiment.widen_storage(cloud,exchange,density)
+        @test isequal(cloud.st,original)
+        @test wider.st.ir_lo==cloud.st.ir_lo
+        @test size(wider.st.E_lo)==(exchange ? cloud.st.ngroups : 1,12)
+        @test all(iszero,wider.st.E_lo[2:end,:])
+        @test wider.st.rho_lo==zeros(density ? 12 : 0)
+        for f in fieldnames(typeof(original))
+            f in (:E_lo,:rho_lo) && continue
+            @test isequal(getfield(wider.st,f),getfield(original,f))
+        end
+        if density
+            wider.st.rho_lo[2] = eps(wider.st.rho[2])/4
+        end
+        if exchange
+            wider.st.E_lo[2,1] = eps(wider.st.E[2,1])/4
+        end
+        again = Experiment.widen_storage(wider,true,true)
+        @test again.st.E_lo[1:size(wider.st.E_lo,1),:]==wider.st.E_lo
+        @test again.st.rho_lo[1:length(wider.st.rho_lo)]==wider.st.rho_lo
+        mktempdir() do dir
+            file = joinpath(dir,"state.h5")
+            Titan.save_checkpoint(file,again.st,again.cfg)
+            @test isequal(Titan.load_checkpoint(file),(again.st,again.cfg))
+        end
+    end
+    for action in ("resume","replay")
+        args = [action,"unused","-","12","-1","default","0.03","0","1e6","1","1","1e15"]
+        @test_throws ErrorException Experiment.main([args;"--compensated-exchange"])
+        @test_throws ErrorException Experiment.main([args;"--compensated-density"])
+    end
+end
+
 @testset "Exact managed continuation ($spacing, balanced=$balanced)" for (spacing,balanced) in (("log",false),("sinh",false),("log",true))
     mktempdir() do tmp
         function start(name,n)

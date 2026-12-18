@@ -63,6 +63,19 @@ class Supervisor(unittest.TestCase):
             cli.main()
         self.assertIn("--balanced-isotopes",json.loads((out / "events.jsonl").read_text())["args"])
 
+    def test_compensated_storage_needs_fixed_grid_and_existing_branch_rays(self):
+        out = self.root / "child"
+        for flag in ("--compensated-exchange","--compensated-density"):
+            argv = ["titan","run","abn02","--out",str(out),flag]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"fixed"):
+                cli.main()
+        (self.root / "latest.toml").write_text("step=1\n")
+        (self.root / "config.toml").write_text('[mesh]\nmode="eulerian"\n[radiation]\n')
+        argv = ["titan","branch",str(self.root),"--out",str(out),"--compensated-exchange"]
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"transient IR"):
+            cli.main()
+        self.assertFalse(out.exists())
+
     def test_angular_refinement_requires_fixed_cloud(self):
         out = self.root / "rings"
         argv = ["titan","run","abn02","--out",str(out),"--ir-rings","2"]
@@ -72,9 +85,10 @@ class Supervisor(unittest.TestCase):
         with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"positive"):
             cli.main()
         self.assertFalse(out.exists())
-        argv[-1:] = ["2","--balanced-isotopes"]
+        argv[-1:] = ["2","--balanced-isotopes","--compensated-exchange","--compensated-density"]
         def worker(script,*args):
-            self.assertEqual(args[-2:],("--ir-rings=2","--balanced-isotopes"))
+            self.assertEqual(args[-4:],("--ir-rings=2","--balanced-isotopes",
+                                       "--compensated-exchange","--compensated-density"))
             (out / "status.toml").write_text('step=1\nstate="target"\n')
         with (
             patch.object(sys,"argv",argv),

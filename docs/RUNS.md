@@ -68,6 +68,11 @@ launcher for resumes because the source contract includes `bin/titan`.
 
 ## Experimental density storage
 
+Use `--compensated-density` on a fresh fixed cloud or on an explicit
+Eulerian branch. It can be combined with `--compensated-exchange`.
+Both options preserve existing remainders and initialize only the
+additional storage to zero. Neither is accepted on resume.
+
 For a fresh Eulerian calculation the Julia configuration accepts
 `HydroConfig(compensated_density=true)` or `compensated_density = true`
 under `[hydro]` in its TOML representation. The default is off. This
@@ -1538,7 +1543,23 @@ other groups or the timestep controller.
 
 The experimental setting `radiation.compensated_exchange = true`
 requires the fixed, transient IR grid. It is off in older runs.
-Use it in a new configuration before constructing the state. Each
+On a fresh Eulerian or z19 cloud, `--compensated-exchange` enables
+transient IR. On a branch it requires an existing transient IR history.
+The branch keeps the full original low word for IR, adds zeros for
+the other groups and retains the parent clock and controller.
+No field is recomputed and the parent is read-only. For a cloud with
+coupled H₂ lines provide the same `--h2-tables` directory on each call.
+
+```bash
+w=$(mktemp -d)
+bin/titan run eulerian --out "$w/cloud" --nz 12 --transient-ir --steps 1
+bin/titan branch "$w/cloud" --out "$w/wide" --compensated-exchange --steps 1
+python3 scripts/compare_cloud_states.py --compensated-exchange \
+    "$w/cloud/ck/ck_000000001.h5" "$w/wide/ck/ck_000000001.h5"
+bin/titan resume "$w/wide" --steps 1
+```
+
+When constructing a state directly, set the configuration first. Each
 radiation group then carries a Float64 remainder in addition to the
 rounded energy density. The extra memory relative to transient IR
 alone is 8 × (groups − 1) × shells bytes per state. Opacity, emissivity,

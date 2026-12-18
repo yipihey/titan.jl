@@ -365,13 +365,46 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
     report(before_target(st,target) ? reason : "target")
 end
 
+# Only widen the numerical representation of a fresh state or an independent
+# branch. The saved IR low word is part of the physical energy. Never clear it.
+function widen_storage(prob,exchange,density)
+    (;st,cfg) = prob
+    Titan.State.check_ir_storage(st,cfg)
+    Titan.State.check_density_storage(st,cfg)
+    d = Titan.Config.config_to_dict(cfg)
+    exchange && (d["radiation"]["compensated_exchange"] = true)
+    density && (d["hydro"]["compensated_density"] = true)
+    settings = Titan.Config.config_from_dict(d)
+    trial = copy(st)
+    if exchange && !cfg.radiation.compensated_exchange
+        trial.E_lo = zeros(Titan.State.energy_shape(st.nz,settings))
+        trial.E_lo[1,:] .= st.ir_lo
+    end
+    if density && !cfg.hydro.compensated_density
+        trial.rho_lo = zeros(Titan.State.density_length(st.nz,settings))
+    end
+    Titan.State.check_ir_storage(trial,settings)
+    Titan.State.check_density_storage(trial,settings)
+    (;prob...,st=trial,cfg=settings)
+end
+
 function main(args)
-    balanced = !isempty(args) && last(args) == "--balanced-isotopes"
-    balanced && (args = args[1:end-1])
-    has_rings = !isempty(args) && startswith(last(args),"--ir-rings=")
-    ir_rings = has_rings ? parse(Int,split(last(args),'=';limit=2)[2]) : 1
-    has_rings && (args = args[1:end-1])
+    # Retain the legacy positional interface for archived replay commands.
+    options = String[]
+    while !isempty(args) && startswith(last(args),"--")
+        push!(options,last(args))
+        args = args[1:end-1]
+    end
+    balanced = "--balanced-isotopes" in options
+    exchange = "--compensated-exchange" in options
+    density = "--compensated-density" in options
+    rings = filter(startswith("--ir-rings="),options)
+    has_rings = !isempty(rings)
+    ir_rings = has_rings ? parse(Int,split(only(rings),'=';limit=2)[2]) : 1
+    length(options)==balanced+exchange+density+has_rings || error("Unknown or repeated experiment option")
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
+    (exchange || density) && !(action=="branch" || (action=="run" && source in ("eulerian","z19") &&
+        mode in ("default","eulerian"))) && error("Storage changes require a new fixed cloud or branch")
     has_rings && (action!="run" || ir_rings<1) && error("IR rings require a fresh run and a positive count")
     (length(args)==12 || 15<=length(args)<=31) || error("Unexpected experiment inputs")
     balanced && action!="run" && error("Isotope transport changes require a fresh run")
@@ -396,7 +429,8 @@ function main(args)
     precond_lw && !(action=="run" && source in ("eulerian","z19") && mode in ("default","eulerian")) &&
         error("LW preconditioning requires a fresh fixed cloud")
     reconstruct_ir = length(args)>=29 && parse(Bool,args[29])
-    transient_ir = matched_ir || reconstruct_ir || ir_rings>1 || (length(args)>=24 && parse(Bool,args[24]))
+    transient_ir = matched_ir || reconstruct_ir || ir_rings>1 || (exchange && action=="run") ||
+        (length(args)>=24 && parse(Bool,args[24]))
     iteration = length(args)>=25 ? args[25] : ""
     isempty(iteration) || !isempty(path) || error("Line iteration requires H₂ tables")
     transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
@@ -442,6 +476,9 @@ function main(args)
             d["solver"]["isotope_projection"] = "underflow"
         end
         prob = (;prob...,cfg=Titan.Config.config_from_dict(d))
+    end
+    if exchange || density
+        prob = widen_storage(prob,exchange,density)
     end
     CIAInputs.prepare(path,prob.cfg,tables)
     if action == "run" && lines !== nothing
