@@ -4,6 +4,9 @@
 [Stage fluxes](background.csv) · [Outer ten shells](surface.csv) ·
 [Full ledger](summary.csv) · [Shells](zones.csv) · [Reference comparison](reference.csv)
 
+The [density storage replay](density/README.md) follows up on the
+envelope mass discrepancy and checks the effect on gas energy and work.
+
 ## Does the CMB drive the error?
 
 Keep the incoming 54.5 K radiation and allow signed departures everywhere.

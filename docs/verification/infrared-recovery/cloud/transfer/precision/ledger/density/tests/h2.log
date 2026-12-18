@@ -1,0 +1,32 @@
+┌ Info: uniform sphere
+│   c = 0.0
+│   err =
+│    3-element Vector{Float64}:
+│     0.0007300309311921716
+│     6.839483425147286e-5
+└     5.77630531117812e-6
+┌ Info: uniform sphere
+│   c = 0.7
+│   err =
+│    3-element Vector{Float64}:
+│     0.0016675834363908404
+│     0.00017292273101698896
+└     1.5494568745388904e-5
+Test Summary:                                        | Pass  Total  Time
+Tiny signed H₂ depths retain the original arithmetic |  272    272  0.0s
+Test Summary:                                         | Pass  Total  Time
+Only shorten an entire profile with unit transmission |   23     23  0.0s
+Test Summary:                                                         | Pass  Total  Time
+Excess intensity and path mean through absorbing and amplifying lines | 1320   1320  0.1s
+Test Summary:                                       | Pass  Total  Time
+Binary absorption, LTE emission and line background |   20     20  1.8s
+Test Summary:                               | Pass  Total  Time
+H₂ line continua follow the radiation bands |   30     30  0.1s
+Test Summary:                           | Pass  Total  Time
+Implicit stage power and thermal scales |   17     17  0.2s
+Test Summary:                                      | Pass  Total  Time
+Constant-source transport from vacuum to diffusion |   37     37  0.0s
+Test Summary:                          | Pass  Total  Time
+Annular chords integrate shell volumes |   21     21  0.0s
+Test Summary:                                     | Pass  Total  Time
+H2Levels & H2Lines Tangent-Ray ALI with Continuum |  318    318  2.2s

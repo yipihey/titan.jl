@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="520" viewBox="0 0 1040 520" role="img">
+<title>Run 98 IR flux changes on two faces over the same 382.625 seconds</title>
+<rect width="1040" height="520" fill="#fff"/>
+<g font-family="system-ui, sans-serif" fill="#182e48">
+<text x="30.00" y="36.00" font-size="23" text-anchor="start" font-weight="650">Run 98   /   IR flux change since checkpoint 855</text>
+<text x="30.00" y="63.00" font-size="15" text-anchor="start" font-weight="400">Comoving flux minus its initial value (10³ erg cm⁻² s⁻¹)   ·   positive means an increase</text>
+<path d="M30.00 94.00L57.00 94.00" stroke="#77727f" stroke-width="3"/>
+<text x="68.00" y="99.00" font-size="14" text-anchor="start" font-weight="400">1 step</text>
+<path d="M174.00 94.00L201.00 94.00" stroke="#9d5300" stroke-width="3"/>
+<text x="212.00" y="99.00" font-size="14" text-anchor="start" font-weight="400">2 steps</text>
+<path d="M318.00 94.00L345.00 94.00" stroke="#7454ad" stroke-width="3"/>
+<text x="356.00" y="99.00" font-size="14" text-anchor="start" font-weight="400">4 steps</text>
+<path d="M462.00 94.00L489.00 94.00" stroke="#007c86" stroke-width="3"/>
+<text x="500.00" y="99.00" font-size="14" text-anchor="start" font-weight="400">8 steps</text>
+<path d="M606.00 94.00L633.00 94.00" stroke="#134986" stroke-width="3"/>
+<text x="644.00" y="99.00" font-size="14" text-anchor="start" font-weight="400">16 steps</text>
+<text x="79.00" y="141.00" font-size="17" text-anchor="start" font-weight="600">Face 32     r = 3.747 × 10¹² cm</text>
+<path d="M79.00 164.00L79.00 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="79.00" y="437.00" font-size="13" text-anchor="middle" font-weight="400">0</text>
+<path d="M186.42 164.00L186.42 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="186.42" y="437.00" font-size="13" text-anchor="middle" font-weight="400">100</text>
+<path d="M293.83 164.00L293.83 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="293.83" y="437.00" font-size="13" text-anchor="middle" font-weight="400">200</text>
+<path d="M401.25 164.00L401.25 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="401.25" y="437.00" font-size="13" text-anchor="middle" font-weight="400">300</text>
+<path d="M490.00 164.00L490.00 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="490.00" y="437.00" font-size="13" text-anchor="middle" font-weight="400">382.6</text>
+<path d="M79.00 414.00L490.00 414.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="419.00" font-size="13" text-anchor="end" font-weight="400">-500</text>
+<path d="M79.00 389.00L490.00 389.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="394.00" font-size="13" text-anchor="end" font-weight="400">-400</text>
+<path d="M79.00 364.00L490.00 364.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="369.00" font-size="13" text-anchor="end" font-weight="400">-300</text>
+<path d="M79.00 339.00L490.00 339.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="344.00" font-size="13" text-anchor="end" font-weight="400">-200</text>
+<path d="M79.00 314.00L490.00 314.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="319.00" font-size="13" text-anchor="end" font-weight="400">-100</text>
+<path d="M79.00 289.00L490.00 289.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="294.00" font-size="13" text-anchor="end" font-weight="400">0</text>
+<path d="M79.00 264.00L490.00 264.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="269.00" font-size="13" text-anchor="end" font-weight="400">100</text>
+<path d="M79.00 239.00L490.00 239.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="244.00" font-size="13" text-anchor="end" font-weight="400">200</text>
+<path d="M79.00 214.00L490.00 214.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="219.00" font-size="13" text-anchor="end" font-weight="400">300</text>
+<path d="M79.00 189.00L490.00 189.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="194.00" font-size="13" text-anchor="end" font-weight="400">400</text>
+<path d="M79.00 164.00L490.00 164.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="69.00" y="169.00" font-size="13" text-anchor="end" font-weight="400">500</text>
+<path d="M79.00 289.00L490.00 289.00" stroke="#758296" stroke-width="1.5"/>
+<polyline points="79.00,289.00 490.00,283.50" stroke="#77727f" stroke-width="2" fill="none"/>
+<circle cx="490.00" cy="283.50" r="3.5" fill="#77727f" stroke="white"/>
+<polyline points="79.00,289.00 284.50,305.50 490.00,304.06" stroke="#9d5300" stroke-width="2" fill="none"/>
+<circle cx="284.50" cy="305.50" r="3.5" fill="#9d5300" stroke="white"/>
+<circle cx="490.00" cy="304.06" r="3.5" fill="#9d5300" stroke="white"/>
+<polyline points="79.00,289.00 181.75,349.94 284.50,321.20 387.25,329.79 490.00,326.68" stroke="#7454ad" stroke-width="2" fill="none"/>
+<circle cx="181.75" cy="349.94" r="3.5" fill="#7454ad" stroke="white"/>
+<circle cx="284.50" cy="321.20" r="3.5" fill="#7454ad" stroke="white"/>
+<circle cx="387.25" cy="329.79" r="3.5" fill="#7454ad" stroke="white"/>
+<circle cx="490.00" cy="326.68" r="3.5" fill="#7454ad" stroke="white"/>
+<polyline points="79.00,289.00 130.38,395.57 181.75,338.27 233.12,344.14 284.50,344.04 335.88,342.99 387.25,342.97 438.63,342.74 490.00,342.53" stroke="#007c86" stroke-width="2" fill="none"/>
+<circle cx="130.38" cy="395.57" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="181.75" cy="338.27" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="233.12" cy="344.14" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="284.50" cy="344.04" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="335.88" cy="342.99" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="387.25" cy="342.97" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="438.63" cy="342.74" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="490.00" cy="342.53" r="3.5" fill="#007c86" stroke="white"/>
+<polyline points="79.00,289.00 104.69,400.20 130.38,377.74 156.06,356.51 181.75,350.30 207.44,349.30 233.12,348.80 258.81,348.24 284.50,347.81 310.19,347.55 335.88,347.37 361.56,347.23 387.25,347.11 412.94,346.99 438.63,346.88 464.31,346.78 490.00,346.68" stroke="#134986" stroke-width="2" fill="none"/>
+<circle cx="104.69" cy="400.20" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="130.38" cy="377.74" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="156.06" cy="356.51" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="181.75" cy="350.30" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="207.44" cy="349.30" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="233.12" cy="348.80" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="258.81" cy="348.24" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="284.50" cy="347.81" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="310.19" cy="347.55" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="335.88" cy="347.37" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="361.56" cy="347.23" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="387.25" cy="347.11" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="412.94" cy="346.99" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="438.63" cy="346.88" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="464.31" cy="346.78" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="490.00" cy="346.68" r="3.5" fill="#134986" stroke="white"/>
+<text x="586.00" y="141.00" font-size="17" text-anchor="start" font-weight="600">Face 33     r = 4.851 × 10¹² cm</text>
+<path d="M586.00 164.00L586.00 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="586.00" y="437.00" font-size="13" text-anchor="middle" font-weight="400">0</text>
+<path d="M693.42 164.00L693.42 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="693.42" y="437.00" font-size="13" text-anchor="middle" font-weight="400">100</text>
+<path d="M800.83 164.00L800.83 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="800.83" y="437.00" font-size="13" text-anchor="middle" font-weight="400">200</text>
+<path d="M908.25 164.00L908.25 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="908.25" y="437.00" font-size="13" text-anchor="middle" font-weight="400">300</text>
+<path d="M997.00 164.00L997.00 414.00" stroke="#e2e9ee" stroke-width="1"/>
+<text x="997.00" y="437.00" font-size="13" text-anchor="middle" font-weight="400">382.6</text>
+<path d="M586.00 414.00L997.00 414.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="419.00" font-size="13" text-anchor="end" font-weight="400">-500</text>
+<path d="M586.00 389.00L997.00 389.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="394.00" font-size="13" text-anchor="end" font-weight="400">-400</text>
+<path d="M586.00 364.00L997.00 364.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="369.00" font-size="13" text-anchor="end" font-weight="400">-300</text>
+<path d="M586.00 339.00L997.00 339.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="344.00" font-size="13" text-anchor="end" font-weight="400">-200</text>
+<path d="M586.00 314.00L997.00 314.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="319.00" font-size="13" text-anchor="end" font-weight="400">-100</text>
+<path d="M586.00 289.00L997.00 289.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="294.00" font-size="13" text-anchor="end" font-weight="400">0</text>
+<path d="M586.00 264.00L997.00 264.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="269.00" font-size="13" text-anchor="end" font-weight="400">100</text>
+<path d="M586.00 239.00L997.00 239.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="244.00" font-size="13" text-anchor="end" font-weight="400">200</text>
+<path d="M586.00 214.00L997.00 214.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="219.00" font-size="13" text-anchor="end" font-weight="400">300</text>
+<path d="M586.00 189.00L997.00 189.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="194.00" font-size="13" text-anchor="end" font-weight="400">400</text>
+<path d="M586.00 164.00L997.00 164.00" stroke="#dce3eb" stroke-width="1"/>
+<text x="576.00" y="169.00" font-size="13" text-anchor="end" font-weight="400">500</text>
+<path d="M586.00 289.00L997.00 289.00" stroke="#758296" stroke-width="1.5"/>
+<polyline points="586.00,289.00 997.00,292.96" stroke="#77727f" stroke-width="2" fill="none"/>
+<circle cx="997.00" cy="292.96" r="3.5" fill="#77727f" stroke="white"/>
+<polyline points="586.00,289.00 791.50,279.08 997.00,269.45" stroke="#9d5300" stroke-width="2" fill="none"/>
+<circle cx="791.50" cy="279.08" r="3.5" fill="#9d5300" stroke="white"/>
+<circle cx="997.00" cy="269.45" r="3.5" fill="#9d5300" stroke="white"/>
+<polyline points="586.00,289.00 688.75,258.57 791.50,256.37 894.25,257.29 997.00,257.23" stroke="#7454ad" stroke-width="2" fill="none"/>
+<circle cx="688.75" cy="258.57" r="3.5" fill="#7454ad" stroke="white"/>
+<circle cx="791.50" cy="256.37" r="3.5" fill="#7454ad" stroke="white"/>
+<circle cx="894.25" cy="257.29" r="3.5" fill="#7454ad" stroke="white"/>
+<circle cx="997.00" cy="257.23" r="3.5" fill="#7454ad" stroke="white"/>
+<polyline points="586.00,289.00 637.38,220.08 688.75,255.32 740.12,252.02 791.50,253.38 842.88,253.52 894.25,253.53 945.62,253.57 997.00,253.56" stroke="#007c86" stroke-width="2" fill="none"/>
+<circle cx="637.38" cy="220.08" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="688.75" cy="255.32" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="740.12" cy="252.02" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="791.50" cy="253.38" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="842.88" cy="253.52" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="894.25" cy="253.53" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="945.62" cy="253.57" r="3.5" fill="#007c86" stroke="white"/>
+<circle cx="997.00" cy="253.56" r="3.5" fill="#007c86" stroke="white"/>
+<polyline points="586.00,289.00 611.69,184.03 637.38,237.08 663.06,245.68 688.75,250.21 714.44,251.88 740.12,252.84 765.81,253.33 791.50,253.58 817.19,253.70 842.88,253.77 868.56,253.81 894.25,253.83 919.94,253.85 945.62,253.85 971.31,253.85 997.00,253.85" stroke="#134986" stroke-width="2" fill="none"/>
+<circle cx="611.69" cy="184.03" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="637.38" cy="237.08" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="663.06" cy="245.68" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="688.75" cy="250.21" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="714.44" cy="251.88" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="740.12" cy="252.84" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="765.81" cy="253.33" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="791.50" cy="253.58" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="817.19" cy="253.70" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="842.88" cy="253.77" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="868.56" cy="253.81" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="894.25" cy="253.83" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="919.94" cy="253.85" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="945.62" cy="253.85" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="971.31" cy="253.85" r="3.5" fill="#134986" stroke="white"/>
+<circle cx="997.00" cy="253.85" r="3.5" fill="#134986" stroke="white"/>
+<text x="520.00" y="467.00" font-size="15" text-anchor="middle" font-weight="550">Elapsed time (s)</text>
+<text x="30.00" y="499.00" font-size="13" text-anchor="start" font-weight="400">Points are accepted endpoints. Lines only connect samples. Runs use compensated density and radiation with the extra correction.</text>
+</g></svg>

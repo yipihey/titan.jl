@@ -1,0 +1,19 @@
+┌ Info: Central error and maximum shell defect
+│   results =
+│    3-element Vector{Tuple{Float64, Float64}}:
+│     (3.0940856499406255e-5, 9.020562075079397e-17)
+│     (7.711600568366395e-6, 9.71445146547012e-17)
+└     (1.925058608770458e-6, 9.8879238130678e-17)
+┌ Info: First step
+│   discrepancy(st) = 5.671078258014268e-16
+└   st.dt = 224284.57932491836
+Test Summary:                    | Pass  Total  Time
+Positive TR endpoint feasibility |    6      6  0.2s
+Test Summary:                       | Pass  Total   Time
+IR changes below one energy spacing |   44     44  13.9s
+Test Summary:                | Pass  Total  Time
+Compensated continuum groups |   23     23  1.1s
+Test Summary:                  | Pass  Total  Time
+Time-dependent angular history |    4      4  0.5s
+Test Summary:                              | Pass  Total     Time
+Coupled stages and checkpoint continuation |   20     20  1m14.2s
