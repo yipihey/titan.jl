@@ -7,6 +7,11 @@ and early accretion. The stellar endpoint remains open. Follow a single
 run ID for a physical history. Every changed solver option in a replay
 starts a separate comparison.
 
+At the Run 99 mass crossing the [molecular-ion inventory](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/README.md)
+fails the trace assumption. The [boundary replay](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/edge/README.md)
+measures outward net radiation through the CMB. An [independent start](infrared-recovery/cloud/nested/README.md)
+checks the gas and IR background through step 420.
+
 | Run | Solver | What the data establish |
 |---|---|---|
 | 96 | `6607545c` | [Surface motion and gas inflow](z19-wide/three-body/hd-cycle/join/intersection/results/start/continuous/accretion/README.md) after the first flag. The [LW response](lw-predictor/control/accretion/README.md) separates photodissociation from continuum heating. |

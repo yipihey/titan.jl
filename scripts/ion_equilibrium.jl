@@ -44,6 +44,10 @@ function inventory(x,r)
     (;h,hp,m,hm,mp,he,hep,hepp,e)
 end
 
+# Replay the same neutral H₂ spectrum in both EOS evaluations. Older
+# targets predate selectable spectra and use the solver's default.
+eos_options(r)=hasproperty(r,:par) ? (;par=r.par) : (;)
+
 function potential(x,r,model,volumes=nothing)
     (;h,hp,m,hm,mp,he,hep,hepp,e)=inventory(x,r)
     T=r.T*exp(x[7])
@@ -51,7 +55,7 @@ function potential(x,r,model,volumes=nothing)
     n=r.nH_tot*scale
     f=f_total(T,n*m,n*h,n*hp,n*he,n*hep,n*hepp;
               nHm=n*hm,nH2p=n*mp,nD=scale*r.nD,nDp=scale*r.nDp,
-              nHD=scale*r.nHD,n_n=scale*r.nn)
+              nHD=scale*r.nHD,n_n=scale*r.nn,eos_options(r)...)
     # The saved specific energy is fixed under the density derivative.
     # The log-T gradient is (U_target - U)/(n kT), log-n gives P/(n kT).
     value=(f/n-r.u*r.rho/r.nH_tot)/(K_BOLTZ*T)-mp*logratio(T,model)
@@ -70,7 +74,7 @@ function material(x,r,model,volumes=nothing)
     @assert iszero(x[8]) && T>42.7
     n=r.nH_tot
     u,p=eos_nonlte_dens(r.rho,T,n*m,n*h,n*hp,n*he,n*hep,n*hepp;
-        nHm=n*hm,nH2p=n*mp,nD=r.nD,nDp=r.nDp,nHD=r.nHD,n_n=r.nn)
+        nHm=n*hm,nH2p=n*mp,nD=r.nD,nDp=r.nDp,nHD=r.nHD,n_n=r.nn,eos_options(r)...)
     if volumes!==nothing
         nc=n*e+n*h+n*m+n*he+n*hep+r.nD+r.nHD
         p+=K_BOLTZ*T*nc*(n*hm*volumes[1]+n*mp*volumes[2])

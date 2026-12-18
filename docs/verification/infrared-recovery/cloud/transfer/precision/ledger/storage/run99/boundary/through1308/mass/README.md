@@ -2,6 +2,9 @@
 
 The [radiation boundary replay](edge/README.md) separates net escape
 from motion through the CMB at the mass crossing.
+The [molecular-ion check](ions/README.md) finds that H₂⁺ cannot be
+treated as a trace species here. The inferred core force is sensitive
+to the treatment of ion populations.
 
 The [surface budget](surface.csv) covers steps 1308–1330 of Run 99.
 Its first checkpoint is identical to the [previous endpoint](../README.md).
