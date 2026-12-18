@@ -1,5 +1,9 @@
 # Finite molecular ions at the Run 99 mass crossing
 
+The [101-shell experiment](transport/README.md) adds spatial continuum
+transport, tests sensitivity to the incident background and checks
+the positivity of intermediate states at matched elapsed times.
+
 [Prescribed continuum](finite.csv.gz) · [Evolving continuum](exchange.csv.gz)
 · [Conservation and refinement checks](checks.csv.gz) · [Force moments](support.csv)
 
