@@ -10,7 +10,7 @@ out=$1
 stage=docs/verification/lw-predictor/stage
 d="$stage/lines"
 mkdir "$out"
-tar -xzf "$stage/integrated/steps.tar.gz" -C "$out" whole
+tar -xJf "$stage/integrated/steps.tar.xz" -C "$out" whole
 if [[ $# == 6 ]]
 then
     parent=docs/verification/z19-ion-secant/characteristics/coupled/restart/through200
@@ -23,7 +23,7 @@ then
             "$parent" "$out/d$n" 200 202 "$origin" "$sha" "$n" > "$out/d$n.log"
     done
 else
-    tar -xzf "$d/pair.tar.gz" -C "$out"
+    tar -xJf "$d/pair.tar.xz" -C "$out"
 fi
 python3 -B test/check_lw_line_depth.py "$out/whole" "$out" "$out/results"
 python3 -B test/plot_lw_line_depth.py "$out" "$out/results/convergence.svg"

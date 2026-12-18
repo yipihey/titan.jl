@@ -17,7 +17,7 @@ then
 else
     live="$out/live"
     mkdir "$live"
-    tar -xzf "$d/stage/live.tar.gz" -C "$live"
+    tar -xJf "$d/stage/live.tar.xz" -C "$live"
 fi
 julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$1" test/test_lw_stage_energy.jl
 for name in warm mixed pulse

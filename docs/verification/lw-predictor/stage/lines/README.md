@@ -88,11 +88,11 @@ reduce allocation.
 
 ## Reproduce
 
-Use the [pinned inputs](../../reproduce.md). The [archive](pair.tar.gz)
+Use the [pinned inputs](../../reproduce.md). The [archive](pair.tar.xz)
 contains the two full solver outputs, native checkpoints, angular
 history, work counts, signed defects for each gas solve and timings.
 Its SHA-256 is
-`bf15abf226be1aa7655cdfc592249e06bb563d1a1575a29f4c88622df45a7576`.
+`c9b6a711754777c56c9089b2f1f40d3195c969a4ec0bf9d8c68e65e0dbd9caaa`.
 Run from the verification checkout. Use LW at `436ed0f4` for the
 instrumented integrations and DIRECTIONS at `a34492a1` for the
 typed solver. Both use the same pinned environment.

@@ -114,7 +114,7 @@ evidence of a speedup beyond the earlier guard.
 
 Use the [original setup](../reproduce.md) with LW at `436ed0f4`,
 including the single-thread environment, inputs, r and lj arrays.
-From the verification checkout, replay the [saved trials](live.tar.gz)
+From the verification checkout, replay the [saved trials](live.tar.xz)
 and compare with the original archive using a fresh output path.
 
 ```bash
@@ -122,7 +122,7 @@ bash test/verify_lw_stage.sh "$LW" "$OUT/verified"
 ```
 
 The archive SHA-256 is
-`606ca4840466e8fd116eece7bb019de7acb07780f9f12ec293728109465736f4`.
+`aac86e7793918e1dfe0ff112b75dffee04e73a3e4a24611e762d20fcae86769d`.
 Each case includes the stage-by-stage energy record, checkpoints,
 radiation histories and cost logs. To integrate from the three parents
 and repeat the comparison, run

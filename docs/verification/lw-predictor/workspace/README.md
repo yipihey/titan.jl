@@ -89,5 +89,5 @@ The workspace is discarded at each step and absent from checkpoints.
   time was added to the continuous flagship result.
 
 [Reproduction and negative test](reproduce.md) ·
-[Run archive](runs.tar.gz) with SHA-256
-`107a1777bfb335fb2a99ba71a5e1caf2d67dad301954b2d2124dd8ef9d80f3f5`.
+[Run archive](runs.tar.xz) with SHA-256
+`4f0d148a4841f7eda3d54c0f1f206d59f6e211339286102c5e784cc9a2332a56`.

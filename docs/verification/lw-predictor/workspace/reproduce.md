@@ -13,7 +13,7 @@ Each integration uses a separate process. Keep output paths fresh.
 set -euo pipefail
 d=docs/verification/lw-predictor/workspace
 mkdir "$OUT/raw"
-tar -xzf "$d/runs.tar.gz" -C "$OUT/raw"
+tar -xJf "$d/runs.tar.xz" -C "$OUT/raw"
 bash test/verify_ir_workspace.sh "$S" "$OUT/raw" "$OUT/checked"
 diff -r "$d/checked" "$OUT/checked"
 ```

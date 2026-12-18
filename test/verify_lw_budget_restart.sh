@@ -12,7 +12,7 @@ d=docs/verification/lw-predictor/stage
 start=docs/verification/z19-ion-secant/characteristics/coupled/restart/through200
 origin="$start/checkpoint-199"
 mkdir "$out"
-tar -xzf "$d/live.tar.gz" -C "$out" warm
+tar -xJf "$d/live.tar.xz" -C "$out" warm
 replay_budget() {
     local parent=$1 first=$2 last=$3 dest=$4
     local sha

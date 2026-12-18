@@ -93,7 +93,7 @@ j=(julia --startup-file=no --compiled-modules=existing -O2 -t1 --project="$DIREC
 python3 -B test/check_stream_export.py "$OUT/export" "$OUT/export.csv"
 cmp "$d/rays/fields.csv" "$OUT/export/fields.csv"
 cmp "$d/rays/export.csv" "$OUT/export.csv"
-tar -xzf "$d/pair.tar.gz" -C "$OUT" d2
+tar -xJf "$d/pair.tar.xz" -C "$OUT" d2
 "${j[@]}" test/bench_typed_rays.jl "$OUT/d2" 201 "$OUT/short.csv"
 ```
 

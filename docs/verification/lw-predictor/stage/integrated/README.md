@@ -63,10 +63,10 @@ The method still requires the original reference and remains experimental.
 
 Run in the verification checkout with the [pinned setup](../../reproduce.md)
 and LW at `436ed0f4`. Use Julia 1.12.6 and Python 3.12 with HDF5 tools.
-The [archive](steps.tar.gz) contains both live runs, their checkpoints,
+The [archive](steps.tar.xz) contains both live runs, their checkpoints,
 individual solver logs, timing data and the separately recorded input
 digest. Its SHA-256 is
-`75a1f82b52ef70c6eb19fb3992f7ca5e457ef7d8a4337182eecfbf27397e880d`.
+`3250177646042fa3eafa8aa877b4bce00c4e5598e85edad8bbf34faae40d05fd`.
 The first command verifies the archive. The second regenerates the
 integrations sequentially and performs the same checks.
 

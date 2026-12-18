@@ -21,7 +21,7 @@ start over in each new output directory.
 
 ## Test on recorded predictions
 
-Replay 28 decisions from steps 200–202 of [the archive](live.tar.gz).
+Replay 28 decisions from steps 200–202 of [the archive](live.tar.xz).
 Start from step 199. Compare a single process with three independent
 processes loading the preceding checkpoint. The [cumulative results](budget.csv)
 agree exactly, including every shell and both clock words. The final

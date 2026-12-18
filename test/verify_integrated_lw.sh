@@ -9,7 +9,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM
 out=$1
 d=docs/verification/lw-predictor/stage
 mkdir "$out"
-tar -xzf "$d/live.tar.gz" -C "$out" warm
+tar -xJf "$d/live.tar.xz" -C "$out" warm
 if [[ $# == 6 ]]
 then
     parent=docs/verification/z19-ion-secant/characteristics/coupled/restart/through200
@@ -21,7 +21,7 @@ then
     cp "$out/whole/checkpoint-200/sha256" "$out/parent.sha256"
     "${j[@]}" "$out/whole" "$out/resume" 201 202 "$origin" "$(cat "$out/parent.sha256")" > "$out/resume.log"
 else
-    tar -xzf "$d/integrated/steps.tar.gz" -C "$out"
+    tar -xJf "$d/integrated/steps.tar.xz" -C "$out"
 fi
 python3 -B test/check_integrated_lw.py "$out/warm" "$out" 202
 cmp "$d/integrated/confirmed.csv" "$out/confirmed-202.csv"
