@@ -48,11 +48,12 @@ def forecast(old,b,a,model):
     return min(times,default=(float("inf"),None))
 
 
-def screen(root):
+def screen(root,first=1062,last=1131):
     # Only evaluate against the actual next endpoint. A shorter retry
     # gives no ground truth for the rest of the original proposal.
     pin=root/"pin"
-    steps=range(1059,1132)
+    check(1062<=first<=last,"Three preceding states required")
+    steps=range(first-3,last+1)
     pinned_provenance(root,pin/"prefix.sha256",steps)
     dt={int(r["step"]):float(r["dt_s"]) for r in records(pin/"solver.csv")}
     speeds={}

@@ -1,0 +1,2 @@
+path,steps,be,duration_s,wall_s,gmres,transfers,reuses,rejected_newton,rejected_error,escaped_erg,escaped_minus_held_erg,absolute_line_gap_erg,imbalance_erg,absolute_erg,continuum_abs_erg,abs_per_escape,mass_gap_g,inflow_g
+run99,126,0,342983.8363994411,3480.798457963,6726,656,124,0,4,6.767046085139823e+41,-3.1239225503297753e+31,1.998397716035722e+32,3.346852931685792e+36,3.928361163766623e+36,6.218949559382149e+38,5.805134344205451e-06,-14601412165608.111,1.0875027214933744e+28

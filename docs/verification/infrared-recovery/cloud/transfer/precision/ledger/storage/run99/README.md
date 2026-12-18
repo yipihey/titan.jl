@@ -1,5 +1,8 @@
 # Run 99 through step 1131
 
+The [continuation through step 1185](later/README.md) tests the stopping
+predictions and resolves the causes of two more timestep retries.
+
 [History](history.csv) · [Work and balances](cost.csv) · [Surface changes](surface.csv) ·
 [Force and gravity checks](support.csv) · [LW estimates](lw.csv) ·
 [Writer status at 1131](status.toml) · [Additional data](extension.tar.xz)

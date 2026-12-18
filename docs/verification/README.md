@@ -29,6 +29,9 @@ tests two changes to the arithmetic in offline replays.
 The [turbulent speed at step 1104](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/convection/README.md)
 reaches zero at one face. Seven replays compare time resolution and
 heat transport there, including two predictions from prior speeds.
+The [next 54 steps](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/later/README.md)
+test those predictions and trace the later retries to H₂ abundance
+and infall velocity.
 
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The

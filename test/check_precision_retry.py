@@ -32,8 +32,9 @@ def audit(root, path):
               and float(r["limit"])==1.2 and r["emax"]==peak["value"] for r in block.values()),
               "Changed estimator controls or peak")
         check((float(peak["value"])>1.2)==(i==0),"Wrong accept/reject decision")
-        # Regression fixtures for both Run 99 retries through step 1131.
-        expected = {"1091":("x","6","3"), "1104":("w","13","0")}
+        # Regression fixtures for the Run 99 retries through step 1185.
+        expected = {"1091":("x","6","3"), "1104":("w","13","0"),
+                    "1136":("x","18","2"), "1185":("u","21","0")}
         if step in expected:
             check((peak["family"],peak["k"],peak["component"])==expected[step],
                   "Changed limiting term or location")
