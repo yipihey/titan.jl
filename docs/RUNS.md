@@ -24,6 +24,32 @@ environment, status and list-problems need no Julia start. The launcher
 defaults to two Julia threads and one BLAS, precompile and image worker.
 The solver can still allocate substantial memory during compilation.
 
+## Small working copy
+
+For solver and explorer development, a partial clone can skip the
+historical archive and saved verification runs. Keep both molecular
+table manifests because the supervisor hashes them for provenance.
+Use a new directory and a server that supports Git object filters.
+
+```sh
+git clone --filter=blob:none --depth=1 --no-checkout \
+  --branch science-red-verification https://github.com/yipihey/titan.jl.git titan-small
+cd titan-small
+git sparse-checkout set --no-cone '/*' '!/archive/' '!/docs/verification/' \
+  '/docs/verification/h2/tables.toml' '/docs/verification/h2/cia/tables.toml'
+git checkout science-red-verification
+bin/titan list-problems
+```
+
+Run `bin/titan setup` to instantiate the Julia environment. Git ignores
+`Manifest.toml`. For a replay, copy the manifest from the recorded run
+before setup. The external molecular tables are still required.
+To fetch a saved study, use e.g.
+`git sparse-checkout add --no-cone '/docs/verification/lw-predictor/'`.
+For all cross-study checks, fixtures, history links and reference files
+at this revision, run `git sparse-checkout disable` while online.
+These commands leave existing run directories in other checkouts alone.
+
 ## Choose a physical problem
 
 | Recipe | Initial grid | Outer gas boundary | Default error tolerance |
@@ -546,6 +572,18 @@ A numerical stop carries no implication for stellar death.
   powers across a shell, divided by shell mass. It is computed before
   conversion to solar luminosities and Float32 storage. The H₂ curve
   uses minus the net line loss per volume divided by density.
+- Open the H₂ line tab or append `?run=run100&view=h2-power&step=1500`
+  to the explorer URL. For full spheres with continuum return recorded,
+  the power panel integrates each shell over its volume. Cooling and
+  heating are positive magnitudes. Their difference is net gas loss.
+  The continuum return has already reduced that loss. Add it back
+  only to reconstruct the exchange before the return. The half-power
+  button selects the first shell enclosing half the positive cooling.
+  The signed difference from line escape uses rounded profile data.
+  Use the saved solver closure for a conservation check. Line escape is
+  a steady boundary power and the photospheric continuum luminosity
+  can refer to a different radius and transport time. See the
+  [five-frame replay](verification/accretion-cost/wings/power/README.md).
 - Click a profile or enter a zone to read the stored field and its definition.
   The momentum panel shows the outward signed RHS per dual cell mass on the
   **outer face** of each zone. The outer boundary has a separate equation and

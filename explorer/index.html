@@ -52,9 +52,12 @@ input[type=number]::placeholder { color: var(--faint) }
 /* A missing step budget still occupies the same cells. Otherwise switching
    frames reflows this panel and moves the plots below the pointer. */
 #continuumValues { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,18ch),1fr)) }
-#continuumValues .chip { flex-direction:column; gap:2px; overflow-wrap:anywhere }
+#lineValues { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin:6px 0 }
+#lineBudget h3 { margin:0; font-size:15px }
+@media(max-width:720px) { #lineValues { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+#continuumValues .chip, #lineValues .chip { flex-direction:column; gap:2px; overflow-wrap:anywhere }
 #continuumNote strong { display:block }
-#continuumProbe { min-height:44px }
+#continuumProbe, #lineProbe { min-height:44px }
 .specwarn { border-left: 3px solid var(--c4); padding: 6px 10px; margin: 6px 0 10px; color: var(--fg); font-size: 13px; line-height: 1.45; max-width: 75ch }
 .key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); align-items: center }
 #energyTerms { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:10px; margin:12px 0 }
@@ -350,6 +353,12 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note" id="h2coupled" hidden>Experimental evolution with 63 levels and 231 lines. Explicit transfer replaces analytic H₂ cooling in the infrared group. Gas loss already subtracts energy returned by continuum absorption. Count escaping line power once alongside the continuum luminosity. <span id="h2continuum"></span> Transfer uses CMB illumination without a stellar line source. Profiles show the saved time. TR-BDF2 step energies use both stages.</p>
     <p class="note" id="h2fixed">This independent calculation uses 63 levels and 231 lines, CMB illumination, no stellar source and zero continuum extinction. The analytic IR exchange uses the saved radiation field. The two curves describe different radiation problems and must not be added.</p>
     <p id="h2range" class="specwarn" hidden></p>
+    <div id="lineBudget" class="card" hidden>
+      <div class="sechead"><h3>H₂ power at this instant (L☉)</h3>
+        <button type="button" id="lineProbe">Probe half-cooling shell</button></div>
+      <div id="lineValues" class="chips"></div>
+      <p class="note" id="lineDefinition"></p>
+    </div>
     <div class="grid" id="profiles_h2"></div>
     <p class="note">The closure error sums absolute shell energy discrepancies and divides by the integrated absolute radiative rate. It uses the original Float64 calculation. Displayed profiles have Float32 precision.</p>
   </section>
@@ -624,8 +633,8 @@ const PANELS = [
     c: [["h2_line_net", "gas loss", false, false, "--run-a"], ["h2_ir", "analytic IR", false, false, "--run-b"], ["h2_absorbed", "returned", false, false, "--c3"]] },
   { s: "h2", t: "H₂ luminosity at outer faces (L☉)", face: true, log: true, abs: true, cur: true, leg: true,
     c: [["h2_L", "outward"]] },
-  { s: "h2", t: "Net H₂ gas loss per shell (erg s⁻¹)", log: true, abs: true, cur: true, leg: true,
-    c: [["h2_shell_power", "cooling positive"]] },
+  { s: "h2", t: "H₂ power per shell (erg s⁻¹)", log: true, abs: true, cur: true, leg: true,
+    c: [["h2_shell_power", "net gas loss"], ["h2_shell_return", "continuum return",false,false,"--c3"]] },
   { s: "h2", t: "Fraction of H₂ cooling by shell", cur: true,
     c: [["h2_cooling_share", "positive losses only"]] },
   { s: "h2", t: "H₂ binding power (erg g⁻¹ s⁻¹)", cur: true, ref: 0,
@@ -921,25 +930,56 @@ function shellWidths(logRadius) {
 }
 const shellPowerNote = "Net H₂ gas loss in erg s⁻¹ equals h2_line_net times spherical shell volume. Positive values cool the gas. The first radius is zero. Float32 log radii limit accuracy for narrow shells.";
 const coolingShareNote = "The fraction uses positive shell losses only. Heating contributes zero. Missing samples or no cooling leave a gap. " + shellPowerNote;
+const lineBudgetNote = "Cooling minus heating gives net gas loss. Subtract signed continuum return from line exchange before return to get the same loss. Negative return means a deficit relative to the continuum alone. The 50% radius ends the first shell enclosing half the positive losses. Escape is the steady line solution at the cloud boundary. Loss − escape includes Float32 rounding. Use solver closure to assess conservation.";
+const lineBudgetLabels = {
+  h2_cooling_erg_s:["H₂ · cooling in losing shells (erg s⁻¹)",true],
+  h2_heating_erg_s:["H₂ · heating in gaining shells (erg s⁻¹)",false],
+  h2_before_return_erg_s:["H₂ · exchange before return (erg s⁻¹)",false],
+  h2_return_erg_s:["H₂ · signed continuum return (erg s⁻¹)",false],
+  h2_gas_loss_erg_s:["H₂ · net gas loss (erg s⁻¹)",false],
+  h2_profile_gap_erg_s:["H₂ · profile loss minus escape (erg s⁻¹)",false],
+  h2_half_zone:["H₂ · shell enclosing half the cooling",false],
+  h2_half_radius:["H₂ · radius enclosing half the cooling (R☉)",true]
+};
 function shellVolume(a,b) {
   const volume = (4*Math.PI/3) * (b-a) * (a*a+a*b+b*b);
   return b>a && a>=0 && finite(volume) && volume>0 ? volume : NaN;
 }
-function lineCooling(f) {
+function lineCooling(f,budget) {
+  const returned = budget ? new Float64Array(f.h2_line_net.length) : null;
   const power = mapZones(f.h2_line_net,(loss,i)=>{
     const b = R_SUN_CM * 10**f.logr_o[i];
     const a = i ? R_SUN_CM * 10**f.logr_o[i-1] : 0;
-    const value = loss * shellVolume(a,b);
-    return (!i || a>0) && finite(value) ? value : NaN;
+    const volume = i && !(a>0) ? NaN : shellVolume(a,b);
+    if (returned) returned[i] = volume * f.h2_absorbed[i];
+    const value = loss * volume;
+    return finite(value) ? value : NaN;
   });
-  let total = 0, peak = 0;
+  let total = 0, heating = 0, net = 0, back = 0, peak = 0;
   for (let i=0; i<power.length; ++i) {
     total += Math.max(0,power[i]);
+    heating += Math.max(0,-power[i]);
+    net += power[i];
+    if (returned) back += returned[i];
     if (power[i]>power[peak]) peak = i;
   }
   const valid = total>0 && finite(total);
   f.h2_shell_power = power;
   f.h2_cooling_share = mapZones(power,x=>valid ? Math.max(0,x)/total : NaN);
+  if (budget) {
+    f.h2_shell_return = returned;
+    let cumulative = 0, half = NaN;
+    if (valid) for (let i=0; i<power.length; ++i) {
+      cumulative += Math.max(0,power[i]);
+      if (cumulative >= total/2) { half = i; break; }
+    }
+    Object.assign(budget,{
+      h2_cooling_erg_s:total,h2_heating_erg_s:heating,h2_gas_loss_erg_s:net,
+      h2_return_erg_s:back,h2_before_return_erg_s:net+back,
+      h2_profile_gap_erg_s:finite(budget.h2_escape) ? net-budget.h2_escape : NaN,
+      h2_half_zone:half+1,h2_half_radius:10**f.logr_o[half]
+    });
+  }
   return valid ? peak : NaN;
 }
 const destructionLabels = {
@@ -1135,6 +1175,8 @@ const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote,
   rejected_newton:$("retryNote").textContent, rejected_error:$("retryNote").textContent,
   newton:"Sum over the accepted attempt. Each H₂ field update can require another gas solve. See Run cost for the stage breakdown when recorded." };
 couplingNotes.centre_pressure_precision = "First interior face. " + pressurePrecisionNote;
+Object.assign(couplingTracks,lineBudgetLabels);
+for (const key of Object.keys(lineBudgetLabels)) couplingNotes[key] = lineBudgetNote + " " + shellPowerNote;
 const ffNote = "The reference time √(3π / 32Gρ) uses the central gas density at the end of the step. It omits dark matter and pressure.";
 const workNote = " Estimated at the first interior face during infall from three Float32 shell profiles, van Leer mass transport, nodal gravity and the central sound speed. Gaps include stationary or outward flow, missing Mach data and faces beyond the constant-density halo core.";
 couplingNotes.centre_gravity_drain = "Positive means the gravity correction cools shell 1. Above one it removes more energy than gas compression supplies. This tests spatial resolution even when total energy balances." + workNote;
@@ -1956,6 +1998,11 @@ async function loadRun(e, retry=true) {
     const deriveCooling = desc.logr_o?.includes("[R_sun]") && "h2_line_net" in desc &&
       !("h2_shell_power" in desc || "h2_cooling_share" in desc);
     if (deriveCooling) Object.assign(desc,{h2_shell_power:shellPowerNote,h2_cooling_share:coolingShareNote});
+    const lineBudget = deriveCooling && e.regular_sphere===true && meta.scalars.includes("h2_escape") &&
+      desc.h2_line_net.includes("after continuum return [erg cm⁻³ s⁻¹]") &&
+      desc.h2_absorbed?.includes("absorbed by continuum [erg cm⁻³ s⁻¹]") &&
+      !("h2_shell_return" in desc) && Object.keys(lineBudgetLabels).every(k=>!meta.scalars.includes(k));
+    if (lineBudget) desc.h2_shell_return = "Signed H₂ line power returned by continuum absorption in each shell [erg s⁻¹]. " + lineBudgetNote;
     const workKeys = ["centre_gravity_drain","centre_gravity_release"];
     const work = e.regular_sphere === true && e.central_work && hasSound &&
       desc.logrho?.includes("[g cm^-3]") && workKeys.every(k=>!meta.scalars.includes(k));
@@ -2076,7 +2123,7 @@ async function loadRun(e, retry=true) {
       if (deriveAccel) Object.assign(f,parcelAccelerations(f));
       if (deriveBinding) f.h2_binding = mapZones(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
       if (deriveRatio) f.binding_over_lines = mapZones(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
-      const cooling = deriveCooling ? lineCooling(f) : NaN;
+      const cooling = deriveCooling ? lineCooling(f,lineBudget ? s : null) : NaN;
       if (work) Object.assign(s,centralWork(f,e.central_work));
       if (precision) {
         f.pressure_precision = pressurePrecision(f);
@@ -2179,6 +2226,7 @@ async function loadRun(e, retry=true) {
     for (const {key} of peaks) if (frames.some(fr=>fr.s[key]>0)) derived.push(key);
     if (destruction) derived.push(...Object.keys(destructionLabels));
     if (molecular) derived.push(...Object.keys(molecularLabels));
+    if (lineBudget) derived.push(...Object.keys(lineBudgetLabels));
     if (acoustics) derived.push(...Object.keys(acousticLabels).filter(k=>frames.some(fr=>finite(fr.s[k]))));
     if (!meta.scalars.includes("step_imbalance_fraction") &&
         ["dE_tot","flux_work","src_net","imbalance"].every(k=>meta.scalars.includes(k))) {
@@ -2996,6 +3044,7 @@ function chips() {
   if (finite(s.u_min)) add("u_min", fmt(s.u_min) + " km/s");
   add("zones", s.nz);
   $("h2rates").hidden = !RUNS[ST.run].fin.has("h2_rate_net");
+  drawLineBudget(s);
   if (finite(s.h2_escape)) {
     const coupled = !!RUNS[ST.run].frames[ST.i].f.h2_absorbed;
     $("h2heading").textContent = "H₂ line transfer · " + (coupled ? "coupled evolution" : "fixed gas profile");
@@ -3949,15 +3998,37 @@ function peakRadiationSample(frame) {
   const key = "logE_"+g;
   if (finite(frame.f?.[key]?.[zone-1])) return {zone,key};
 }
-$("continuumProbe").addEventListener("click",()=>{
-  const target = peakRadiationSample(RUNS[ST.run]?.frames[ST.i]);
+function probeSample(target) {
   if (!target) return;
   if (ST.playing) $("play").click();
   $("zone").value = target.zone;
   $("field").value = target.key;
   selectZone();
   $("probe").scrollIntoView({block:"center"});
+}
+$("continuumProbe").addEventListener("click",()=>{
+  probeSample(peakRadiationSample(RUNS[ST.run]?.frames[ST.i]));
 });
+$("lineProbe").addEventListener("click",()=>{
+  const zone = RUNS[ST.run]?.frames[ST.i]?.s.h2_half_zone;
+  if (Number.isInteger(zone)) probeSample({zone,key:"h2_cooling_share"});
+});
+function drawLineBudget(s) {
+  const show = RUNS[ST.run].scalars.includes("h2_gas_loss_erg_s");
+  $("lineBudget").hidden = !show;
+  if (!show) return;
+  $("lineDefinition").textContent = lineBudgetNote;
+  $("lineProbe").disabled = !Number.isInteger(s.h2_half_zone);
+  $("lineProbe").textContent = Number.isInteger(s.h2_half_zone) ? "Probe 50% zone · "+s.h2_half_zone : "No cooling radius";
+  const solar = x=>finite(x) ? x===0 ? "0" : (x/3.828e33).toPrecision(5) : "–";
+  $("lineValues").innerHTML = costChips([
+    ["Cooling",solar(s.h2_cooling_erg_s)],["Heating",solar(s.h2_heating_erg_s)],
+    ["Before return",solar(s.h2_before_return_erg_s)],["Signed return",solar(s.h2_return_erg_s)],
+    ["Net gas loss",solar(s.h2_gas_loss_erg_s)],["Boundary escape",solar(s.h2_escape)],
+    ["Loss − escape",solar(s.h2_profile_gap_erg_s)],
+    ["50% radius (R☉)",fmt(s.h2_half_radius)]
+  ]);
+}
 function drawContinuumBudget() {
   const run = RUNS[ST.run], s = run?.frames[ST.i]?.s;
   const show = run?.scalars.includes("radiation_absolute_erg");
@@ -4374,6 +4445,14 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     $("sec_track").scrollIntoView();
   }
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
+  if (requested===ST.run && QS.get("view")==="h2-power") {
+    const run = RUNS[ST.run];
+    const i = QS.has("step") ? run.frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : ST.i;
+    if (i>=0 && run.scalars.includes("h2_gas_loss_erg_s")) {
+      seek(i);
+      $("lineBudget").scrollIntoView({block:"center"});
+    }
+  }
   if (requested===ST.run && ["accretion","accretion-step"].includes(QS.get("view")))
     openAccretion(QS.get("view")==="accretion-step",QS.has("step") ? Number(QS.get("step")) : null);
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
