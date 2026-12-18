@@ -12,41 +12,53 @@ from compare_projection_window import records
 
 def audit(root, path):
     pin = root/"pin"
-    pinned_provenance(root,pin/"prefix.sha256",range(1090,1092))
+    peaks = list(records(path))
+    step, = {r["step"] for r in peaks}
+    pair = (int(step)-1,int(step))
+    pinned_provenance(root,pin/"prefix.sha256",pair)
     rtol = tomllib.loads((root/"config.toml").read_text())["solver"]["dterr_rtol"]
-    solve, = records(pin/"solver.csv")
-    checks = list(records(pin/"radiation_midpoints.csv"))
+    solve, = (r for r in records(pin/"solver.csv") if r["step"]==step)
+    checks = [r for r in records(pin/"radiation_midpoints.csv") if r["step"]==step]
     check(solve["rejected_error"]=="1" and solve["rejected_newton"]=="0" and len(checks)==2
           and all(r["retry"]=="false" for r in checks),"Wrong retry")
-    old,end = [read(checkpoint(root,k))[2] for k in (1090,1091)]
+    old,end = [read(checkpoint(root,k))[2] for k in pair]
     gamma = 2-sqrt(2)
-    peaks = list(records(path))
     families = {"T","rho","u","w","x","y","E"} | {f"E{i}" for i in range(1,7)}
     check(len(peaks)==2*len(families),"Wrong number of error records")
     for i,stage in enumerate(checks):
         block = {r["family"]:r for r in peaks if r["dt"]==stage["dt_s"]}
-        check(set(block)==families and all(r["step"]=="1091" and float(r["rtol"])==rtol
-              and float(r["limit"])==1.2 and r["emax"]==block["x"]["value"] for r in block.values()),
+        peak = max(block.values(),key=lambda r: float(r["value"]))
+        check(set(block)==families and all(float(r["rtol"])==rtol
+              and float(r["limit"])==1.2 and r["emax"]==peak["value"] for r in block.values()),
               "Changed estimator controls or peak")
-        check((block["x"]["k"],block["x"]["component"])==("6","3") and
-              (float(block["x"]["value"])>1.2)==(i==0),"Expected He+ to limit the proposal")
+        check((float(peak["value"])>1.2)==(i==0),"Wrong accept/reject decision")
+        # Regression fixtures for both Run 99 retries through step 1131.
+        expected = {"1091":("x","6","3"), "1104":("w","13","0")}
+        if step in expected:
+            check((peak["family"],peak["k"],peak["component"])==expected[step],
+                  "Changed limiting term or location")
         if i:
-            check(stage["dt_s"]==solve["dt_s"] and block["x"]["value"]==solve["error_estimate"],
+            check(stage["dt_s"]==solve["dt_s"] and peak["value"]==solve["error_estimate"],
                   "Managed error mismatch")
         for name,r in block.items():
             check(0<=float(r["value"])<=float(r["emax"]),"Invalid maximum")
-            if name in ("u","w","y"):
-                continue
             field = ("x_chem_"+r["component"] if name=="x" else
+                     "Y_nuc_"+r["component"] if name=="y" else
                      "E_"+r["component"] if name.startswith("E") else name)
             k = int(r["k"])-1
             check(float(r["before"])==old[field][k] and (not i or float(r["after"])==end[field][k]),
                   "Mismatched endpoint")
-            a,b,c = [log(float(r[t])+float(r["scale"])) for t in ("before","mid","after")]
+            samples = [float(r[t]) for t in ("before","mid","after")]
+            scale = float(r["scale"])
             factor = float(r["weight"])*(1-gamma)/(3*rtol)
+            if name in ("u","w"):
+                a,b,c = samples
+                factor /= scale
+            else:
+                a,b,c = [log(v+scale) for v in samples]
             estimate = factor*abs((c-b)/(1-gamma)-(b-a)/gamma)
-            # One ulp per log across math libraries, with the middle log
-            # used twice. Allow for reciprocal multiplication in Julia.
+            # One ulp per transformed value, with the middle value used
+            # twice. Allow for reciprocal multiplication in Julia.
             bound = factor*((ulp(c)+ulp(b))/(1-gamma)+(ulp(b)+ulp(a))/gamma)
             check(abs(estimate-float(r["value"]))<=bound+8*ulp(estimate),"Changed curvature")
 

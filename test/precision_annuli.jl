@@ -3,7 +3,8 @@
 include("hot_background.jl")
 import Titan.TimeRays as Rays
 
-function audit(lit,root,out)
+function audit(lit,root,out,last="1083")
+    step=parse(Int,last)
     mkdir(out)
     function annuli(row,sink,w,stage,bc,dt,cfg)
         bands=joinpath(out,"bands99.csv")
@@ -19,7 +20,7 @@ function audit(lit,root,out)
             comoving=w.Fθ[g,end]
             net=comoving+row.u*(dip[g]-(4/3)*bath[g])+row.u*bath[g]+row.u*pressure
             g==1 && @assert abs(net-row.net) <= 8eps(abs(comoving))
-            Experiment.append_row(bands,(;step=1083,theta,group=g,energy,pressure,comoving,
+            Experiment.append_row(bands,(;step,theta,group=g,energy,pressure,comoving,
                 incident=C_LIGHT*bath[g]/4,net))
         end
         g=stage.grid.disk
@@ -45,7 +46,7 @@ function audit(lit,root,out)
         end
         @assert abs(power-row.angular)<=n*eps(abs(row.angular))
     end
-    background(lit,root,joinpath(out,"flux99.csv");control=true,step=1083,observe=annuli)
+    background(lit,root,joinpath(out,"flux99.csv");control=true,step,observe=annuli)
 end
 
 audit(ARGS...)

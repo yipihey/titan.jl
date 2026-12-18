@@ -16,6 +16,53 @@ The selected surface encloses 0.005109 solar masses. The nuclear luminosity
 diagnostic remains zero. This is still early accretion. No stellar lifetime
 or final outcome can be inferred from this segment.
 
+## Is a CMB floor needed at the cloud edge?
+
+The [73 checkpoints](edge/bath.csv) all have positive infrared excess
+in every shell. The coldest gas is 262.84 K. A lower limit at 54.5 K
+on the gas or at the corresponding background energy on group 1 would
+be inactive in these saved states. Replacing illumination by a floor
+would lose the incoming flux and prevent real absorption deficits in
+cooler material. See the [signed transfer test](../../README.md#can-a-uniform-floor-replace-the-incident-field).
+
+At 1131, [all six bands](edge/bands99.csv) have outward net flux in
+the fixed cloud frame. The incoming IR flux magnitude is 500.26 and
+the net outward IR flux is 1.46011e−8 erg cm⁻² s⁻¹. The [flux from
+angular transport](edge/flux99.csv) and the sum including advection
+and pressure work agree to within 1.6e−18 erg cm⁻² s⁻¹ at both stages.
+The outer shell's IR energy is only 9.24e−12 above the bath in relative
+terms. The LW flux is 5.44e−16 erg cm⁻² s⁻¹ outward. The thermal CMB
+contribution in that band rounds to zero.
+
+The [central ray](edge/annuli.csv) is 65.5% brighter than the CMB.
+Half the IR excess falls inside 124–160 AU in projection, as at
+[1083](../../retry/span/branch/README.md#what-reaches-the-edge).
+Only 6.53 days have elapsed since the first candidate surface. Light
+from the center takes 283 years to reach this boundary. The early
+signal cannot identify emission by the newly formed object. The
+angular reconstruction uses a wide outer cell and one ray per annulus.
+Agreement of two flux estimates does not establish spatial convergence.
+
+## What caused the retries?
+
+Only two of the 72 accepted steps required a second proposal. In each
+case one term exceeded the limit of 1.2. These are normalized timestep
+errors. They do not measure the cost of individual Newton solves.
+
+| Step | Limiting quantity | First proposal | Accepted | Peak IR on first proposal | Peak LW on first proposal |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [1091](../../retry/span/branch/peaks.csv) | He⁺ in shell 6 | 1.598 | 0.596 | 0.00227 | 2.48e−7 |
+| [1104](edge/peaks.csv) | Turbulent speed at face 13 | 1.443 | 0.727 | 0.000523 | 1.08e−6 |
+
+On the 6,005 s proposal, the turbulent speed at the face between
+shells 12 and 13 fell from 4,279 cm/s to zero by the intermediate
+stage and stayed there. On the 3,999 s retry, the intermediate speed
+was 881 cm/s and the endpoint was again zero. The estimator responds
+to this change of slope as the speed reaches its nonnegative bound.
+Both radiation midpoint checks passed on each step. Relaxing just the
+LW estimator would leave both rejections in place. This test does
+not establish the accuracy of the turbulence model near zero.
+
 ## Surface mass jump
 
 At step 1131 the selected surface moves from face index 17 to 18
@@ -92,6 +139,26 @@ tar -xJf "$a/extension.tar.xz" -C "$w"
 python3 -B test/check_precision_branch.py "$w/cloud" "$w/live" "$w/report" 1131
 python3 -B test/check_surface_history.py --slice "$w/live" "$w/faces" 1059 1131
 for file in "$w/report/"* "$w/faces/"*; do cmp "$file" "$a/${file##*/}"; done
+tar -xOf "$d/run98.tar.xz" sample/clocks.csv >"$w/flag.csv"
+python3 -B test/check_precision_surface.py "$w/live" "$w/flag.csv" "$a/edge" "$w/bath.csv"
+cmp "$w/bath.csv" "$a/edge/bath.csv"
+for trace in "$b/branch/peaks.csv" "$a/edge/peaks.csv"; do
+    python3 -B test/check_precision_retry.py "$w/live" "$trace"
+done
+```
+
+To regenerate the angular and retry tables with the same solver, set
+T and LIT as in the [branch reproduction](../../retry/span/branch/README.md#reproduce)
+and keep the extracted directories above. Each Julia process checks
+its full accepted state against the archived endpoint.
+
+```bash
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+jl=(julia --project="$T" --startup-file=no --compiled-modules=existing -t1)
+"${jl[@]}" test/precision_annuli.jl "$LIT" "$w/live" "$w/edge" 1131
+"${jl[@]}" test/precision_retry.jl "$LIT" "$w/live" "$w/retry" 1104
+h5diff -q "$w/retry/trial-1104.h5" "$w/live/ck/ck_000001104.h5"
+for file in "$w/edge/"* "$w/retry/peaks.csv"; do cmp "$file" "$a/edge/${file##*/}"; done
 ```
 
 For a new managed run, use the exact branch and resume commands in

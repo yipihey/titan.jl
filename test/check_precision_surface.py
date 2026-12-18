@@ -14,7 +14,11 @@ from refinement_cost import stamp
 
 
 def report(root, clocks, data, out):
-    steps = range(1059,1084)
+    bands = list(rows(data/"bands99.csv"))
+    check(len(bands)==12,"Expected two stages of six bands")
+    last = int(bands[-1]["step"])
+    check(last>1059,"Missing branch interval")
+    steps = range(1059,last+1)
     pinned_provenance(root,root/"pin/prefix.sha256",steps)
     first = next(r for r in rows(clocks) if r["has_protostar"])
     check(first["step"]==576,"Unexpected flag time")
@@ -54,9 +58,8 @@ def report(root, clocks, data, out):
             total += r["flux"]
             check(total==r["cumulative"],"Wrong enclosed flux")
         consistent(total,stage["angular"],abs(stage["angular"]),n)
-    bands = list(rows(data/"bands99.csv"))
     check([(r["step"],r["theta"],r["group"]) for r in bands]==
-          [(1083,t,g) for t in (.5,1.) for g in range(1,7)],"Incomplete band audit")
+          [(last,t,g) for t in (.5,1.) for g in range(1,7)],"Incomplete band audit")
     for i,stage in enumerate(surface):
         block = bands[i*6:i*6+6]
         consistent(block[0]["net"],stage["net"],abs(stage["comoving"]),8)
