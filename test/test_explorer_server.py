@@ -1230,6 +1230,22 @@ kinetics="primordial_coupled"
         meta["files"][table]="b"*64
         self.assertIsNone(reference())
 
+    def test_nested_grid_is_identified_by_the_fresh_run_arguments(self):
+        path = self.run_dir / "provenance.json"
+        meta = json.loads(path.read_bytes())
+        for args in (["--core-cells","2","--bisect-log=35"],["--core-cells=2","--bisect-log","35"]):
+            meta["args"] = ["run","z19","--cloud-msun","20000",*args]
+            path.write_text(json.dumps(meta))
+            entry = self.entry()
+            self.assertEqual((entry["core_cells"],entry["bisect_log"]),(2,35))
+            self.assertIn("first 35 log shells bisected",entry["label"])
+            self.assertIn("20,000 M☉",entry["label"])
+        meta["args"] = ["run","z19","--core-cells","1"]
+        path.write_text(json.dumps(meta))
+        entry = self.entry()
+        self.assertNotIn("core_cells",entry)
+        self.assertNotIn("bisect_log",entry)
+
     def test_initial_pressure_fit_label(self):
         path = self.run_dir / "provenance.json"
         meta = json.loads(path.read_bytes())

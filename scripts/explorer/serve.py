@@ -612,9 +612,20 @@ class Run:
                 entry["gas_epoch"] = epoch
                 recipe += f" · gas at {epoch}"
                 for i,arg in enumerate(args[2:],2):
-                    if arg.split("=",1)[0]=="--cloud-msun":
-                        mass = float(arg.split("=",1)[1] if "=" in arg else args[i+1])
+                    option,eq,value = arg.partition("=")
+                    if option not in ("--cloud-msun","--core-cells","--bisect-log"):
+                        continue
+                    if not eq:
+                        value = args[i+1]
+                    if option=="--cloud-msun":
+                        mass = float(value)
                         recipe += f" · {mass:,.0f} M☉ initial gas"
+                    elif option=="--core-cells" and int(value)>1:
+                        entry["core_cells"] = int(value)
+                        recipe += f" · {int(value)} central shells"
+                    elif option=="--bisect-log" and int(value)>0:
+                        entry["bisect_log"] = int(value)
+                        recipe += f" · first {int(value)} log shells bisected"
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
                 if "transient_ir" not in radiation:
