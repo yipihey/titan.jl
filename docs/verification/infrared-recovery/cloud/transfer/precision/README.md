@@ -3,6 +3,10 @@
 [Gas closures](recovery.csv) · [Exact parent replays](work.csv) ·
 [Source data](controls.tar.xz) · [Explorer check](explorer.json)
 
+The [matched precision tests](matched.md) reproduce both original
+retries with the candidate disabled and track the gas, H₂ and flux
+differences on three nested grids with it enabled.
+
 ## Where the linear work went
 
 The original solver spent 141 GMRES iterations on step 707.
