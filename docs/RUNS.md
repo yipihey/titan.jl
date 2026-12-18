@@ -952,6 +952,17 @@ and inflow in solar masses per year.
   and shock selection. Check has_protostar. Mdot_surface samples two
   faces farther out using adjacent densities. Mdot_1e4 uses the first
   face at or beyond 10,000 solar radii and the exterior zone density.
+- In the explorer, choose **Explain selected mass change** on a surface
+  mass or radius track. **Per step** compares the enclosed mass at the
+  larger of the two surface radii, held fixed for the interval. The
+  remainder of the change comes from switching faces. Use **Earlier
+  change** and **Later change** to inspect switches, or **Cumulative**
+  to sum the signed terms across consecutive valid intervals.
+  The history CSV gives `surface_step_flow`, `surface_step_shift` and
+  `surface_step_growth` in solar masses. The first two sum to the third
+  up to rounding. Missing data or an unmatched radius leaves a gap.
+  See the [Run 100 comparison](verification/accretion-cost/surface/README.md)
+  for the effect of choosing the smaller radius instead.
 - When present, Mdot_flux is the signed instantaneous spherical Eulerian
   mass flux through each outer face, positive inward. It uses the same
   upstream reconstruction and boundary flux as the mass equation.

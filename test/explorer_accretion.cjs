@@ -52,7 +52,8 @@ const fields = ["surface_growth","surface_flow","surface_shift","surface_start_s
       if (fixed(0,1)!==8 || fixed(1,1)!==undefined ||
           fixed(0,Math.fround(Math.log10(2)))!==undefined) throw Error("Fixed radius mismatch");
       return {cases,growth:appended.map(s=>s.surface_growth),start:appended[3].surface_start_step,
-              outflow:appended[3].surface_inflow_rate,cleared:Number.isNaN(f[1].s.surface_flow)};
+              outflow:appended[3].surface_inflow_rate,
+              cleared:Object.keys(surfaceLabels).every(k=>Number.isNaN(f[1].s[k]))};
     });
     assert.deepEqual(tests.cases,[2,undefined,undefined,undefined,undefined,undefined,undefined]);
     assert.deepEqual(tests.growth,[NaN,3,NaN,-1]);
@@ -60,6 +61,10 @@ const fields = ["surface_growth","surface_flow","surface_shift","surface_start_s
     assert.equal(tests.outflow,-31557600);
     assert(tests.cleared);
     const history = new Map((await download(page,"#trackCSV")).map(s=>[s.step,s]));
+    for (const row of reference) {
+      assert.equal(history.get(row.step).surface_step_flow,row.flow_solar);
+      assert.equal(history.get(row.step).surface_step_shift,row.selection_solar);
+    }
     const fixed = ["surface_fixed_change","surface_fixed_radius","surface_fixed_error"];
     for (const key of fixed) {
       await page.selectOption("#ty",key);

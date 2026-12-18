@@ -71,6 +71,11 @@ input[type=number]::placeholder { color: var(--faint) }
 .prof.pair .hd .val, .grp .hd .val { height: 3lh }
 .prof.multi .hd .val { height: 5lh }
 #sec_track .card .hd .val.formation { height: 4lh }
+#surfaceControls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px }
+#trv.stepBudget { white-space: pre-line }
+#surfaceControls button { min-height: 44px; flex: 1 0 auto }
+#surfaceInspect { min-height: 44px; align-self: start }
+#surfaceControls button:disabled { opacity: .48; cursor: default }
 @media (max-width: 600px) { #nuv { height: 4lh } }
 .plot { position: relative; overflow: clip; min-width: 0; align-self: end }
 .guide { position: absolute; width: 1px; background: var(--muted); pointer-events: none }
@@ -370,6 +375,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note" id="recentNote" hidden>Zero marks each run’s latest saved frame. Negative seconds sum accepted step durations backward, stopping at gaps or inconsistent records. Overlays align their ends, which may correspond to different physical ages. The selected run sets the time window. History CSV includes these offsets as recent_s.</p>
     <div class="card wide"><div class="hd"><h3 id="trh"></h3><div class="val" id="trv"></div></div><canvas id="track" aria-label="Track chart; click to jump to a frame"></canvas></div>
     <p class="note" id="zoneNote" hidden></p>
+    <button type="button" id="surfaceInspect" hidden>Explain selected mass change</button>
     <div id="energyAudit" hidden>
       <div class="sechead"><h3>Signed energy terms (erg) · step <span id="energyStep"></span></h3>
         <button type="button" id="energyShell">Inspect gas by shell</button></div>
@@ -387,6 +393,12 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
         <span><i class="sw" style="background:var(--run-b)"></i>Change of face</span>
         <span><i class="sw" style="background:var(--c3)"></i>Enclosed mass change</span>
         <span id="fixedMassKey"><i class="sw" style="background:var(--c6)"></i>Change inside initial radius</span></div>
+      <div id="surfaceControls">
+        <button type="button" id="surfaceMode">Per step</button>
+        <button type="button" id="surfacePrev">‹ Earlier change</button>
+        <button type="button" id="surfaceNext">Later change ›</button>
+        <button type="button" id="surfaceLast">Latest change</button>
+      </div>
     </div>
     <div id="formationInfo" hidden>
       <div class="key"><span><i class="sw" style="background:var(--run-a)"></i>Centre · shell 1</span>
@@ -1373,6 +1385,9 @@ const surfaceLabels = {
   surface_flow: ["Surface · cumulative net inflow (M☉)",false],
   surface_shift: ["Surface · cumulative effect of face changes (M☉)",false],
   surface_growth: ["Surface · change in enclosed mass (M☉)",false],
+  surface_step_flow: ["Surface · net inflow this step (M☉)",false],
+  surface_step_shift: ["Surface · face selection this step (M☉)",false],
+  surface_step_growth: ["Surface · enclosed mass change this step (M☉)",false],
   surface_inflow_rate: ["Surface · mean net inflow over step (M☉ yr⁻¹)",false],
   surface_flow_radius: ["Surface · shared radius for inflow (R☉)",true],
   surface_start_step: ["Surface · start of continuous mass budget",false]
@@ -1391,7 +1406,7 @@ function surfaceInterval(a,b) {
   const left = mass(a), right = mass(b);
   const shift = (b.M_surface-right) - (a.M_surface-left);
   const rate = (right-left)*31557600/b.dt_s;
-  if (finite(rate) && finite(shift)) return {radius,rate,shift};
+  if (finite(rate) && finite(shift)) return {radius,rate,shift,flow:right-left};
 }
 function fixedSurfaceChange(start,{s,f}) {
   // j_surface includes the origin. Array index zero is shell one's outer face.
@@ -1422,6 +1437,11 @@ function surfaceHistory(frames,fixed=false) {
     start ??= a;
     shift += interval.shift;
     b.surface_start_step = start.step;
+    // Use the actual endpoint differences, avoiding cancellation in
+    // differences of large running totals late in an accretion episode.
+    b.surface_step_growth = b.M_surface-a.M_surface;
+    b.surface_step_flow = interval.flow;
+    b.surface_step_shift = interval.shift;
     b.surface_growth = b.M_surface-start.M_surface;
     b.surface_shift = shift;
     b.surface_flow = b.surface_growth-shift;
@@ -1433,6 +1453,7 @@ function surfaceHistory(frames,fixed=false) {
 }
 const surfaceBudgetNote = "Each step compares enclosed mass at the larger of the two selected surface radii. When the surface moves, the other snapshot must report a shock at exactly that radius. Positive inflow means mass accumulated inside this fixed radius during the step. The radius can differ between steps. The remaining change comes from selecting a different face. Gaps restart the sums.";
 for (const key of ["@accretion",...Object.keys(surfaceLabels)]) couplingNotes[key] = surfaceBudgetNote;
+couplingNotes["@accretion-step"] = "Net inflow is the mass gained inside the larger surface radius, held fixed for this step. Change of face accounts for the rest of the enclosed mass change. The percentage gives the share due to a face change and is omitted when the terms oppose each other. Missing steps or an unavailable common radius leave a gap.";
 const fixedMassNote = "The fixed-radius comparison follows the starting surface radius for the entire segment. It uses Float32 log mass at that face. A gap marks a missing or unresolved change. The export uncertainty estimates rounding of log mass only.";
 for (const key of ["surface_fixed_change","surface_fixed_error","surface_fixed_radius"]) couplingNotes[key] = fixedMassNote;
 couplingNotes.surface_inflow_rate = "This rate uses the mass difference divided by the accepted step duration. Mdot_surface uses instantaneous flow farther out. " + surfaceBudgetNote;
@@ -1615,6 +1636,7 @@ function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
 }
 const SLAB = {
   "@accretion":["Surface mass budget · cumulative (M☉)",false],
+  "@accretion-step":["Surface mass budget · per step (M☉)",false],
   ...surfaceLabels,
   "@formation":["Three-body / net H₂ formation · selected run",false],
   "@depth":["H₂ optical depth · selected run",false],
@@ -3104,7 +3126,7 @@ function fillTrackSel() {
   const track = ST.zoneTrack;
   if (track && matchingTrack(R,track)) keys.unshift("@zone");
   if (R?.formation) keys.unshift("@formation");
-  if (R?.scalars?.includes("surface_flow")) keys.unshift("@accretion");
+  if (R?.scalars?.includes("surface_flow")) keys.unshift("@accretion","@accretion-step");
   if (R?.source?.depth_replay_id) keys.unshift("@depth");
   if (R?.scalars?.includes(hdLoss)) keys.unshift("@cooling");
   if (R?.scalars?.includes(hdTrack)) keys.unshift(...Object.keys(hdPairs));
@@ -3157,7 +3179,10 @@ function drawTrack() {
   const acoustic = Object.hasOwn(acousticLabels, yk);
   const formation = yk==="@formation", cloud = Object.hasOwn(cloudLabels,yk);
   $("formationInfo").hidden = !formation;
-  const accretion = yk==="@accretion";
+  const perStep = yk==="@accretion-step", accretion = perStep || yk==="@accretion";
+  $("surfaceInspect").hidden = !["M_surface","R_surface","Mdot_surface","j_surface","R_accretion_shock","M_enclosed_shock"].includes(yk)
+    || !RUNS[ST.run]?.scalars?.includes("surface_step_flow");
+  $("trv").classList.toggle("stepBudget",perStep);
   $("accretionInfo").hidden = !accretion;
   const cooling = yk==="@cooling";
   const hdPair = Object.hasOwn(hdPairs,yk);
@@ -3239,17 +3264,31 @@ function drawTrack() {
     return;
   }
   if (accretion) {
+    const frames = RUNS[ST.run].frames;
+    $("surfaceMode").textContent = perStep ? "Cumulative" : "Per step";
+    const prev = frames.findLastIndex((fr,i)=>i<ST.i && faceChanged(fr,i,frames));
+    const next = frames.findIndex((fr,i)=>i>ST.i && faceChanged(fr,i,frames));
+    const last = frames.findLastIndex(faceChanged);
+    for (const [id,i] of [["surfacePrev",prev],["surfaceNext",next],["surfaceLast",last]]) {
+      $(id).disabled = i<0 || i===ST.i;
+      $(id).onclick = ()=>seek(i);
+    }
+    const prefix = perStep ? "surface_step_" : "surface_";
     const series = [
-      {k:"surface_flow",c:tok("--run-a")},{k:"surface_shift",c:tok("--run-b")},
-      {k:"surface_growth",c:tok("--c3"),dash:1}
+      {k:prefix+"flow",c:tok("--run-a")},{k:prefix+"shift",c:tok("--run-b")},
+      {k:prefix+"growth",c:tok("--c3"),dash:1}
     ];
-    const fixed = RUNS[ST.run].scalars.includes("surface_fixed_change");
+    const fixed = !perStep && RUNS[ST.run].scalars.includes("surface_fixed_change");
     $("fixedMassKey").hidden = !fixed;
     if (fixed) {
       series.push({k:"surface_fixed_change",c:tok("--c6"),dash:2});
       $("chemNote").textContent += " " + fixedMassNote;
     }
     const chart = scalarChart(cv,series,{trim:true,reference:0,none:"No consecutive surface measurements."});
+    if (perStep) {
+      historyMap(cv,chart && {...chart,label:(q,i)=>surfaceStepLabel(q,frames[i-1]?.s,xk)});
+      return;
+    }
     historyMap(cv,chart && {...chart,label:q=>xdesc(q,xk)+(finite(q.surface_flow) ?
       " · since step "+q.surface_start_step+" · inflow "+fmt(q.surface_flow)+
       " · face "+fmt(q.surface_shift)+" · total "+fmt(q.surface_growth)+
@@ -3845,14 +3884,34 @@ function formationComparison() {
   if (RUNS[ST.run]?.formation) openStepTrack("@formation");
 }
 $("formationCompare").addEventListener("click",formationComparison);
-function openAccretion() {
+function faceChanged({s},i,frames) {
+  return i>0 && finite(s.surface_step_shift) && frames[i-1].s.R_surface!==s.R_surface;
+}
+function surfaceStepLabel(q,prev,xk) {
+  const axis = xdesc(q,xk)+(xk==="step" ? "" : " · step "+q.step);
+  const {surface_step_growth:total,surface_step_flow:flow,surface_step_shift:shift} = q;
+  if (!finite(total)) return axis+" · no surface interval";
+  const share = shift && total && (flow===0 || Math.sign(flow)===Math.sign(shift)) ?
+    " ("+(100*shift/total).toFixed(2)+"%)" : "";
+  const signed = v=>(v>0 ? "+" : "")+fmt(v);
+  return axis+" · "+fmt(prev.R_surface)+" → "+fmt(q.R_surface)+" R☉"+
+    "\nNet inflow "+signed(flow)+" M☉\nFace change "+signed(shift)+" M☉"+share+
+    "\nTotal "+signed(total)+" M☉";
+}
+function openAccretion(perStep=false,step=null) {
   const R = RUNS[ST.run];
   if (!R?.scalars.includes("surface_flow")) return;
-  const i = R.frames.findIndex(f=>finite(f.s.surface_shift) && f.s.surface_shift!==0);
+  const i = step===null ? R.frames.findIndex(faceChanged) : R.frames.findIndex(f=>f.s.step===step);
+  if (step!==null && i<0) return;
   seek(i<0 ? R.frames.findLastIndex(f=>finite(f.s.surface_flow)) : i);
-  openStepTrack("@accretion");
+  openStepTrack(perStep ? "@accretion-step" : "@accretion");
 }
-$("accretionCompare").addEventListener("click",openAccretion);
+$("accretionCompare").addEventListener("click",()=>openAccretion());
+$("surfaceInspect").addEventListener("click",()=>openStepTrack("@accretion-step"));
+$("surfaceMode").addEventListener("click",()=>{
+  $("ty").value = $("ty").value==="@accretion" ? "@accretion-step" : "@accretion";
+  drawTrack();
+});
 $("profileCSV").addEventListener("click", () => exportCSV(true));
 $("trackCSV").addEventListener("click", () => exportCSV(false));
 
@@ -4293,7 +4352,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     $("sec_track").scrollIntoView();
   }
   if (requested===ST.run && QS.get("view")==="surface") openSurface();
-  if (requested===ST.run && QS.get("view")==="accretion") openAccretion();
+  if (requested===ST.run && ["accretion","accretion-step"].includes(QS.get("view")))
+    openAccretion(QS.get("view")==="accretion-step",QS.has("step") ? Number(QS.get("step")) : null);
   if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
   if (requested===ST.run && QS.get("view")==="lw") openFace("mg","lw_flux_ratio");
   if (requested===ST.run && QS.get("view")==="gas-residual") {

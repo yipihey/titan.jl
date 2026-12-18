@@ -2,6 +2,8 @@
 
 The [surface IR survey](background/README.md) checks the incident CMB,
 escaping flux and light travel time across 2,202 saved states.
+The [stepwise mass budget](surface/README.md) separates flow from
+surface selection through step 1437 of Run 100.
 
 The independent 101-shell collapse with compensated storage from
 initialization reaches **0.18387 M☉ yr⁻¹** through 3.140 R☉ over a
