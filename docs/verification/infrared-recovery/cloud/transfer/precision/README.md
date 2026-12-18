@@ -6,6 +6,8 @@
 The [matched precision tests](matched.md) reproduce both original
 retries with the candidate disabled and track the gas, H₂ and flux
 differences on three nested grids with it enabled.
+The [local correction tests](corrections.md) identify why gas
+closure can leave large residuals in separate radiation equations.
 
 ## Where the linear work went
 
