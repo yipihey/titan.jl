@@ -5,6 +5,10 @@ starts independently with 137. Both begin at the origin and include the
 same static dark matter halo and 20,000 M☉ of gas. Run 101 is a spatial
 resolution experiment. No state is transferred from one run to the other.
 
+The [molecular collapse comparison](collapse/README.md) follows both
+grids through the 10¹² cm⁻³ primordial hydrogen milestone and checks
+whether differences at equal ages survive changes in interpolation.
+
 [Clocks](clocks.csv) · [Work](work.csv) · [Force moments](shared.csv) · [Common faces](motion.csv) ·
 [Shell integrals](shells.csv) · [Regions](regions.csv) · [Totals](totals.csv) ·
 [Checkpoints and profiles](inner.tar.xz) · [Checksums](inputs.sha256)

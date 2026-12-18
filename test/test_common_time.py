@@ -5,6 +5,31 @@ from cloud_common_time import bracket, time, work
 
 
 class CommonTime(unittest.TestCase):
+    def test_hydrogen_density_milestone(self):
+        from cloud_spectrum import density_crossing
+        cfg={"microphysics":{"x_primordial":0.75}}
+        states=[dict(logn_c=x) for x in (11.9,12.,12.12,12.15)]
+        self.assertEqual(density_crossing(states,cfg,12),3)
+
+    def test_irregular_quadratic_integrals(self):
+        from check_inner_collapse import match
+
+        # The mass and the temperature integral are quadratic. Their
+        # ratio is not. A fit to temperature itself fails this test.
+        def shell(t):
+            return dict(mass_g=1+t*t,temperature_mass_g_K=8+t,
+                        hydrogen=2+t*t,molecules=0.25,u_cm_s=t,
+                        neutral_molecules_s=-1.,net_molecules_s=0.,
+                        line_erg_s=1.,gas_loss_erg_s=1.)
+        w=Fraction(1,2)
+        data={r["field"]:r for r in match(shell(float(w)),shell(-2),shell(0),
+                                           shell(1),shell(3),w,-2.,3.)}
+        self.assertEqual(data["T_mass_K"]["base"],8.5/1.25)
+        self.assertEqual(data["T_mass_K"]["fine"],8.5/1.5)
+        for r in data.values():
+            self.assertEqual(r["base"],r["earlier_fit"])
+            self.assertEqual(r["base"],r["later_fit"])
+
     def test_subtick_bracket(self):
         # All high words are the same. A comparison of just those words
         # would return the wrong endpoint and could hide a mistimed replay.

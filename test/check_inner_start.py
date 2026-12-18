@@ -28,12 +28,27 @@ def compare(base, fine, out, control=None):
                  if clock(x)!=clock(y)),None)
     if last!=25 or any(len(states)!=last+2 for states,_ in histories):
         raise ValueError("End both archives at the first unequal clock")
-    steps = range(last+1)
     for root in (base,fine):
         pinned_provenance(root,root/"pin/prefix.sha256",range(last+2))
-        for name in ("config.toml","boundary.toml","Manifest.toml"):
-            if (root/name).read_bytes() != (base/name).read_bytes():
-                raise ValueError(f"Changed {name}")
+    verify_inputs(base,fine,control=control,steps=range(last+1))
+    motion = []
+    def record(step,pair):
+        # A shell index also counts the cells interior to its outer face.
+        a,b,faces = pair
+        for k,j in enumerate(faces[1:],1):
+            du = a.state["u"][k]-a.initial["u"][k]
+            dv = b.state["u"][j]-b.initial["u"][j]
+            motion.append(dict(step=step,time_s=a.time,time_lo_s=a.time_lo,
+                               shell=k,child=j,r_cm=a.state["r"][k],
+                               du=du,trial_du=dv,delta_du=dv-du))
+    edge,shells = compare_histories(base,last,fine,last,out,history=True,bisect_log=35,observe=record)
+    save_results(out,histories,last,motion,edge,shells)
+
+
+def verify_inputs(base,fine,*,control=None,steps=None):
+    for name in ("config.toml","boundary.toml","Manifest.toml"):
+        if (fine/name).read_bytes() != (base/name).read_bytes():
+            raise ValueError(f"Changed {name}")
     coarse,refined = [json.loads((r/"provenance.json").read_bytes()) for r in (base,fine)]
     if (coarse["git"]!="d8a19c711aa9bcf2eb6a3c188349d1ab57c85deb" or
             refined["git"]!="ed0646adb224b9fc80e050593ab8b1f83b91307b"):
@@ -63,17 +78,9 @@ def compare(base, fine, out, control=None):
         for step in steps:
             name = f"ck/ck_{step:09d}.h5"
             subprocess.run(["h5diff","-q",base/name,control/name],check=True)
-    motion = []
-    def record(step,pair):
-        # A shell index also counts the cells interior to its outer face.
-        a,b,faces = pair
-        for k,j in enumerate(faces[1:],1):
-            du = a.state["u"][k]-a.initial["u"][k]
-            dv = b.state["u"][j]-b.initial["u"][j]
-            motion.append(dict(step=step,time_s=a.time,time_lo_s=a.time_lo,
-                               shell=k,child=j,r_cm=a.state["r"][k],
-                               du=du,trial_du=dv,delta_du=dv-du))
-    edge,shells = compare_histories(base,last,fine,last,out,history=True,bisect_log=35,observe=record)
+
+
+def save_results(out,histories,last,motion,edge,shells):
     save(out/"work.csv",(work(name,phase,states,costs,0,end)
                          for name,(states,costs) in zip(("100","101"),histories,strict=True)
                          for end,phase in ((12,"early"),(last,"shared"))))

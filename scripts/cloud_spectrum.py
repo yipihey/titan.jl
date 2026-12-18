@@ -48,12 +48,19 @@ def checkpoint(root,step):
     return root/"ck"/f"ck_{step:09d}.h5"
 
 
+def density_crossing(rows,config,power):
+    """Titan's primordial milestone uses X rho/m_H. logn_c stores log10(rho/m_H)."""
+    offset = math.log10(config["microphysics"]["x_primordial"])
+    i = next((n for n,r in enumerate(rows) if float(r["logn_c"])+offset>=power),None)
+    check(i is not None and i>0,f"Missing 10^{power} density crossing")
+    return i
+
+
 def crossings(rows,fractions,config,last_power):
     """Find brackets, then require the full precision states to confirm them."""
-    offset = math.log10(config["microphysics"]["x_primordial"])
     for power in range(12,last_power+1):
-        i = next((n for n,r in enumerate(rows) if float(r["logn_c"])+offset>=power),None)
-        check(i is not None and i>=2 and i+1<len(rows),f"Incomplete 10^{power} bracket")
+        i = density_crossing(rows,config,power)
+        check(i>=2 and i+1<len(rows),f"Incomplete 10^{power} bracket")
         yield f"density_{power}",i,"logn",power
     # First downward crossings after the cloud becomes predominantly
     # molecular. The quarter fraction enters Titan's surface test.

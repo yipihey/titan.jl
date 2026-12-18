@@ -1,0 +1,150 @@
+"""Compare nested Eulerian ABN02 runs at shared ages through the molecular transition."""
+from math import fsum
+from pathlib import Path
+from shutil import copyfile
+import sys
+import tomllib
+
+from check_inner_start import verify_inputs
+from check_supported_grid import nested_faces
+from cloud_chemistry import D0_H2, M_H
+from cloud_common_time import bracket, clock, history, required, time, work
+from cloud_prefix import INPUTS, collect, file_digest, pinned_provenance
+from cloud_slice import select_frames
+from cloud_spectrum import check, checkpoint, density_crossing
+from compare_cloud_forces import snapshot
+from compare_cloud_states import read
+from compare_line_profiles import combine, endpoint
+from compare_projection_window import records, save
+
+
+def capture(run,folder,stop):
+    folder.mkdir()
+    (folder/"pin").mkdir()
+    (folder/"ck").mkdir()
+    for name,raw in collect(run,stop).items():
+        (folder/"pin"/name).write_bytes(raw)
+    for name in INPUTS:
+        copyfile(run/name,folder/name)
+    copyfile(folder/"pin/diagnostics.csv",folder/"diagnostics.csv")
+
+
+def select(run,root,states,steps):
+    steps=sorted(steps)
+    for k in steps:
+        copyfile(checkpoint(run,k),checkpoint(root,k))
+    select_frames(run/"export",root/"export",steps,{k:clock(states[k]) for k in steps})
+
+
+def milestones(root,run,states,levels,cfg):
+    """Confirm both sides with checkpoint densities and pin the actual milestone files."""
+    path=root/"milestones.csv"
+    indices=[density_crossing(states,cfg,n) for n in levels]
+    if run is not None:
+        save(path,(dict(power=n,step=k,sha256=file_digest(run/f"milestones/primordial_nH_1e{n}.h5"))
+                   for n,k in zip(levels,indices,strict=True)))
+    X=cfg["microphysics"]["x_primordial"]
+    for n,k,mark in zip(levels,indices,records(path),strict=True):
+        check(mark==dict(power=str(n),step=str(k),sha256=file_digest(checkpoint(root,k))),
+              "Milestone differs from checkpoint")
+        for j in (k-1,k):
+            _,t,s=read(checkpoint(root,j),precise=True)
+            check(t==clock(states[j]) and (s["rho"][0]*X/M_H>=10**n)==(j==k),
+                  "Full density does not bracket milestone")
+
+
+def evaluate(root,states,step,faces):
+    snap=snapshot(root,step)
+    check((snap.time,snap.time_lo)==clock(states[step]),"Clock mismatch")
+    shells=list(endpoint(root,step,snap,integrals=True))
+    check(faces[0]==0 and faces[-1]==len(shells),"Incomplete grid")
+    def group(lo,hi):
+        cells=shells[lo:hi]
+        values={k:fsum(c[k] for c in cells) for k in cells[0]}
+        return dict(**values,u_cm_s=snap.state["u"][hi])
+    # Also measure the entire refined region, on either mesh.
+    return [group(0,faces[36])]+[group(lo,hi) for lo,hi in zip(faces,faces[1:])]
+
+
+def match(base,prev,before,after,nxt,w,prior,following):
+    """Compare linear interpolation with two quadratic fits on unequal time grids."""
+    w=float(w)
+    trial={k:v+w*(after[k]-v) for k,v in before.items()}
+    # In the time coordinate of the bracket [0,1], the quadratic
+    # correction is the second divided difference times w(w-1).
+    def fit(extra,x):
+        def curve(k):
+            slope=after[k]-before[k]
+            return ((extra[k]-before[k])/x-slope)/(x-1)
+        return {k:v+w*(w-1)*curve(k) for k,v in trial.items()}
+    a,b,c,d,e,f=(combine([r]) for r in
+                 (base,trial,before,after,fit(prev,prior),fit(nxt,following)))
+    for r in (a,b,c,d,e,f):
+        # Energy scale of the reversible neutral channel already included
+        # in the EOS. Never add this power to the gas energy equation.
+        r["binding_erg_s"]=D0_H2*r["neutral_molecules_s"]
+    for field in ("mass_g","T_mass_K","xH2","u_cm_s","neutral_molecules_s",
+                  "net_molecules_s","line_erg_s","gas_loss_erg_s","binding_erg_s"):
+        yield dict(field=field,base=a[field],fine=b[field],change=b[field]-a[field],
+                   span=abs(d[field]-c[field]),earlier_fit=e[field],later_fit=f[field])
+
+
+def compare(data,out,*,runs=None):
+    roots=[data/name for name in ("cloud101","cloud137")]
+    if runs:
+        data.mkdir()
+        for run,root,stop in zip(runs,roots,(355,357),strict=True):
+            capture(run,root,stop)
+    verify_inputs(*roots)
+    both=[history(root/"pin") for root in roots]
+    states,fine=(h[0] for h in both)
+    levels=range(7,13)
+    cfg=tomllib.loads((roots[0]/"config.toml").read_text())
+    indices=[density_crossing(states,cfg,n) for n in levels]
+    targets=[time(states[k]) for k in indices]
+    grids=[]
+    for i,(root,(rows,_)) in enumerate(zip(roots,both,strict=True)):
+        steps=required(rows,targets)|{0}
+        for n in levels:
+            k=density_crossing(rows,cfg,n)
+            steps.update((k-1,k))
+        if i:
+            for target in targets:
+                lo,hi,_=bracket(rows,target)
+                check(0<lo<hi<len(rows)-1,"Need both adjacent fine steps")
+                steps.update((lo-1,hi+1))
+        if runs:
+            select(runs[i],root,rows,steps)
+        pinned_provenance(root,root/"pin/prefix.sha256",steps)
+        milestones(root,runs[i] if runs else None,rows,levels,cfg)
+        check((root/"diagnostics.csv").read_bytes()==(root/"pin/diagnostics.csv").read_bytes(),
+              "Mismatched diagnostics")
+        grids.append(snapshot(root,0).state["r"])
+    faces=nested_faces(*grids,35)
+    check(len(faces)==102 and faces[36]==72 and faces[-1]==137,"Changed nested grid")
+    moments,ages=[],[]
+    for n,k,t in zip(levels,indices,targets,strict=True):
+        lo,hi,w=bracket(fine,t)
+        width=time(fine[hi])-time(fine[lo])
+        offsets=[float((time(fine[i])-time(fine[lo]))/width) for i in (lo-1,hi+1)]
+        j=density_crossing(fine,cfg,n)
+        ages.append(dict(logn=n,step=k,time_s=clock(states[k])[0],time_lo_s=clock(states[k])[1],
+            left=lo,right=hi,weight=float(w),fine_cross=j,
+            fine_width_s=float(width),previous=offsets[0],following=offsets[1],
+            earliest_delay_s=float(time(fine[j-1])-time(states[k])),
+            latest_delay_s=float(time(fine[j])-time(states[k-1]))))
+        a=evaluate(roots[0],states,k,range(102))
+        group=[evaluate(roots[1],fine,i,faces) for i in (lo-1,lo,hi,hi+1)]
+        for i,rows in enumerate(zip(a,*group,strict=True)):
+            for row in match(*rows,w,*offsets):
+                moments.append(dict(logn=n,shell=i,r_cm=grids[0][i or 36],**row))
+    out.mkdir()
+    save(out/"ages.csv",ages)
+    save(out/"moments.csv",moments)
+    save(out/"work.csv",(work(str(run),"first-crossing",s,c,0,density_crossing(s,cfg,12))
+                         for run,(s,c) in enumerate(both,100)))
+
+
+if __name__=="__main__":
+    data,out,*runs=map(Path,sys.argv[1:])
+    compare(data,out,runs=runs)
