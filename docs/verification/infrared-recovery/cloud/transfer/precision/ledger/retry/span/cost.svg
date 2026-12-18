@@ -1,0 +1,157 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 768 585" font-family="system-ui,sans-serif" role="img">
+<title>Work and energy imbalance over the same physical interval from Run 98 step 1042</title>
+<rect width="100%" height="100%" fill="white" rx="10"/>
+<text x="26" y="33" fill="#1f3041" font-size="22" text-anchor="start" font-weight="650">Retaining radiation energy increments</text>
+<text x="26" y="58" fill="#1f3041" font-size="15" text-anchor="start" font-weight="400">Each dot is an accepted step. Work includes rejected attempts.</text>
+<path d="M72 87 h32" stroke="#5d6176" stroke-width="3" stroke-dasharray="0"/>
+<text x="113" y="92" fill="#5d6176" font-size="15" text-anchor="start" font-weight="620">Run 98</text>
+<path d="M287 87 h32" stroke="#a54318" stroke-width="3" stroke-dasharray="6 3"/>
+<text x="328" y="92" fill="#a54318" font-size="15" text-anchor="start" font-weight="620">Same clocks</text>
+<path d="M502 87 h32" stroke="#006960" stroke-width="3" stroke-dasharray="2 2"/>
+<text x="543" y="92" fill="#006960" font-size="15" text-anchor="start" font-weight="620">Adaptive</text>
+<text x="26" y="123" fill="#1f3041" font-size="16" text-anchor="start" font-weight="620">Cumulative GMRES iterations</text>
+<path d="M65 296.0 L679 296.0" stroke="#d5dde6"/>
+<text x="56" y="301.0" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">0</text>
+<path d="M65 255.25 L679 255.25" stroke="#d5dde6"/>
+<text x="56" y="260.25" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">500</text>
+<path d="M65 214.5 L679 214.5" stroke="#d5dde6"/>
+<text x="56" y="219.5" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">1000</text>
+<path d="M65 173.75 L679 173.75" stroke="#d5dde6"/>
+<text x="56" y="178.75" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">1500</text>
+<path d="M65 133.0 L679 133.0" stroke="#d5dde6"/>
+<text x="56" y="138.0" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">2000</text>
+<path d="M65.0 133 L65.0 296.0" stroke="#d5dde6"/>
+<text x="65.0" y="317.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">0</text>
+<path d="M173.13095435653378 133 L173.13095435653378 296.0" stroke="#d5dde6"/>
+<text x="173.13095435653378" y="317.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">1000</text>
+<path d="M281.26190871306756 133 L281.26190871306756 296.0" stroke="#d5dde6"/>
+<text x="281.26190871306756" y="317.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">2000</text>
+<path d="M389.3928630696013 133 L389.3928630696013 296.0" stroke="#d5dde6"/>
+<text x="389.3928630696013" y="317.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">3000</text>
+<path d="M497.52381742613505 133 L497.52381742613505 296.0" stroke="#d5dde6"/>
+<text x="497.52381742613505" y="317.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">4000</text>
+<path d="M605.6547717826688 133 L605.6547717826688 296.0" stroke="#d5dde6"/>
+<text x="605.6547717826688" y="317.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">5000</text>
+<path d="M679.0 133 L679.0 296.0" stroke="#d5dde6"/>
+<text x="679.0" y="317.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">5678.3</text>
+<path d="M65 296.0 H100.49 V282.80 H135.97 V279.70 H178.56 V274.57 H210.50 V262.50 H242.44 V259.73 H280.76 V256.96 H338.25 V241.88 H377.06 V226.72 H415.86 V224.04 H462.43 V215.15 H493.86 V203.50 H525.30 V201.05 H563.01 V198.28 H591.30 V185.65 H619.59 V182.88 H653.54 V179.37 H679.00 V152.40" fill="none" stroke="#5d6176" stroke-width="2.3" stroke-dasharray="0"/>
+<text x="689" y="157.397" fill="#5d6176" font-size="14" text-anchor="start" font-weight="650">1762</text>
+<circle cx="100.49" cy="282.80" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 328.18912220537766 s · 162</title></circle>
+<circle cx="135.97" cy="279.70" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 656.3782444107553 s · 200</title></circle>
+<circle cx="178.56" cy="274.57" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 1050.2051910572086 s · 263</title></circle>
+<circle cx="210.50" cy="262.50" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 1345.5754010420483 s · 411</title></circle>
+<circle cx="242.44" cy="259.73" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 1640.9456110268884 s · 445</title></circle>
+<circle cx="280.76" cy="256.96" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 1995.3898630086962 s · 479</title></circle>
+<circle cx="338.25" cy="241.88" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 2527.056240981408 s · 664</title></circle>
+<circle cx="377.06" cy="226.72" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 2885.9310461129885 s · 850</title></circle>
+<circle cx="415.86" cy="224.04" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 3244.805851244569 s · 883</title></circle>
+<circle cx="462.43" cy="215.15" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 3675.4556174024656 s · 992</title></circle>
+<circle cx="493.86" cy="203.50" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 3966.144209559046 s · 1135</title></circle>
+<circle cx="525.30" cy="201.05" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 4256.832801715626 s · 1165</title></circle>
+<circle cx="563.01" cy="198.28" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 4605.659112303522 s · 1199</title></circle>
+<circle cx="591.30" cy="185.65" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 4867.278845244445 s · 1354</title></circle>
+<circle cx="619.59" cy="182.88" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 5128.898578185367 s · 1388</title></circle>
+<circle cx="653.54" cy="179.37" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 5442.842257714474 s · 1431</title></circle>
+<circle cx="679.00" cy="152.40" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 5678.300017361304 s · 1762</title></circle>
+<path d="M65 296.0 H100.49 V292.90 H135.97 V290.38 H178.56 V288.42 H210.50 V286.14 H242.44 V283.86 H280.76 V280.76 H338.25 V278.07 H377.06 V275.62 H415.86 V273.10 H462.43 V270.74 H493.86 V267.96 H525.30 V265.19 H563.01 V262.67 H591.30 V260.14 H619.59 V257.69 H653.54 V254.92 H679.00 V252.23" fill="none" stroke="#a54318" stroke-width="2.3" stroke-dasharray="6 3"/>
+<text x="689" y="257.2345" fill="#a54318" font-size="14" text-anchor="start" font-weight="650">537</text>
+<circle cx="100.49" cy="292.90" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 328.18912220537766 s · 38</title></circle>
+<circle cx="135.97" cy="290.38" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 656.3782444107553 s · 69</title></circle>
+<circle cx="178.56" cy="288.42" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 1050.2051910572086 s · 93</title></circle>
+<circle cx="210.50" cy="286.14" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 1345.5754010420483 s · 121</title></circle>
+<circle cx="242.44" cy="283.86" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 1640.9456110268884 s · 149</title></circle>
+<circle cx="280.76" cy="280.76" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 1995.3898630086962 s · 187</title></circle>
+<circle cx="338.25" cy="278.07" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 2527.056240981408 s · 220</title></circle>
+<circle cx="377.06" cy="275.62" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 2885.9310461129885 s · 250</title></circle>
+<circle cx="415.86" cy="273.10" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 3244.805851244569 s · 281</title></circle>
+<circle cx="462.43" cy="270.74" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 3675.4556174024656 s · 310</title></circle>
+<circle cx="493.86" cy="267.96" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 3966.144209559046 s · 344</title></circle>
+<circle cx="525.30" cy="265.19" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 4256.832801715626 s · 378</title></circle>
+<circle cx="563.01" cy="262.67" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 4605.659112303522 s · 409</title></circle>
+<circle cx="591.30" cy="260.14" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 4867.278845244445 s · 440</title></circle>
+<circle cx="619.59" cy="257.69" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 5128.898578185367 s · 470</title></circle>
+<circle cx="653.54" cy="254.92" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 5442.842257714474 s · 504</title></circle>
+<circle cx="679.00" cy="252.23" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 5678.300017361304 s · 537</title></circle>
+<path d="M65 296.0 H135.97 V293.07 H242.44 V290.21 H346.74 V287.69 H471.91 V285.08 H623.22 V281.74 H651.11 V278.97 H665.05 V276.68 H679.00 V274.24" fill="none" stroke="#006960" stroke-width="2.3" stroke-dasharray="2 2"/>
+<text x="689" y="279.2395" fill="#006960" font-size="14" text-anchor="start" font-weight="650">267</text>
+<circle cx="135.97" cy="293.07" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 656.3782444107553 s · 36</title></circle>
+<circle cx="242.44" cy="290.21" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 1640.9456110268884 s · 71</title></circle>
+<circle cx="346.74" cy="287.69" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 2605.589884457908 s · 102</title></circle>
+<circle cx="471.91" cy="285.08" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 3763.1630125751317 s · 134</title></circle>
+<circle cx="623.22" cy="281.74" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 5162.405869810936 s · 175</title></circle>
+<circle cx="651.11" cy="278.97" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 5420.352943586119 s · 209</title></circle>
+<circle cx="665.05" cy="276.68" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 5549.326480473712 s · 237</title></circle>
+<circle cx="679.00" cy="274.24" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 5678.300017361304 s · 267</title></circle>
+<text x="26" y="355" fill="#1f3041" font-size="16" text-anchor="start" font-weight="620">Sum of absolute step energy imbalances (10³⁵ erg)</text>
+<path d="M65 528.0 L679 528.0" stroke="#d5dde6"/>
+<text x="56" y="533.0" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">0</text>
+<path d="M65 473.6666666666667 L679 473.6666666666667" stroke="#d5dde6"/>
+<text x="56" y="478.6666666666667" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">2</text>
+<path d="M65 419.33333333333337 L679 419.33333333333337" stroke="#d5dde6"/>
+<text x="56" y="424.33333333333337" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">4</text>
+<path d="M65 365.0 L679 365.0" stroke="#d5dde6"/>
+<text x="56" y="370.0" fill="#1f3041" font-size="13" text-anchor="end" font-weight="400">6</text>
+<path d="M65.0 365 L65.0 528.0" stroke="#d5dde6"/>
+<text x="65.0" y="549.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">0</text>
+<path d="M173.13095435653378 365 L173.13095435653378 528.0" stroke="#d5dde6"/>
+<text x="173.13095435653378" y="549.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">1000</text>
+<path d="M281.26190871306756 365 L281.26190871306756 528.0" stroke="#d5dde6"/>
+<text x="281.26190871306756" y="549.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">2000</text>
+<path d="M389.3928630696013 365 L389.3928630696013 528.0" stroke="#d5dde6"/>
+<text x="389.3928630696013" y="549.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">3000</text>
+<path d="M497.52381742613505 365 L497.52381742613505 528.0" stroke="#d5dde6"/>
+<text x="497.52381742613505" y="549.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">4000</text>
+<path d="M605.6547717826688 365 L605.6547717826688 528.0" stroke="#d5dde6"/>
+<text x="605.6547717826688" y="549.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">5000</text>
+<path d="M679.0 365 L679.0 528.0" stroke="#d5dde6"/>
+<text x="679.0" y="549.0" fill="#1f3041" font-size="13" text-anchor="middle" font-weight="400">5678.3</text>
+<path d="M65 528.0 H100.49 V517.56 H135.97 V502.64 H178.56 V489.37 H210.50 V470.89 H242.44 V461.85 H280.76 V448.84 H338.25 V446.27 H377.06 V443.69 H415.86 V433.19 H462.43 V425.81 H493.86 V415.68 H525.30 V412.53 H563.01 V411.59 H591.30 V400.76 H619.59 V391.29 H653.54 V386.66 H679.00 V373.51" fill="none" stroke="#5d6176" stroke-width="2.3" stroke-dasharray="0"/>
+<text x="689" y="378.5112014632249" fill="#5d6176" font-size="14" text-anchor="start" font-weight="650">5.69</text>
+<circle cx="100.49" cy="517.56" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 328.18912220537766 s · 0.384315</title></circle>
+<circle cx="135.97" cy="502.64" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 656.3782444107553 s · 0.933641</title></circle>
+<circle cx="178.56" cy="489.37" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 1050.2051910572086 s · 1.42203</title></circle>
+<circle cx="210.50" cy="470.89" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 1345.5754010420483 s · 2.10214</title></circle>
+<circle cx="242.44" cy="461.85" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 1640.9456110268884 s · 2.43509</title></circle>
+<circle cx="280.76" cy="448.84" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 1995.3898630086962 s · 2.9139</title></circle>
+<circle cx="338.25" cy="446.27" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 2527.056240981408 s · 3.00854</title></circle>
+<circle cx="377.06" cy="443.69" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 2885.9310461129885 s · 3.10346</title></circle>
+<circle cx="415.86" cy="433.19" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 3244.805851244569 s · 3.48994</title></circle>
+<circle cx="462.43" cy="425.81" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 3675.4556174024656 s · 3.76177</title></circle>
+<circle cx="493.86" cy="415.68" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 3966.144209559046 s · 4.13437</title></circle>
+<circle cx="525.30" cy="412.53" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 4256.832801715626 s · 4.25037</title></circle>
+<circle cx="563.01" cy="411.59" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 4605.659112303522 s · 4.28516</title></circle>
+<circle cx="591.30" cy="400.76" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 4867.278845244445 s · 4.68365</title></circle>
+<circle cx="619.59" cy="391.29" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 5128.898578185367 s · 5.0322</title></circle>
+<circle cx="653.54" cy="386.66" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 5442.842257714474 s · 5.20264</title></circle>
+<circle cx="679.00" cy="373.51" r="3.5" fill="#5d6176" stroke="white"><title>Run 98 · 5678.300017361304 s · 5.6867</title></circle>
+<path d="M65 528.0 H100.49 V517.77 H135.97 V517.59 H178.56 V501.17 H210.50 V491.84 H242.44 V485.43 H280.76 V477.25 H338.25 V466.97 H377.06 V466.71 H415.86 V452.00 H462.43 V448.83 H493.86 V441.33 H525.30 V421.33 H563.01 V417.09 H591.30 V415.98 H619.59 V409.74 H653.54 V404.98 H679.00 V398.65" fill="none" stroke="#a54318" stroke-width="2.3" stroke-dasharray="6 3"/>
+<text x="689" y="403.6505025943074" fill="#a54318" font-size="14" text-anchor="start" font-weight="650">4.76</text>
+<circle cx="100.49" cy="517.77" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 328.18912220537766 s · 0.376579</title></circle>
+<circle cx="135.97" cy="517.59" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 656.3782444107553 s · 0.383048</title></circle>
+<circle cx="178.56" cy="501.17" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 1050.2051910572086 s · 0.987459</title></circle>
+<circle cx="210.50" cy="491.84" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 1345.5754010420483 s · 1.33104</title></circle>
+<circle cx="242.44" cy="485.43" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 1640.9456110268884 s · 1.56696</title></circle>
+<circle cx="280.76" cy="477.25" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 1995.3898630086962 s · 1.86818</title></circle>
+<circle cx="338.25" cy="466.97" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 2527.056240981408 s · 2.24663</title></circle>
+<circle cx="377.06" cy="466.71" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 2885.9310461129885 s · 2.25621</title></circle>
+<circle cx="415.86" cy="452.00" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 3244.805851244569 s · 2.79773</title></circle>
+<circle cx="462.43" cy="448.83" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 3675.4556174024656 s · 2.91418</title></circle>
+<circle cx="493.86" cy="441.33" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 3966.144209559046 s · 3.19042</title></circle>
+<circle cx="525.30" cy="421.33" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 4256.832801715626 s · 3.92654</title></circle>
+<circle cx="563.01" cy="417.09" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 4605.659112303522 s · 4.08242</title></circle>
+<circle cx="591.30" cy="415.98" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 4867.278845244445 s · 4.12329</title></circle>
+<circle cx="619.59" cy="409.74" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 5128.898578185367 s · 4.35311</title></circle>
+<circle cx="653.54" cy="404.98" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 5442.842257714474 s · 4.5282</title></circle>
+<circle cx="679.00" cy="398.65" r="3.5" fill="#a54318" stroke="white"><title>Same clocks · 5678.300017361304 s · 4.76133</title></circle>
+<path d="M65 528.0 H135.97 V520.14 H242.44 V515.64 H346.74 V515.44 H471.91 V515.00 H623.22 V499.02 H651.11 V484.39 H665.05 V482.01 H679.00 V480.48" fill="none" stroke="#006960" stroke-width="2.3" stroke-dasharray="2 2"/>
+<text x="689" y="485.48167174613" fill="#006960" font-size="14" text-anchor="start" font-weight="650">1.75</text>
+<circle cx="135.97" cy="520.14" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 656.3782444107553 s · 0.289354</title></circle>
+<circle cx="242.44" cy="515.64" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 1640.9456110268884 s · 0.454912</title></circle>
+<circle cx="346.74" cy="515.44" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 2605.589884457908 s · 0.462221</title></circle>
+<circle cx="471.91" cy="515.00" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 3763.1630125751317 s · 0.478572</title></circle>
+<circle cx="623.22" cy="499.02" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 5162.405869810936 s · 1.06679</title></circle>
+<circle cx="651.11" cy="484.39" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 5420.352943586119 s · 1.60528</title></circle>
+<circle cx="665.05" cy="482.01" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 5549.326480473712 s · 1.693</title></circle>
+<circle cx="679.00" cy="480.48" r="3.5" fill="#006960" stroke="white"><title>Adaptive · 5678.300017361304 s · 1.74914</title></circle>
+<text x="372" y="575" fill="#1f3041" font-size="15" text-anchor="middle" font-weight="400">Time since step 1042 (s)</text>
+</svg>

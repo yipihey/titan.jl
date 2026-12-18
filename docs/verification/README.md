@@ -13,6 +13,13 @@ starts a separate comparison.
 | 97 | `82909445` | [Dissociation with 302 molecular levels](z19-wide/three-body/hd-cycle/join/intersection/results/start/continuous/spectrum/README.md) compared at equal density and molecular fraction against Run 96. |
 | 98 | `c65077b5` | [Independent start](infrared-recovery/cloud/README.md) with the Run 97 physical inputs, IR reconstruction and thermal recovery. [Matched collapse and solver costs](infrared-recovery/cloud/infall/README.md) through 10¹⁸ cm⁻³. |
 
+The [Run 98 precision tests](infrared-recovery/cloud/transfer/precision/ledger/retry/span/README.md)
+compare 17 accepted timesteps at identical clocks. The experimental
+[Run 99 branch](infrared-recovery/cloud/transfer/precision/ledger/retry/span/branch/README.md)
+starts at Run 98 step 1059 with compensated radiation and density
+storage. It measures signed surface radiation against the CMB and
+identifies the helium ionization error behind the retry at step 1091.
+
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The
 [exterior transport check](infrared-recovery/cycle/boundary/README.md)

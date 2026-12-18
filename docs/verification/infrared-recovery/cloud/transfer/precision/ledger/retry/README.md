@@ -1,5 +1,9 @@
 # Why Run 98 spends many iterations in the hot core
 
+The [17-step comparison](span/README.md) tests the same correction
+over 5,678 seconds and links to the Run 99 continuation with both
+density and radiation remainders.
+
 The [IR flux refinement study](front/README.md) compares five
 timestep schedules and tests angular sensitivity at the transition
 between momentum transport and ray matching.
