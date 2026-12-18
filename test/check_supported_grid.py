@@ -17,7 +17,28 @@ from compare_line_profiles import nested_rows
 from red_reversal import blue_motion
 
 
-def support_pair(base, first, trial, second):
+def nested_faces(a,b,bisect_log):
+    faces = shared_faces(a,b)
+    # The central sphere can be left intact or split in equal radial widths.
+    n = len(a)-2
+    count = n if bisect_log is None else bisect_log
+    if faces[1] not in (1,2) or not 1<=count<=n:
+        raise ValueError("Invalid core or number of split logarithmic shells")
+    if faces[1]==2 and b[1]!=a[1]/2:
+        raise ValueError("Central sphere was not halved in radius")
+    for i,(left,right) in enumerate(zip(faces[1:],faces[2:])):
+        if right-left != (2 if i<count else 1):
+            raise ValueError("Unexpected number of children in logarithmic shell")
+        if i<count:
+            x,y,z = map(math.log10,b[left:right+1])
+            # Each sampled log radius is obtained by subtraction, scaling,
+            # addition and a power/log round trip. Include the two endpoints.
+            if abs(y-(x+z)/2)>8*math.ulp(max(abs(x),abs(z))):
+                raise ValueError("Inserted radius is not a logarithmic midpoint")
+    return faces
+
+
+def support_pair(base, first, trial, second, *, bisect_log=None):
     # The fitted interior is independently sampled on each grid.
     # Keep the usual matched() test strict for unchanged initial profiles.
     x, y = snapshot(base, first), snapshot(trial, second)
@@ -26,10 +47,7 @@ def support_pair(base, first, trial, second):
     if (base/"boundary.toml").read_bytes() != (trial/"boundary.toml").read_bytes():
         raise ValueError("Different inflow or halo")
     a,b = x.initial,y.initial
-    faces = shared_faces(a["r"], b["r"])
-    # Either retain the central sphere or halve it in radius as well.
-    if faces[1] not in (1,2) or any(j-i!=2 for i,j in zip(faces[1:],faces[2:])):
-        raise ValueError("Expected two children per outer shell and one or two at the origin")
+    faces = nested_faces(a["r"],b["r"],bisect_log)
     i,j = support_join(base,a["m"]), support_join(trial,b["m"])
     if not i or faces[i] != j:
         raise ValueError("Pressure fit moved to a different physical radius")
@@ -76,28 +94,38 @@ def integrals(root, step, shells, prefix):
                    for key in ("mass_g","hydrogen","molecules","line_erg_s","gas_loss_erg_s")})
 
 
-def check(base, first, trial, second, out, history=False):
+def check(base, first, trial, second, out, history=False, bisect_log=None):
     provenance = [json.loads((r/"provenance.json").read_text()) for r in (base,trial)]
     if (any(p["args"][:2] != ["run","z19"] for p in provenance) or
             any(provenance[0][k]!=provenance[1][k] for k in ("git","files","patch_sha256","threads"))):
         raise ValueError("Need two fresh z19 runs of the same solver")
+    compare_histories(base,first,trial,second,out,history,bisect_log)
+
+
+def compare_histories(base, first, trial, second, out, history, bisect_log, observe=None):
+    """Compare the two trajectories after the caller validates their provenance."""
     for r in (base,trial):
         list(audit(r))
-    initial, edge = support_pair(base,0,trial,0)
-    final, end_edge = support_pair(base,first,trial,second)
+    initial, edge = support_pair(base,0,trial,0,bisect_log=bisect_log)
+    final, end_edge = support_pair(base,first,trial,second,bisect_log=bisect_log)
     if edge != end_edge or final[0].time <= 0:
         raise ValueError("Need a common evolved endpoint")
-    shared = [summary(initial,edge)]
-    if history:
-        if first != second:
-            raise ValueError("Need identical step numbers for a shared history")
-        for step in range(1, first):
-            pair, join = support_pair(base,step,trial,step)
+    if history and first != second:
+        raise ValueError("Need identical step numbers for a shared history")
+    shared = []
+    for step in (range(first+1) if history else (0,first)):
+        if step==0:
+            pair = initial
+        elif step==first:
+            pair = final
+        else:
+            pair, join = support_pair(base,step,trial,step,bisect_log=bisect_log)
             if join != edge:
                 raise ValueError("Pressure fit moved")
-            shared.append(summary(pair,edge))
-    shared.append(summary(final,edge))
-    # Sum the two refined shells before computing an abundance or temperature.
+        shared.append(summary(pair,edge))
+        if observe is not None:
+            observe(step,pair)
+    # Sum all children before computing an abundance or temperature.
     shells = nested_rows(final,base,first,trial,second)
     totals = [dict(shells=len(x.mass),**integrals(root,k,shells,prefix))
               for x,root,k,prefix in ((final[0],base,first,""),(final[1],trial,second,"trial_"))]
@@ -108,6 +136,7 @@ def check(base, first, trial, second, out, history=False):
             writer = csv.DictWriter(stream,records[0],lineterminator="\n")
             writer.writeheader()
             writer.writerows(records)
+    return edge,shells
 
 
 if __name__ == "__main__":
@@ -115,4 +144,5 @@ if __name__ == "__main__":
     for name, kind in (("base",Path),("first",int),("trial",Path),("second",int),("out",Path)):
         parser.add_argument(name,type=kind)
     parser.add_argument("--history",action="store_true")
+    parser.add_argument("--bisect-log",type=int,help="Require only this prefix of the log grid to split")
     check(**vars(parser.parse_args()))

@@ -64,6 +64,8 @@ too early to assess collapse or shock convergence.
 
 The [later cold shell](pulse/README.md) crosses the CMB temperature on
 the finer grid while convective transport heats its outer neighbour.
+The [137-shell comparison](inner/README.md) retains the original exterior
+while bisecting the inner 36 shells through the infrared transition.
 
 ## Reproduction
 
