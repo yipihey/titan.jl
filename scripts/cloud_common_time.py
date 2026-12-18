@@ -102,6 +102,17 @@ def enclosed_mass(state):
     return masses
 
 
+def diagnostic_sample(a,b,w):
+    # The reported photosphere is a mesh face. Its luminosity can jump
+    # between two smooth flux histories as the selected radius changes.
+    def value(k):
+        if k=="L_ph" and w and float(a["r_ph"])!=float(b["r_ph"]):
+            return None
+        x = float(a[k])
+        return x+float(w)*(float(b[k])-x)
+    return {k:value(k) for k in ("T_c","logn_c","L_ph","h2_escape")}
+
+
 def sample(root,states,target,grid):
     lo,hi,w = bracket(states,target)
     left,right = (int(float(states[i]["step"])) for i in (lo,hi))
@@ -120,8 +131,7 @@ def sample(root,states,target,grid):
     def interp(x,y):
         return x+float(w)*(y-x)
     window = dict(left=left,right=right,right_weight=float(w),width_s=float(time(states[hi])-time(states[lo])))
-    fields = {f:interp(float(states[lo][f]),float(states[hi][f]))
-              for f in ("T_c","logn_c","L_ph","h2_escape")}
+    fields = diagnostic_sample(states[lo],states[hi],w)
     mass = ma if left==right else [l+w*(r-l) for l,r in zip(ma,mb,strict=True)]
     profiles = [dict(shell=i+1,r_cm=r,mass_msun=float(mass[i]),
                      mass_span_msun=float(abs(mb[i]-ma[i])),

@@ -7,8 +7,8 @@ import unittest
 from unittest.mock import patch
 
 from check_managed_trial import handoff, stage_work, targets
-from check_trial_window import interpolate, windows
-from cloud_common_time import time
+from check_trial_window import curvature, interpolate, same_face, windows
+from cloud_common_time import diagnostic_sample, time
 from cloud_prefix import continuation_step, file_digest
 
 
@@ -17,6 +17,36 @@ def row(low):
 
 
 class Trial(unittest.TestCase):
+    def test_photosphere_cannot_interpolate_across_a_jump(self):
+        a = dict(r_ph=5,L_ph=14,T_c=75,logn_c=3,h2_escape=123)
+        b = dict(a,r_ph=4,L_ph=8,T_c=77)
+        self.assertIsNone(diagnostic_sample(a,b,.5)["L_ph"])
+        self.assertEqual(diagnostic_sample(a,b,.5)["T_c"],76)
+        self.assertEqual(diagnostic_sample(a,dict(b,r_ph=5),.5)["L_ph"],11)
+        self.assertEqual(diagnostic_sample(a,a,0.)["L_ph"],14)
+        faces = {"parent":{7:21,8:22},"trial":{5:21,6:22}}
+        self.assertEqual(same_face(faces,(8,8,0.),(6,6,0.)),22)
+        self.assertIsNone(same_face(faces,(7,8,.1),(5,5,0.)))
+        self.assertIsNone(same_face(faces,(8,8,0.),(5,6,.99)))
+        self.assertIsNone(same_face(faces,(8,8,0.),(5,5,0.)))
+
+    def test_curvature_two_clock_words(self):
+        offsets = [0,1,4,6]
+        states = [dict(row(x/1024),step=i) for i,x in enumerate(offsets)]
+        values = [dict(T=[x*x,7-3*x]) for x in offsets]
+        t = time(row(2/1024))
+        linear,_ = interpolate(states,values,t)
+        self.assertEqual(linear["T"],[6,1])
+        shifts = curvature(states,values,t)
+        self.assertEqual(set(shifts),{"before","after"})
+        for side in shifts.values():
+            self.assertEqual(side["T"],[-2,0])
+        self.assertEqual(curvature(states,values,time(states[1])),{})
+        self.assertEqual(set(curvature(states,values,time(row(.5/1024)))),{"after"})
+        self.assertEqual(set(curvature(states,values,time(row(5/1024)))),{"before"})
+        with self.assertRaisesRegex(ValueError,"No common clock"):
+            curvature(states,values,time(row(-1/1024)))
+
     def test_unprorated_warm_window(self):
         states = [dict(row(i/1024),step=i+7) for i in range(5)]
         start,end = time(row(0.5/1024)),time(row(3.25/1024))

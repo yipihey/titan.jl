@@ -1006,6 +1006,14 @@ and inflow in solar masses per year.
   surface selection. The [checkpoint comparison](verification/accretion-cost/surface/deuterium/README.md)
   explains the export uncertainties. The explorer derives these
   histories from existing fields.
+- The grey photosphere and each radiation group select the outermost
+  face where the relevant optical depth exceeds 2/3. On fixed grids
+  with the required profiles, dots mark changes of face. Under
+  **Photospheres of the groups**, compare the change in signed grey
+  continuum luminosity at fixed radius with the effect of the face
+  choice. The history CSV includes `L_ph_change`, `L_ph_fixed`,
+  `L_ph_shift` and `L_ph_error` in L☉. See the
+  [Run 100 flux check](verification/accretion-cost/ionization/correction/managed/extended/phase/README.md).
 - When present, Mdot_flux is the signed instantaneous spherical Eulerian
   mass flux through each outer face, positive inward. It uses the same
   upstream reconstruction and boundary flux as the mass equation.

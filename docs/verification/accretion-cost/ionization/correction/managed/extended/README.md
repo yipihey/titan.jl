@@ -38,6 +38,10 @@ radiation energy still reached 0.606 on the trial.
 
 ## Physical sensitivity
 
+The [next comparison](phase/README.md) distinguishes luminosity
+changes at fixed radius from switches of photospheric face. It
+also checks the sensitivity to interpolation between accepted times.
+
 The [largest differences](peaks.csv) are signed trial minus reference.
 Interpolate observables linearly at the union of both sets of clocks,
 including the endpoints. These 61 knots contain the absolute maxima

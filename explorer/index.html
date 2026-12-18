@@ -75,9 +75,9 @@ input[type=number]::placeholder { color: var(--faint) }
 .prof.pair .hd .val, .grp .hd .val { height: 3lh }
 .prof.multi .hd .val { height: 5lh }
 #sec_track .card .hd .val.formation { height: 4lh }
-#surfaceControls, #fuelControls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px }
+#surfaceControls, #fuelControls, #photControls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px }
 #trv.stepBudget { white-space: pre-line }
-#surfaceControls button, #fuelControls button { min-height: 44px; flex: 1 0 auto }
+#surfaceControls button, #fuelControls button, #photControls button { min-height: 44px; flex: 1 0 auto }
 #surfaceInspect { min-height: 44px; align-self: start }
 #surfaceControls button:disabled { opacity: .48; cursor: default }
 @media (max-width: 600px) { #nuv { height: 4lh } }
@@ -440,10 +440,16 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
 
   <section id="sec_phot"><div class="sechead"><h2>Photospheres of the groups</h2><div class="key leg" id="photkey"></div></div>
     <div class="grid2">
-      <div class="card grp"><div class="hd"><h3>Radius where τ<sub>g</sub> = 2/3 (R☉)</h3><div class="val" id="phv1"></div></div><canvas id="phr" aria-label="Group photosphere radii"></canvas></div>
+      <div class="card grp"><div class="hd"><h3>Outermost face with τ<sub>g</sub> &gt; 2/3 (R☉)</h3><div class="val" id="phv1"></div></div><canvas id="phr" aria-label="Group photosphere radii"></canvas></div>
       <div class="card grp"><div class="hd"><h3>Group luminosity at that radius |L<sub>g</sub>| (L☉)</h3><div class="val" id="phv2"></div></div><canvas id="phl" aria-label="Group photosphere luminosities"></canvas></div>
     </div>
-    <p class="note">A group without a photosphere (τ<sub>g</sub> &lt; 2/3 everywhere, or the surface of the mesh is already optically thick) is a gap. Negative luminosities are drawn dotted as their magnitude.</p>
+    <p class="note">Optical depth is integrated inward from zero at the mesh boundary. A group with no face above 2/3 leaves a gap. Negative luminosities are drawn dotted as their magnitude.</p>
+    <div id="photControls" hidden>
+      <strong>Grey photosphere · luminosity per step</strong>
+      <button type="button" data-phot="L_ph_change">Total change</button>
+      <button type="button" data-phot="L_ph_fixed">Fixed-radius change</button>
+      <button type="button" data-phot="L_ph_shift">Change of face</button>
+    </div>
   </section>
 
   <section id="sec_nuc"><div class="sechead"><h2>Nuclear burning</h2><div class="key leg" id="nuckey"></div></div>
@@ -1459,6 +1465,50 @@ function surfaceInterval(a,b) {
   const rate = (right-left)*31557600/b.dt_s;
   if (finite(rate) && finite(shift)) return {radius,rate,shift,flow:right-left,left,right};
 }
+const photLabels = {
+  L_ph_change:["Grey photosphere · luminosity change per step (L☉)",false],
+  L_ph_fixed:["Grey photosphere · change at fixed radius (L☉)",false],
+  L_ph_shift:["Grey photosphere · change from selecting a new face (L☉)",false],
+  L_ph_error:["Grey photosphere · face reconstruction uncertainty (L☉)",false]
+};
+const photNote = "The grey photosphere is the outermost face with Rosseland optical depth above 2/3. Its signed luminosity sums continuum fluxes at that face. Selecting a different face can cause a jump.";
+couplingNotes.L_ph = couplingNotes.r_ph = photNote;
+for (const key of Object.keys(photLabels))
+  couplingNotes[key] = photNote+" Compare consecutive steps at the larger of the two radii. The face term is the remaining change. A single face switch uses the intervening shell’s mean luminosity. Uncertainty covers Float32 export rounding only. Unresolved contributions or jumps across several shells leave gaps.";
+function photosphereHistory(frames) {
+  const keys=Object.keys(photLabels);
+  for (let i=0;i<frames.length;i++) {
+    const b=frames[i].s;
+    for (const key of keys) b[key]=NaN;
+    if (!i) continue;
+    const a=frames[i-1].s;
+    if (b.step!==a.step+1 || !validAdvance(a,b,b.dt_s) || !(a.r_ph>0 && b.r_ph>0) ||
+        ![a.L_ph,b.L_ph,a.r_ph,b.r_ph].every(finite)) continue;
+    b.L_ph_change=b.L_ph-a.L_ph;
+    if (a.r_ph===b.r_ph) {
+      b.L_ph_fixed=b.L_ph_change;
+      b.L_ph_shift=b.L_ph_error=0;
+      continue;
+    }
+    const outward=b.r_ph>a.r_ph;
+    const {s,f}=frames[outward ? i-1 : i];
+    const lo=Math.fround(Math.log10(s.r_ph));
+    const hi=Math.fround(Math.log10(Math.max(a.r_ph,b.r_ph)));
+    const j=f.logr_o.indexOf(lo);
+    if (j<0 || !(hi>lo) || f.logr_o[j+1]!==hi || f.logr_o[j+2]===hi) continue;
+    // L[j+1] averages the two adjacent face powers. Recover the outer
+    // power at the epoch where the inner face was selected.
+    const mean=f.L[j+1];
+    if (!finite(mean)) continue;
+    const outer=2*mean-s.L_ph;
+    const fixed=outward ? b.L_ph-outer : outer-a.L_ph;
+    const shift=outward ? outer-a.L_ph : b.L_ph-outer;
+    const error=2*(Math.abs(mean)*float32Relative+2**-150);
+    b.L_ph_error=error;
+    if (Math.abs(fixed)>error) b.L_ph_fixed=fixed;
+    if (Math.abs(shift)>error) b.L_ph_shift=shift;
+  }
+}
 const fuelLabels = {
   surface_D_mass:["Deuterium inside surface (M☉)",true],
   surface_D_fraction:["Deuterium · mean mass fraction inside surface",true],
@@ -1759,6 +1809,7 @@ const SLAB = {
   "@accretion":["Surface mass budget · cumulative (M☉)",false],
   "@accretion-step":["Surface mass budget · per step (M☉)",false],
   ...surfaceLabels,
+  ...photLabels,
   ...fuelLabels,
   "@formation":["Three-body / net H₂ formation · selected run",false],
   "@depth":["H₂ optical depth · selected run",false],
@@ -2294,6 +2345,12 @@ async function loadRun(e, retry=true) {
         surfaceHistory(frames,e.central_work && desc.logm_o?.includes("[M_sun]") && desc.logr_o?.includes("[R_sun]"))) {
       for (const key of Object.keys(surfaceLabels)) if (frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     }
+    if (e.regular_sphere===true && e.central_work && desc.logr_o?.includes("[R_sun]") &&
+        desc.L?.includes("L [L_sun]") && desc.L.includes("interface values averaged onto the cells") &&
+        Object.keys(photLabels).every(k=>!meta.scalars.includes(k))) {
+      photosphereHistory(frames);
+      for (const key of Object.keys(photLabels)) if (frames.some(fr=>finite(fr.s[key]))) derived.push(key);
+    }
     if (e.regular_sphere===true && desc.logm_o?.includes("[M_sun]") &&
         desc.logr_o?.includes("[R_sun]") && desc.logXD?.includes("mass fraction of D") &&
         Object.keys(fuelLabels).every(k=>!meta.scalars.includes(k))) {
@@ -2560,12 +2617,21 @@ function axes(g, w, h, xl, yl, o) {
   }
   return { X, Y, Y2, m };
 }
-function line(g, xs, ys, X, Y, colr, dash, wid) {
+function line(g, xs, ys, X, Y, colr, dash, wid, breaks) {
   g.save(); g.strokeStyle = colr; g.lineWidth = wid || 1.7; g.lineJoin = "round"; if (dash) g.setLineDash(dash === 2 ? [1.5, 3] : dash === 3 ? [6, 3, 1.5, 3] : [5, 4]);
   g.beginPath(); let on = false;
   for (let i = 0; i < xs.length; i++) { const x = xs[i], y = ys[i];
+    if (breaks?.has(i)) on=false;
     if (!finite(x) || !finite(y)) { on = false; continue } const px = X(x), py = Y(y); on ? g.lineTo(px, py) : g.moveTo(px, py); on = true }
-  g.stroke(); g.restore();
+  g.stroke();
+  if (breaks) {
+    // Mark both measured endpoints, including an isolated single-frame face.
+    g.fillStyle=colr;
+    for (const j of breaks) for (const i of [j-1,j]) if (finite(xs[i]) && finite(ys[i])) {
+      g.beginPath(); g.arc(X(xs[i]),Y(ys[i]),2,0,2*Math.PI); g.fill();
+    }
+  }
+  g.restore();
 }
 const note = (g, t) => { NOTES[g.canvas.id] = t; g.fillStyle = tok("--muted"); g.font = "12.5px " + tok("--sans"); g.textAlign = "left"; g.textBaseline = "top";
   const W = g.canvas.getBoundingClientRect().width - 24; let ln = "", y = 14;
@@ -3200,6 +3266,19 @@ function historyMap(cv, map) {
 function frameLine(g, A, h, x) { if (finite(x)) { g.strokeStyle = tok("--fg"); g.lineWidth = 1; g.beginPath(); g.moveTo(A.X(x), A.m.t); g.lineTo(A.X(x), h - A.m.b); g.stroke() } }
 
 // generic multi-series chart of scalars of the selected run: ser = [{k, lab, c, dash}], log axis of |value| (negative as dotted) if opt.log
+function photoBreaks(R,key) {
+  if (!R.scalars.includes("L_ph_change")) return;
+  const group=/^[Lr]_ph(_\d+)?$/.exec(key);
+  const radius=group ? "r_ph"+(group[1]||"") :
+    ["T_eff_lum","L_conv_ph","L_cond_ph"].includes(key) ? "r_ph" : null;
+  if (!radius) return;
+  const breaks=new Set();
+  for (let i=1;i<R.frames.length;i++) {
+    const a=R.frames[i-1].s[radius], b=R.frames[i].s[radius];
+    if (finite(a) && finite(b) && a!==b) breaks.add(i);
+  }
+  return breaks;
+}
 function scalarChart(cv, ser, opt) {
   const { g, w, h } = setup(cv), R = RUNS[ST.run], xs = R.frames.map(trackX);
   const Y = ser.map(S => R.frames.map(fr => { const v = fr.s[S.k]; return opt.log ? (opt.abs ? (v > 0 ? Math.log10(v) : NaN) : lgp(v)) : v }));
@@ -3215,7 +3294,11 @@ function scalarChart(cv, ser, opt) {
   const A = axes(g, w, h, xl, yl, Object.assign({ ylog: opt.log }, xOpts()));
   g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
   if (finite(opt.reference)) line(g,xl,[opt.reference,opt.reference],A.X,A.Y,tok("--muted"),4,1);
-  ser.forEach((S, j) => { line(g, xs, Y[j], A.X, A.Y, S.c, S.dash, S.w || 1.8); if (opt.abs) line(g, xs, Yn[j], A.X, A.Y, S.c, 2, 1.6) });
+  ser.forEach((S, j) => {
+    const breaks=photoBreaks(R,S.k);
+    line(g, xs, Y[j], A.X, A.Y, S.c, S.dash, S.w || 1.8, breaks);
+    if (opt.abs) line(g, xs, Yn[j], A.X, A.Y, S.c, 2, 1.6, breaks);
+  });
   frameLine(g, A, h, xs[ST.i]); g.restore();
   return { A, xs };
 }
@@ -3457,7 +3540,8 @@ function drawTrack() {
   if (xl[1] === xl[0]) xl = [xl[0] - 1, xl[1] + 1]; const p = 0.05 * (yl[1] - yl[0] || 1); yl = [yl[0] - p, yl[1] + p];
   const A = axes(g, w, h, xl, yl, Object.assign({ ylog }, xOpts()));
   g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
-  for (const S of series) line(g, S.pts.map(p => p[0]), S.pts.map(p => p[1]), A.X, A.Y, col(S.key), S.key !== ST.run, 1.6);
+  for (const S of series) line(g, S.pts.map(p => p[0]), S.pts.map(p => p[1]), A.X, A.Y,
+    col(S.key), S.key !== ST.run, 1.6, photoBreaks(RUNS[S.key],yk));
   const cur = series.find(S => S.key === ST.run);
   if (cur) { const [x, y] = cur.pts[Math.min(ST.i, cur.pts.length - 1)]; frameLine(g, A, h, x);
     if (finite(x) && finite(y)) { g.fillStyle = col(ST.run); g.strokeStyle = tok("--panel"); g.lineWidth = 2; g.beginPath(); g.arc(A.X(x), A.Y(y), 4.5, 0, 7); g.fill(); g.stroke() } }
@@ -3479,6 +3563,9 @@ function drawTrack() {
 function drawPhot() {
   const R = RUNS[ST.run], has = R && R.scalars && R.scalars.includes("r_ph_1") && R.frames.some(fr => GC.some((_,i) => finite(fr.s["r_ph_" + (i+1)])));
   $("sec_phot").classList.toggle("hid", !has); if (!has) return;
+  $("photControls").hidden=!R.scalars.includes("L_ph_change");
+  for (const button of $("photControls").querySelectorAll("button"))
+    button.hidden=!R.scalars.includes(button.dataset.phot);
   const gs = []; for (let g = 1; g <= NGMAX; g++) if (R.scalars.includes("r_ph_" + g)) gs.push(g);
   const gn = groupNames(R);
   $("photkey").innerHTML = gs.map(g => `<span><i class="sw" style="background:${tok(GC[g - 1])}"></i>g${g}${gn[g] ? " " + gn[g] : ""}</span>`).join("");
@@ -4050,6 +4137,8 @@ function openAccretion(perStep=false,step=null) {
 }
 $("accretionCompare").addEventListener("click",()=>openAccretion());
 $("surfaceInspect").addEventListener("click",()=>openStepTrack("@accretion-step"));
+for (const button of $("photControls").querySelectorAll("button"))
+  button.addEventListener("click",()=>openStepTrack(button.dataset.phot));
 for (const button of $("fuelControls").querySelectorAll("button"))
   button.addEventListener("click",()=>openStepTrack(button.dataset.fuel));
 $("surfaceMode").addEventListener("click",()=>{
@@ -4562,6 +4651,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["pressure-precision","centre_pressure_precision"],
     ["dissociation","destruction_mass"],["molecular","molecular_mass"],
     ["deuterium","surface_D_mass"],["deuterium-step","surface_D_fixed"],
+    ["photosphere-step","L_ph_fixed"],
     ["wave","max_shell_u"],["hd","centre_hd_fractionation"],
     ["hd-exchange","centre_h2_hd_share"],
     ["h2-net","centre_h2_net_fraction"],["line-step","centre_line_step"],
