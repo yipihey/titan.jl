@@ -1,5 +1,8 @@
 # A hundredth of a solar mass inside the candidate surface
 
+The [radiation boundary replay](edge/README.md) separates net escape
+from motion through the CMB at the mass crossing.
+
 The [surface budget](surface.csv) covers steps 1308–1330 of Run 99.
 Its first checkpoint is identical to the [previous endpoint](../README.md).
 The radius selected by the diagnostic stays fixed at 2.42496 solar radii

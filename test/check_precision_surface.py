@@ -13,12 +13,12 @@ from compare_projection_window import save
 from refinement_cost import stamp
 
 
-def report(root, clocks, data, out):
+def report(root, clocks, data, out, start=1059):
     bands = list(rows(data/"bands99.csv"))
     check(len(bands)==12,"Expected two stages of six bands")
     last = int(bands[-1]["step"])
-    check(last>1059,"Missing branch interval")
-    steps = range(1059,last+1)
+    check(last>start>=1059,"Missing branch interval")
+    steps = range(start,last+1)
     pinned_provenance(root,root/"pin/prefix.sha256",steps)
     first = next(r for r in rows(clocks) if r["has_protostar"])
     check(first["step"]==576,"Unexpected flag time")
@@ -33,9 +33,11 @@ def report(root, clocks, data, out):
     tail = 15/pi**4 * exp(-x) * (x**3+3*x*x+6*x+6)
     backgrounds = (bath,bath*tail,0.,0.,0.,0.)
     profiles = []
-    for step,diag in zip(steps,rows(root/"pin/diagnostics.csv"),strict=True):
+    diagnostics = (r for r in rows(root/"pin/diagnostics.csv") if r["step"]<=last)
+    for step,diag in zip(steps,diagnostics,strict=True):
         _,time,s = read(checkpoint(root,step),precise=True)
-        check(time==stamp(diag,"time") and s["u"][-1]==bc["u_outer"],"Changed clock or inflow")
+        check(step==diag["step"] and time==stamp(diag,"time") and s["u"][-1]==bc["u_outer"],
+              "Changed step, clock or inflow")
         excess = [fsum([e,-bath,lo])/bath for e,lo in zip(s["E_1"],s["ir_lo"],strict=True)]
         profiles.append(dict(step=step,since_flag_s=fsum((*time,-first["time_s"],-first["time_lo_s"])),
                              radius_cm=s["r"][-1],crossing_yr=s["r"][-1]/C/YEAR,
@@ -77,4 +79,6 @@ def report(root, clocks, data, out):
 
 
 if __name__=="__main__":
-    report(*map(Path,sys.argv[1:]))
+    if len(sys.argv) not in (5,6):
+        raise SystemExit("Expected ROOT CLOCKS REPLAY NEW_CSV [FIRST_STEP]")
+    report(*map(Path,sys.argv[1:5]),*map(int,sys.argv[5:]))
