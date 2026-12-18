@@ -1,5 +1,10 @@
 # How much of a continuum residual survives the next stage?
 
+The [timestep audit](accuracy/README.md) compares the solver's
+curvature estimates with actual changes on halving the step. It
+also distinguishes the H₂ reaction balance at the first stage's
+material average from the abundance at its internal endpoint.
+
 Step 1459 of the [combined trial](../README.md) has the largest
 continuum residual relative to stored radiation in that trial. It
 spans 13,076.75819581 s. These are steps in the experimental branch
