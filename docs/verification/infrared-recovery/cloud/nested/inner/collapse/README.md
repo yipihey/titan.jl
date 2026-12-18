@@ -6,7 +6,9 @@ are in H₂** on both grids. The inner region is the sphere from zero
 to 1.36367 × 10¹³ cm. It contains the 36 original shells split into
 72 in [Run 101](../README.md). The other 65 shells are unchanged.
 These independent starts test inner resolution through the early
-molecular transition. The shock and accretion phases still need
+molecular transition. The [dense gas comparison](dense/README.md)
+continues to 10¹⁵ cm⁻³ and follows the reversal in net H₂ production.
+The shock and accretion phases still need
 the same comparison.
 
 [Matched ages](ages.csv) · [Shell comparisons](moments.csv) ·

@@ -1,0 +1,93 @@
+"""Verify each shell of the H₂–HD replay and compare the same physical sphere."""
+from decimal import Decimal, localcontext
+from itertools import groupby
+from math import fsum, isfinite
+from pathlib import Path
+import sys
+
+from check_hd_cycle import check_sample, f32
+from check_inner_collapse import differences, interpolate
+from cloud_chemistry import D0_H2, measure
+from cloud_common_time import bracket, clock, history, time
+from cloud_neutral_pool import assess
+from cloud_prefix import pinned_provenance
+from cloud_spectrum import check
+from compare_cloud_forces import snapshot
+from compare_cloud_states import shell_volume
+from compare_projection_window import records, save
+
+D0_HD = 4.51383 * 1.602176634e-12
+RATES = ("h2_three","hd_three","exchange","ionic","h2_net","hd_net","steady_current",
+         "rev_current","fwd_current","assoc_current")
+
+
+def pool_differences(cells):
+    """Maximum absolute sensitivity of a neutral pool fraction over the inner shells."""
+    with localcontext() as ctx:
+        ctx.prec = 50
+        tests = [assess({k:Decimal(v) for k,v in r.items()}) for _,r in cells]
+    return {"max_abs_"+k:max(abs(float(t[k])) for t in tests)
+            for k in tests[0] if k.endswith("_delta")}
+
+
+def audit(root,path,shells):
+    if not __debug__:
+        raise RuntimeError("Run the independent cycle checks with assertions enabled")
+    states,_ = history(root/"pin")
+    steps = sorted(int(p.stem[3:]) for p in (root/"ck").glob("ck_*.h5"))
+    check(len(steps)>1,"Missing chemistry samples")
+    pinned_provenance(root,root/"pin/prefix.sha256",steps)
+    check(steps[0]==0,"Missing grid anchor")
+    totals = {}
+    summary = []
+    groups = groupby(records(path),lambda r:int(r["step"]))
+    for k,(step,rows) in zip(steps[1:],groups,strict=True):
+        check(k==step,"Unpaired chemistry step")
+        snap = snapshot(root,k)
+        r = snap.state["r"]
+        tick = clock(states[k])
+        check((snap.time,snap.time_lo)==tick and r[0]==0,"Clock or centre changed")
+        stamp = dict(step=k,t_s=tick[0],dt_s=float(states[k]["dt_s"]))
+        cells = []
+        for i,entry in zip(range(shells),rows,strict=True):
+            row = {key:float(v) for key,v in entry.items()}
+            check(all(map(isfinite,row.values())) and row["time_lo_s"]==tick[1]
+                  and row["shell"]==i+1,"Invalid shell or epoch")
+            check_sample(entry,measure(snap.frame,stamp,snap.state,i),k)
+            fitted = (row["e"]/row["nH2"])/(row["f"]/row["nH"])
+            check(f32(fitted)==f32(row["fitted"]) and
+                  row["fitted"]/row["required"]==row["ratio"],"Exchange ratio mismatch")
+            cells.append((shell_volume(r[i],r[i+1]),row))
+        total = {key:fsum(vol*c[key] for vol,c in cells) for key in RATES}
+        # Binding power is already represented by the EOS. This diagnostic
+        # omits ionization and thermal excitation and is never added as heat.
+        total["molecular_binding_erg_s"] = D0_H2*total["h2_net"]+D0_HD*total["hd_net"]
+        totals[k] = total
+        ratios = [c["ratio"] for _,c in cells]
+        summary.append(dict(grid=root.name,step=k,ratio_min=min(ratios),ratio_max=max(ratios),
+                            **pool_differences(cells)))
+    return states,totals,r[shells],summary
+
+
+def compare(data,cycles,report):
+    base,x,r,a = audit(data/"cloud101",cycles/"cycle101.csv",36)
+    fine,y,s,b = audit(data/"cloud137",cycles/"cycle137.csv",72)
+    check(r==s,"Different integration volumes")
+    rows = []
+    for age in records(report/"ages.csv"):
+        k = int(age["step"])
+        t = time(base[k])
+        lo,hi,w = bracket(fine,t)
+        check((lo,hi,float(w))==(int(age["left"]),int(age["right"]),float(age["weight"]))
+              and clock(base[k])==clock(age),"Unmatched age")
+        width = time(fine[hi])-time(fine[lo])
+        offsets = [float((time(fine[i])-time(fine[lo]))/width) for i in (lo-1,hi+1)]
+        values = interpolate(x[k],y[lo-1],y[lo],y[hi],y[hi+1],w,*offsets)
+        for diff in differences(values,x[k]):
+            rows.append(dict(logn=age["logn"],r_cm=r,**diff))
+    save(report/"cycle.csv",rows)
+    save(report/"pools.csv",a+b)
+
+
+if __name__=="__main__":
+    compare(*map(Path,sys.argv[1:]))

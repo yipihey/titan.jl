@@ -1,6 +1,7 @@
 """Audit the fixed-background cycle against a matching chemistry export."""
 import argparse
 import csv
+from decimal import Decimal, localcontext
 import math
 from pathlib import Path
 import struct
@@ -22,28 +23,39 @@ def check_rows(cycle,central,first,last):
     else:
         assert last>=first and len(pairs)==last-first+1
     for k,(entry,sample) in enumerate(pairs,first):
-        assert int(entry["step"])==int(sample["step"])==k
-        r = {key:float(v) for key,v in entry.items()}
-        assert r["time_s"]==float(sample["time_s"]) and r["T"]==float(sample["T_K"])
-        for key,value in (("hd",-r["exchange"]),("neutral",r["h2_three"]),("net",r["h2_net"])):
-            assert f32(value)==float(sample[key]), (k,key,value,sample[key])
-        # The database uses a common prefactor for H₂ and HD. The required
-        # exchange ratio therefore follows from the binding energies alone.
-        expected = math.exp((4.51383-4.478007)*1.602176634e-12/(1.380649e-16*r["T"]))
-        assert f32(r["required"])==f32(expected)
-        # Independently eliminate D using conservation of D + HD. Compute
-        # the stationary current from the association pair, which has much
-        # smaller opposing terms than the exchange pair.
-        e,f,a,b = (r[key] for key in ("e","f","a","b"))
-        z = r["ratio"]
+        check_sample(entry,sample,k)
+    print(f"Matched {len(pairs)} central samples and {4*len(pairs)} stationary solutions at Float32 precision")
+
+
+def check_sample(entry,sample,k):
+    assert int(entry["step"])==int(sample["step"])==k
+    r = {key:float(v) for key,v in entry.items()}
+    assert r["time_s"]==float(sample["time_s"]) and r["T"]==float(sample["T_K"])
+    for key,value in (("hd",-r["exchange"]),("neutral",r["h2_three"]),("net",r["h2_net"])):
+        assert f32(value)==float(sample[key]), (k,key,value,sample[key])
+    # The database uses a common prefactor for H₂ and HD. The required
+    # exchange ratio therefore follows from the binding energies alone.
+    expected = math.exp((4.51383-4.478007)*1.602176634e-12/(1.380649e-16*r["T"]))
+    assert f32(r["required"])==f32(expected)
+    # Independently eliminate D using conservation of D + HD. Compute
+    # the stationary current from the association pair, which has much
+    # smaller opposing terms than the exchange pair.
+    e,f,a,b = (r[key] for key in ("e","f","a","b"))
+    z = r["ratio"]
+    # Hold the solver's binary64 inputs fixed. In the dense cloud even
+    # the association pair cancels by nine digits (Run 101, 440, zone 71).
+    # Two binary64 significands plus the lost digits fit in 50 digits.
+    with localcontext() as ctx:
+        ctx.prec = 50
+        pool = Decimal(r["nD"]+r["nHD"])
+        A = Decimal(a)
         for label,x,y,v in (("steady",e,f,b),("rev",e,f*z,b),
                             ("fwd",e/z,f,b),("assoc",e,f,b/z)):
-            pool = r["nD"]+r["nHD"]
-            d = pool / (1 + (x+a)/(y+v))
+            X,Y,V = map(Decimal,(x,y,v))
+            d = pool / (1 + (X+A)/(Y+V))
             hd = pool-d
-            assert f32(hd)==f32(r[label+"_hd"])
-            assert f32(v*hd-a*d)==f32(r[label+"_current"])
-    print(f"Matched {len(pairs)} central samples and {4*len(pairs)} stationary solutions at Float32 precision")
+            assert f32(float(hd))==f32(r[label+"_hd"])
+            assert f32(float(V*hd-A*d))==f32(r[label+"_current"]), (k,label)
 
 
 if __name__ == "__main__":

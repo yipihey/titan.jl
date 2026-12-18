@@ -38,10 +38,14 @@ function neutral_rounding(row, m, logK)
 end
 
 function central_cycle(st,cfg,bc,L; rounding=nothing)
-    cfg.microphysics.include_deuterium || error("Need an active deuterium network")
     (;w) = gas_endpoint(st,cfg,bc,L,1)
-    T = st.T[1]
-    sp = colliders(st,cfg,1)
+    shell_cycle(st,cfg,w,1;rounding)
+end
+
+function shell_cycle(st,cfg,w,i; rounding=nothing)
+    cfg.microphysics.include_deuterium || error("Need an active deuterium network")
+    T = st.T[i]
+    sp = colliders(st,cfg,i)
     (;nH,nHp,nH2,nHe,nHep,nHepp,nD,nDp,nHD,ne) = sp
     par = hasproperty(cfg.microphysics,:h2_spectrum) ?
         Titan.FreeEnergyEOS.eos_parameters(cfg.microphysics) : Net.DEFAULT_HSPAR
@@ -61,8 +65,8 @@ function central_cycle(st,cfg,bc,L; rounding=nothing)
     reverse = Net.hd_k55(T)*nHD*nH
     ionic = Net.hd_k52(T)*nDp*nH2 - Net.hd_k53(T)*nHD*nHp
     exchange = (forward-reverse) + ionic
-    h2_net = w.dx_dt[I_H2,1]*sp.nH_tot/2
-    hd_net = w.dx_dt[I_HD,1]*sp.nD_tot
+    h2_net = w.dx_dt[I_H2,i]*sp.nH_tot/2
+    hd_net = w.dx_dt[I_HD,i]*sp.nD_tot
     # Detailed balance of both association reactions fixes the required
     # exchange ratio irrespective of the densities of H, D, H₂ and HD.
     required = exp(eq.lnK_H2-logHD)
