@@ -1,5 +1,9 @@
 # Deuterium transport on the historical burning grid
 
+The [joint isotope tests](transport/README.md) trace Newton acceptance
+in the depleted shell, check the total mass flux of all 19 isotopes
+and isolate a second error in helium-3.
+
 [Integrated balances](totals.csv) · [D residuals](trace.csv) ·
 [Interior faces](faces.csv) · [Matched profiles](profiles.csv) ·
 [Error controller](controller.csv) · [Test results](unit.log)
