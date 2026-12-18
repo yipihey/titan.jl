@@ -186,8 +186,8 @@ end
     @test iszero(h)
 end
 
-@testset "Coupled stages and checkpoint continuation" begin
-    n = 8
+# Exercise both contiguous and compressed angular histories.
+@testset "Coupled stages and checkpoint continuation ($n shells)" for n in (8,32)
     (;st,cfg,bc,E,radius) = bath_state(n,0.1,-1e4,true;source_ratio=2.,transient_ir=true)
     L = EqLayout(cfg)
     work() = NKWorkspace(L.neqn,n+1)
@@ -223,6 +223,9 @@ end
     mktempdir() do dir
         path = joinpath(dir,"cloud.h5")
         save_checkpoint(path,st,cfg)
+        h5open(path) do f
+            @test HDF5.ischunked(f["state/ir_history"]) == (n == 32)
+        end
         restored,cfg2 = load_checkpoint(path)
         @test !iszero(st.ir_lo)
         @test restored.ir_lo == st.ir_lo

@@ -14,6 +14,16 @@ using ..State: check_density_storage
 
 const CHECKPOINT_FORMAT_VERSION = "titan-v2.4"
 
+# HDF5 chunk indexes cost a few KiB per dataset. Leave small matrices
+# contiguous below HDF5.jl's minimum target chunk size (12,000 bytes).
+function write_population_or_history(group, name, data)
+    if sizeof(data) < 12_000
+        group[name] = data
+    else
+        group[name, shuffle=(), deflate=1] = data
+    end
+end
+
 """Write a self-describing HDF5 checkpoint containing primary state, controller, and TOML config."""
 function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig)
     validate_config(cfg)
@@ -56,14 +66,14 @@ function save_checkpoint(path::AbstractString, state::SimState, cfg::TitanConfig
             g_st["x_chem"] = state.x_chem
         end
         if state.nnuc > 0
-            g_st["Y_nuc"] = state.Y_nuc
+            write_population_or_history(g_st, "Y_nuc", state.Y_nuc)
         end
         if state.nh2lev > 0
-            g_st["h2_pops"] = state.h2_pops
+            write_population_or_history(g_st, "h2_pops", state.h2_pops)
         end
 
         if cfg.radiation.transient_ir
-            g_st["ir_history"] = state.ir_history
+            write_population_or_history(g_st, "ir_history", state.ir_history)
             if cfg.radiation.compensated_exchange
                 g_st["E_lo"] = state.E_lo
             else

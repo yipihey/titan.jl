@@ -438,6 +438,37 @@ The scratch driver's feedback stop and state repairs are intentionally
 excluded. The legacy scripts/run_production.jl keeps the old absolute step
 budget and wall hours, and accepts managed resumes only.
 
+### Checkpoint size
+
+Titan writes the angular IR history, H₂ level populations and nuclear
+abundances with the standard HDF5 byte shuffle and lossless DEFLATE
+level 1. Shuffle groups the corresponding bytes of nearby Float64
+values. Level 1 prioritizes write speed. Matrices below 12,000 bytes
+stay contiguous to avoid paying several KiB per chunk index on small
+grids. Both layouts use the same reader, units and precision. No
+additional plugin or change to checkpoint cadence is needed.
+
+For example, rewriting copies of the 101-shell z19 step 1384 and
+137-shell step 438 checkpoints with this writer reduced them from
+267,426 to 208,791 bytes and from 438,162 to 319,813 bytes respectively.
+Sizes depend on the state and HDF5 library. To check a saved file,
+write to a fresh scratch path and compare the complete decoded state
+and configuration. In Julia with the matching Titan project loaded,
+
+```julia
+using Titan
+state, cfg = load_checkpoint(source)
+mktempdir() do dir
+    dest = joinpath(dir, "copy.h5")
+    save_checkpoint(dest, state, cfg)
+    @assert isequal(load_checkpoint(dest), (state, cfg))
+    @show filesize(source) filesize(dest)
+end
+```
+
+Leave published checkpoints in place. A storage layout change alters
+the file SHA-256 used by the run manifest even when every value agrees.
+
 ## Inspect runs locally
 
 ```sh
