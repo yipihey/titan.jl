@@ -966,6 +966,16 @@ are left alone. The slope uses
 the existing storage and absorption terms with frozen transport and
 opacity. Masked entries and nonpositive roots are skipped.
 
+If a first correction leaves the gas equation outside tolerance,
+Titan recomputes the residual with the same held H₂ field and applies
+the diagonal correction once more. This uses the response of transport
+and opacity to the first update. A second pass captures the leading
+effect missing from the frozen slope. Further iteration returns to
+the coupled solver. For relative changes bounded by a and b, Titan
+charges a + (1 + a)b against the remaining Newton budget. It checks
+the thermal row selection after each pass and tests the final radiation
+residual sum against the original state.
+
 The correction must fit in the remaining Newton update tolerance,
 decrease the sum of absolute radiation energy residuals and pass
 the original full weighted residual, convection and gas checks.

@@ -27,6 +27,37 @@ using Titan.State: SimState
     mask[idx_E(L,3)] = true
     # With h=V and cκ=1 the TR slope is 1.5 and the BDF slope is 2.
     h = Titan.MeshMotion.zone_volume(0.,1.,true)
+    @testset "One residual refresh within the joint correction budget" begin
+        # The frozen slope is 2. A coupled slope of 3/2 leaves a quarter
+        # of the residual per pass. At tolerance 0.2 the energy bound
+        # lies between the first and second remaining residuals.
+        function candidate(slope; dmax=0., switch=false)
+            trial = copy(st)
+            calls = Ref(0)
+            function sample(s)
+                r = zeros(n)
+                r[idx_E(L,2)] = 0.25 + slope*(s.E[2,1]-1)
+                Dict(:residual=>r,:dm=>dm,:cs=>cs,:kap_E=>κ,
+                     :rad_therm=>[!(switch && calls[]>0),false])
+            end
+            initial = sample(st)
+            result = TR._thermal_candidate!(trial,L,h,1.,initial,mask,0.2,dmax,false) do s
+                calls[] += 1
+                sample(s)
+            end
+            result,calls[],trial
+        end
+        result,count,trial = candidate(2.)
+        @test count==1 && result[2]==0.125
+        result,count,trial = candidate(1.5)
+        @test count==2 && trial.E[2,1]==1-0.125-0.03125
+        @test result[2] >= 1-trial.E[2,1]
+        @test TR._held_gas_closed(result[1],L,h,0.2)
+        @test candidate(1.5;dmax=0.06)[1:2]==(nothing,1)
+        @test candidate(1.5;switch=true)[1:2]==(nothing,1)
+        @test candidate(1.125)[1:2]==(nothing,2)
+        @test all(==(1.),st.E)
+    end
     for k in 1:2, g in 1:L.ng
         rows[(k-1)*L.neqn+idx_E(L,g)] = 0.375
     end

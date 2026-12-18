@@ -53,20 +53,45 @@ function _radiation_residual_sum(rows,L,nz)
     total
 end
 
+# A diagonal update freezes transport and opacity. If the new residual
+# still fails the gas check, use it for one defect correction before
+# returning to the coupled solve. Keep both updates inside the original
+# Newton budget. Relative bounds a then b compose to a + (1+a)b.
+function _thermal_candidate!(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include_ir)
+    change = 0.0
+    sink = before
+    for pass in 1:2
+        room = (tol-dmax-change)/(1+change)
+        room>0 || return nothing
+        step = _thermal_proposal!(trial,L,dt,θ,sink[:residual],sink[:dm],sink[:cs],
+                                  sink[:kap_E],before[:rad_therm],mask,tol,room;include_ir)
+        step>0 || return nothing
+        change += (1+change)*step
+        dmax+change<=tol || return nothing
+        sink = snapshot(trial)
+        sink[:rad_therm]==before[:rad_therm] || return nothing
+        _held_gas_closed(sink,L,dt,tol) && return (sink,change)
+    end
+    nothing
+end
+
 # The caller already checked the original gas residual. Evaluate all
 # equations with the same H₂ field before installing any candidate.
 function _correct_thermal_groups!(st,old,nk,cfg,bc,L,dt,θ,before,status,check::StepCheck)
     tol = cfg.solver.newton_tol
     check.combined==before[:rad_therm] || return nothing
     trial = copy(st)
+    snapshot(s) = _line_snapshot(s,old,cfg,bc,L,dt,θ,nothing)
     # Reuse the trial storage if the IR-inclusive update fails. Only
     # retry when the original proposal would actually differ.
     for include_ir in (isempty(st.E_lo) ? (false,) : (true,false))
-        change = _thermal_proposal!(trial,L,dt,θ,before[:residual],before[:dm],before[:cs],
-                                    before[:kap_E],check.combined,nk.floor_mask,tol,tol-status.dmax;
-                                    include_ir)
-        result = _check_thermal_trial!(st,trial,old,nk,cfg,bc,L,dt,θ,before,status,check,change)
-        (result !== nothing || !include_ir) && return result
+        candidate = _thermal_candidate!(snapshot,trial,L,dt,θ,before,nk.floor_mask,tol,status.dmax,include_ir)
+        if candidate !== nothing
+            after,change = candidate
+            result = _check_thermal_trial!(st,trial,nk,cfg,L,dt,before,status,check,after,change)
+            result !== nothing && return result
+        end
+        include_ir || return nothing
         view(trial.E_lo,1,:)==view(st.E_lo,1,:) && view(trial.E,1,:)==view(st.E,1,:) && return nothing
         copyto!(trial.E,st.E)
         copyto!(trial.E_lo,st.E_lo)
@@ -74,12 +99,8 @@ function _correct_thermal_groups!(st,old,nk,cfg,bc,L,dt,θ,before,status,check::
     return nothing
 end
 
-function _check_thermal_trial!(st,trial,old,nk,cfg,bc,L,dt,θ,before,status,check,change)
+function _check_thermal_trial!(st,trial,nk,cfg,L,dt,before,status,check,after,change)
     tol = cfg.solver.newton_tol
-    change>0 && status.dmax+change<=tol || return nothing
-    after = _line_snapshot(trial,old,cfg,bc,L,dt,θ,nothing)
-    after[:rad_therm]==check.combined || return nothing
-    _held_gas_closed(after,L,dt,tol) || return nothing
     rows = after[:residual]
     _radiation_residual_sum(rows,L,st.nz) <
         _radiation_residual_sum(before[:residual],L,st.nz) || return nothing
