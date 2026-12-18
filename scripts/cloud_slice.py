@@ -1,16 +1,41 @@
 """Copy a verified interval of a managed cloud into an independent analysis directory.
 
 FIRST is the handoff profile. Step integrals begin at FIRST+1.
-No writer state is copied. Use the original managed run for continuation.
+On a single APFS volume, checkpoint copies can share unchanged blocks.
+The logical sizes and SHA-256 digests remain the same. Budget for full
+copies when exporting elsewhere. No writer state is copied. Use the
+original managed run for continuation.
 """
 import argparse
 import csv
 import json
 from pathlib import Path
 from shutil import copyfile
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 from cloud_prefix import INPUTS, collect, continuation_step, history, performance_clock, pinned_provenance
+
+
+def copy_checkpoints(run, out, steps):
+    """Create a private checkpoint directory with independently writable files."""
+    source, dest = run/"ck", out/"ck"
+    dest.mkdir(mode=0o700)
+    names = [f"ck_{step:09d}.h5" for step in steps]
+    if sys.platform=="darwin" and source.stat().st_dev==dest.stat().st_dev:
+        # Request copy-on-write on APFS. cp falls back to copying on volumes
+        # without cloning. Batch short relative names to bound argument bytes.
+        dest = dest.resolve()
+        for start in range(0, len(names), 512):
+            subprocess.run(["/bin/cp", "-c", *names[start:start+512], dest],
+                           cwd=source, check=True)
+        # A clone inherits the original mode, including read-only checkpoints.
+        for name in names:
+            (dest/name).chmod(0o600, follow_symlinks=False)
+    else:
+        for name in names:
+            copyfile(source/name,dest/name)
 
 
 def slice_frames(source, dest, first, last, clocks):
@@ -71,14 +96,11 @@ def _copy_interval(run,first,last,dest,origin,parent):
         out = Path(temp)/"slice"
         pin = out/"pin"
         pin.mkdir(parents=True)
-        (out/"ck").mkdir()
         # The manifest contains the ordered shared inputs followed by one digest per state.
         (pin/"prefix.sha256").write_bytes(b"".join(hashes[:len(INPUTS)]+hashes[len(INPUTS)+first-origin:]))
         for name in INPUTS:
             copyfile(run/name,out/name)
-        for step in range(first,last+1):
-            name = f"ck/ck_{step:09d}.h5"
-            copyfile(run/name,out/name)
+        copy_checkpoints(run,out,range(first,last+1))
         pinned_provenance(out,pin/"prefix.sha256",range(first,last+1))
         perf,rows = history(run/"export/perf.csv",((k,None) for k in range(origin+1,last+1)))
         # collect already compared the diagnostic clocks against each HDF5 file.

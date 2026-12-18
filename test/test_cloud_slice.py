@@ -3,8 +3,38 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from cloud_slice import select_frames
+from cloud_slice import copy_checkpoints, select_frames
+
+
+class CheckpointCopies(unittest.TestCase):
+    def test_sparse_and_independent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            source=root/"ck"
+            source.mkdir()
+            for i in range(514):
+                (source/f"ck_{i:09d}.h5").write_text(str(i))
+            last="ck_000000513.h5"
+            (source/last).chmod(0o400)
+            for mode in ("native","portable"):
+                out=root/mode
+                out.mkdir()
+                steps=[0,*range(2,514)]
+                if mode=="portable":
+                    with patch("cloud_slice.sys.platform","other"):
+                        copy_checkpoints(root,out,steps)
+                else:
+                    copy_checkpoints(root,out,steps)
+                copies=out/"ck"
+                self.assertEqual(sorted(int(p.read_text()) for p in copies.iterdir()),steps)
+                self.assertFalse((copies/last).samefile(source/last))
+                (copies/last).write_text("edited")
+                self.assertEqual((source/last).read_text(),"513")
+                self.assertEqual((source/last).stat().st_mode & 0o777,0o400)
+                with self.assertRaises(FileExistsError):
+                    copy_checkpoints(root,out,steps)
 
 
 class Selection(unittest.TestCase):

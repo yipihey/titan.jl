@@ -18,7 +18,7 @@ from cloud_chemistry import M_H
 from cloud_dissociation import H_LEVELS, dissociation_constant, partition, read_eos, read_states
 from cloud_line_budget import budgets, summary
 from cloud_prefix import INPUTS, STAGES, file_digest, history, valid_advance
-from cloud_slice import select_frames
+from cloud_slice import copy_checkpoints, select_frames
 from compare_cloud_states import checkpoint_config, read
 from compare_projection_window import records, save
 from force_window import saved_frames
@@ -80,7 +80,6 @@ def crossings(rows,fractions,config,last_power):
 
 def capture(root,stop,power,out):
     out.mkdir()
-    (out/"ck").mkdir()
     for name in (*INPUTS,"changes.patch"):
         shutil.copyfile(root/name,out/name)
     config = tomllib.loads((root/"config.toml").read_text())
@@ -109,8 +108,7 @@ def capture(root,stop,power,out):
             continue
         check(file_digest(root/"milestones"/(mark+".h5"))==file_digest(checkpoint(root,i)),
               f"Milestone mismatch at {i}")
-    for i in sorted(steps):
-        shutil.copyfile(checkpoint(root,i),checkpoint(out,i))
+    copy_checkpoints(root,out,sorted(steps))
     select_frames(root/"export",out/"export",sorted(steps),
                   {i:stamp(diagnostic[i],"time") for i in steps})
 
