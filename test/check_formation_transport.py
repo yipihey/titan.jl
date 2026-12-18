@@ -162,11 +162,10 @@ def ledger(samples,lo,hi,v,dt0,dt1):
                 mass_fd_gap=relative_gap(dm_fd-dm,mass_scale),momentum_fd_gap=relative_gap(dq_fd-dq,scale))
 
 
-def evaluate(data,onset,n):
+def profiles(data,onset,n):
     def group(folder,name):
         return groupby(rows(data/f"{folder}{n}/{name}.csv"),lambda r:int(r["step"]))
     obs=[x for x in rows(onset) if x["nz"]==n]
-    grid,markers=[],[]
     stride={101:1,137:2}[n]
     for x,(step,face),(other,transport) in zip(obs,group("table","faces"),group("flux","transport"),strict=True):
         if step!=other or step!=x["step"]:
@@ -178,8 +177,18 @@ def evaluate(data,onset,n):
             raise ValueError("Expected equal radial halves in the central sphere")
         if any(x[key]!=value for key,value in transition(cells,n,stride).items()):
             raise ValueError("Surface replay differs")
-        grid.append(cells)
-        markers.append(locate(cells,int(x["sonic"])))
+        yield x,cells
+
+
+def central_mean(cells):
+    # The coarse central sphere is divided at half its radius.
+    return cells[1]["rho"] if len(cells)==36 else (cells[1]["rho"]+7*cells[2]["rho"])/8
+
+
+def evaluate(data,onset,n):
+    stride={101:1,137:2}[n]
+    obs,grid=zip(*profiles(data,onset,n))
+    markers=[locate(cells,int(x["sonic"])) for x,cells in zip(obs,grid,strict=True)]
     history,budgets=[],[]
     for k in range(1,len(obs)-1):
         cur=obs[k]
@@ -205,9 +214,7 @@ def evaluate(data,onset,n):
             c=cells[i]
             return (speed-c["u_cm_s"])/min(c["cs_inner"],c["cs_outer"])
         stamp=dict(nz=n,step=int(cur["step"]),sonic=j)
-        # The coarse central sphere is divided at half its radius.
-        central=cells[1]["rho"] if stride==1 else (cells[1]["rho"]+7*cells[2]["rho"])/8
-        history.append(dict(**stamp,rho_mean=central,r_Rsun=markers[k]["sonic"]/R_SUN,
+        history.append(dict(**stamp,rho_mean=central_mean(cells),r_Rsun=markers[k]["sonic"]/R_SUN,
                             heating_Rsun=markers[k]["heating"]/R_SUN if markers[k]["heating"] else None,
                             **{"v_"+key:s for key,s in speeds.items()},
                             inner_mach=mach(j-1,v),outer_mach=mach(j,v),

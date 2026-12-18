@@ -45,7 +45,9 @@ The heating centroids are within 0.034 R☉ of the respective crossings,
 but power falls by 25.2% and the viscous contribution to entropy
 production falls from 8.009 to 6.125 × 10³² erg K⁻¹ s⁻¹. All heating
 sums cover the common inner region. Two resolutions do not demonstrate
-convergence of the dissipation.
+convergence of the dissipation. The [integrated work comparison](work/README.md)
+also finds a large, resolution-dependent gravity correction to the
+gas energy in the same layers.
 
 ## Why the local jump test fails
 
