@@ -17,7 +17,9 @@ The new low words start at zero and the existing IR low word is copied.
 The early interval starts at 665 and lasts 982.3040967253418 s. The
 late interval starts at 706 and lasts 368.59643787184564 s. The control
 retries a full step and advances in halves. The three trials cap the
-step at each target clock, with one, two or four equal subintervals.
+step at each target clock, with one, two or four subintervals.
+The last two early quarter steps adjust by one floating-point spacing
+in opposite directions to hit both clock words.
 All use TR-BDF2. The trials have zero rejections. Restarting the second
 half from disk with fresh solver workspaces reproduces both final
 checkpoints exactly.
@@ -76,9 +78,44 @@ in stiff equations. A large ratio alone cannot quantify the error
 in the field. Large inner residuals and the IR flux difference at
 faces 32–33 need separate investigation.
 
+## Lyman–Werner sensitivity
+
+Use the [same rate interpolation and outward column](../grid/README.md#molecular-sensitivity-to-lw)
+on each trajectory. Sum Δt times the maximum per-molecule forward
+rate over shells and the two ends of each subinterval. Values are
+dimensionless. The last column sums maxima of the endpoint rate times
+Δt and the local H₂ abundance, a first-order absolute sensitivity to
+an order-unity change in the field at fixed material conditions.
+
+| Interval | Schedule | Exposure, all shells | Exposure, 10–10,000 K | Absolute H₂ sensitivity, all shells |
+|---|---|---:|---:|---:|
+| [Early](early/exposure.csv) | Control | 4.807e-7 | 6.678e-12 | 1.720e-8 |
+| Early | Full | 4.847e-7 | 7.266e-12 | 1.730e-8 |
+| Early | Halves | 4.807e-7 | 6.678e-12 | 1.720e-8 |
+| Early | Quarters | 4.787e-7 | 6.396e-12 | 1.715e-8 |
+| [Late](late/exposure.csv) | Control | 2.904e-7 | 2.581e-14 | 8.935e-9 |
+| Late | Full | 2.913e-7 | 2.641e-14 | 8.954e-9 |
+| Late | Halves | 2.904e-7 | 2.581e-14 | 8.935e-9 |
+| Late | Quarters | 2.899e-7 | 2.551e-14 | 8.926e-9 |
+
+Fourteen shells are above the fit range. At the late control endpoint
+the highest direct rate occurs in shell 10 at 42,899 K. Omitting
+shielding in the diagnostic gives a late control exposure of 8.87e9.
+The direction and domain of the shielding estimate matter enormously.
+Interior flashes, shielding feedback, indirect reactions and changes
+in gas heating are outside this calculation.
+
+In both controls the LW group reaches 14.14% of local radiation
+energy. Retain the gas and radiation checks. A future approximation
+would need to bound its contribution to the H₂ error budget, heating
+and force throughout the step, with a fully coupled retry whenever a
+bound fails. Neither the [step 707 failures](README.md) nor the
+[earlier timestep estimates](../grid/README.md) support loosening
+the LW accuracy here.
+
 ## Reproduce
 
-Use the verification scripts at `61e186aa` with Bash, Python 3.11,
+Use the verification scripts at `9e73a5b6` with Bash, Python 3.11,
 HDF5 tools and the [trial archive](replays.tar.xz). The checker
 validates both clock components, the two controls and the restarts.
 
@@ -94,7 +131,7 @@ tar -xJf "$p/controls.tar.xz" -C "$w" cloud
 tar -xJf "$p/replays.tar.xz" -C "$w"
 python3 -B test/check_compensated_exchange.py "$w" "$w/check"
 for epoch in early late; do
-    for name in work profiles radiation; do
+    for name in work profiles radiation exposure; do
         cmp "$p/$epoch/$name.csv" "$w/check/$epoch/$name.csv"
     done
 done
@@ -116,7 +153,7 @@ julia --project="$H" --startup-file=no --compiled-modules=existing -t1 \
     test/compensated_exchange.jl "$LIT" "$u/cloud" "$u/late" 706 "$u/retry" "$u/early" 665
 python3 -B test/check_compensated_exchange.py "$u" "$u/check"
 for epoch in early late; do
-    for name in work profiles radiation; do
+    for name in work profiles radiation exposure; do
         cmp "$p/$epoch/$name.csv" "$u/check/$epoch/$name.csv"
     done
 done
