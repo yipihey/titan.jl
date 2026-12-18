@@ -24,7 +24,7 @@ In contrast, the archived v1 `archive/julia/ChemNet.jl` includes the
 fast species in the hydrogen and charge sums even when it solves
 them algebraically.
 
-The [native audit](tables/species.csv) covers 5,800 shell states in 58
+The [native audit](tables/species.csv.xz) covers 5,800 shell states in 58
 [checkpoints](tables/sources.csv). A second evaluation of the chemistry
 reproduces all six H₂ source components, their total abundance rate,
 electron density, H⁻ density and the hydrogen normalization before
@@ -189,5 +189,5 @@ python3 -B test/check_hot_chemistry.py "$a" "$native" 200 235 292 "$eos" "$TABLE
 python3 -B test/check_hot_ions.py "$native" "$data" "$native/ions.csv"
 "${j[@]}" test/check_ion_pressure.jl "${inputs[@]}" "$orig/leg" "$native/ions.csv" "$native/pressure.csv" 200 292
 python3 -B test/check_ion_forces.py "$orig/support/faces.csv" "$native/pressure.csv" "$native/forces.csv"
-diff -r "$orig/ions/tables" "$native"
+python3 -B test/verification_csv.py "$orig/ions/tables" "$native"
 ```

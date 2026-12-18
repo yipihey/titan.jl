@@ -204,5 +204,5 @@ diff -r "$d/range" "$OUT/range280"
 diff -r "$d/probe" "$OUT/probe280"
 "${j[@]}" scripts/mixed_support.jl "${inputs[@]}" "$a" "$OUT/support280" 200 263 280
 python3 -B test/check_mixed_support.py 200 "$a" "$OUT/support280" "$Y/boundary.toml" "$OUT/support280/summary.csv"
-diff -r "$d/support" "$OUT/support280"
+python3 -B test/verification_csv.py "$d/support" "$OUT/support280"
 ```

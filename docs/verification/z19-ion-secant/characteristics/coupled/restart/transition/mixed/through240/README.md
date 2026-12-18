@@ -34,7 +34,7 @@ interval's peak scalar residual divided by local final angular
 energy reaches 5.09 × 10⁻⁶. This diagnostic uses its own scaling.
 The newly introduced scalar versus angular increment is below
 6.03 × 10⁻⁷ in both stages of every step from 235 through 240.
-The [shell records](checked/mixed.csv) report the individual terms.
+The [shell records](checked/mixed.csv.xz) report the individual terms.
 A small increment does not validate the angular distribution.
 
 The ten [LW estimates](lw.csv) use the current and previous fields
@@ -168,7 +168,7 @@ a="$OUT/collected"
 python3 -B scripts/stream_series.py "$p/leg" "$v/leg" "$p/leg/checkpoint-234" 240 "$a"
 python3 -B test/check_ir_mixed_trial.py "$LEG" "$a" 230 240 "$OUT/checked"
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$a" 230 240 "$OUT/checked/history.csv"
-diff -r "$v/checked" "$OUT/checked"
+python3 -B test/verification_csv.py "$v/checked" "$OUT/checked"
 python3 -B test/check_mixed_lw.py "$a" "$OUT/lw.csv"
 cmp "$v/lw.csv" "$OUT/lw.csv"
 "${j[@]}" scripts/stream_lw_exposure.jl "${inputs[@]}" "$a" "$OUT/native" 231 240 "$r/through230"
@@ -187,7 +187,7 @@ python3 -B test/compare_ir_trials.py "$a" "$v/half" 2 10 "$h/compared"
 python3 -B test/check_mixed_lw.py "$a" "$v/half" 2 "$h/compared/lw.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$v/half" 230 250 "$h/history.csv"
 python3 -B test/check_ir_restart.py --half-prefix "$p/half" "$v/half" "$p/leg" "$a" "$OUT/half-prefix.csv"
-diff -r "$v/half-check" "$h"
+python3 -B test/verification_csv.py "$v/half-check" "$h"
 cmp "$OUT/half-prefix.csv" "$v/half-prefix.csv"
 "${j[@]}" -L scripts/ir_mixed_refine.jl scripts/ir_mixed_trial.jl "$a/steps.csv" 4 \
     "${inputs[@]}" "$LEG/checkpoint-230" 270 "$OUT/quarter240"
@@ -197,6 +197,6 @@ python3 -B test/compare_ir_trials.py "$a" "$v/half" 2 10 "$e/compared" "$v/quart
 python3 -B test/check_mixed_lw.py "$a" "$v/quarter" 4 "$e/compared/lw.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$v/quarter" 230 270 "$e/history.csv"
 python3 -B test/check_ir_restart.py --quarter-prefix "$p/quarter" "$v/quarter" "$p/leg" "$a" "$OUT/quarter-prefix.csv"
-diff -r "$v/quarter-check" "$e"
+python3 -B test/verification_csv.py "$v/quarter-check" "$e"
 cmp "$OUT/quarter-prefix.csv" "$v/quarter-prefix.csv"
 ```

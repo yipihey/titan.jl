@@ -6,16 +6,12 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from compare_cloud_states import read, shell_volume
+from verification_csv import rows
 
 GAMMA = 2 - math.sqrt(2)
 B = (1-GAMMA)**2 / (GAMMA * (2-GAMMA))
 C2 = (1-GAMMA) / (2-GAMMA)
 NG = 6
-
-
-def rows(path):
-    with path.open() as stream:
-        return list(csv.DictReader(stream))
 
 
 def save(path, records):

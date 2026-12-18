@@ -1,12 +1,18 @@
 // Check both branches and compare the browser's CSVs with native solver output.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const {execFileSync} = require("node:child_process");
 const path = require("node:path");
 const {chromium} = require("playwright");
 const [url, dir, prefix, competition, support] = process.argv.slice(2);
 
 function csv(file) {
-  const [header,...rows] = fs.readFileSync(file,"utf8").replaceAll('"',"").trim().split(/\r?\n/);
+  const packed = fs.existsSync(file+".xz");
+  assert(!(packed && fs.existsSync(file)), "Ambiguous verification records for "+file);
+  const text = packed
+    ? execFileSync("xz", ["-dc","--",file+".xz"], {encoding:"utf8",maxBuffer:Infinity})
+    : fs.readFileSync(file,"utf8");
+  const [header,...rows] = text.replaceAll('"',"").trim().split(/\r?\n/);
   const names = header.split(",");
   return rows.map(row=>Object.fromEntries(row.split(",").map((v,i)=>[names[i],v])));
 }

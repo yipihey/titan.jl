@@ -1106,6 +1106,16 @@ This compares all file contents including CSV headers and line endings,
 expanding only files with a `.csv.xz` suffix. Missing, extra or
 ambiguous entries fail the comparison.
 
+An additional 13 tables from the mixed IR, ion, force and Lyman–Werner
+checks occupy 4,419,492 bytes in XZ, down from 15,109,390 bytes.
+Each table decompresses to the original bytes. The hydrogen inventory,
+step 246 stiff exchange, steps 260 and 264 LW competition and step 264
+force summaries also matched byte for byte. The
+[Run 67 replay test](verification/z19-ion-secant/characteristics/coupled/restart/transition/mixed/early260/README.md#fixed-radius-velocity)
+uses `xz` on PATH for archived reference tables. It checked all 60
+frames at 375 and 1280 pixels. The browser receives the same profile
+data as before.
+
 For a completed trial archive with many repeated tables, use Python
 3.11 or newer and a fresh output path. Both gzip and XZ tar inputs
 are supported.

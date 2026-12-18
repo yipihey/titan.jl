@@ -277,7 +277,7 @@ NODE_PATH=$(npm root -g) node test/explorer_mixed.cjs "${URL}?run=run67" "$q" "$
 The [extended replay](pair-view/snapshot.json) adds outward H₂
 column and neutral relaxation time profiles. Its profile payload
 is 999,671 compressed bytes for 3,480,000 decoded bytes. The
-[source table](competition/pairs.csv) covers all 6,000 shell
+[source table](competition/pairs.csv.xz) covers all 6,000 shell
 samples. The last 800 agree exactly with the [independent restart
 audit](../early264/competition/README.md). That report defines the
 frozen-coefficient perturbation and explains its limitations.
@@ -293,7 +293,7 @@ and last radial exports against the native table.
 ```bash
 "${j[@]}" test/check_lw_competition.jl "${inputs[@]}" "$a" "$OUT/pairs260" 200 201 260
 python3 -B test/check_lw_competition.py 200 "$a" "$OUT/pairs260/pairs.csv" "$OUT/pairs260/summary.csv"
-diff -r "$q/competition" "$OUT/pairs260"
+python3 -B test/verification_csv.py "$q/competition" "$OUT/pairs260"
 python3 -B test/build_mixed_replay.py --competition "$OUT/pairs260" --prefix-audit "$v" \
     "$a" "$OUT/frames260" "$q" "$OUT/pair-view"
 diff -r "$q/pair-view" "$OUT/pair-view"

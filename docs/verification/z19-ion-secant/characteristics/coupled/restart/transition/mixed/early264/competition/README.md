@@ -21,7 +21,7 @@ this limitation. No threshold in this audit affects a step.
 
 Read each original checkpoint at 253–264, recompute the native
 sources, reconstruct the forward and reverse rates separately,
-and verify the signed net terms. The [shell data](pairs.csv)
+and verify the signed net terms. The [shell data](pairs.csv.xz)
 use cm, s, K and number densities in cm⁻³. Reaction rates count
 H₂ molecules per cm³ per second. The last three endpoints also
 exceed Titan's nominal temperature range in some shells.
@@ -67,5 +67,6 @@ the [original environment](../../README.md#reproduction).
 ```bash
 "${j[@]}" test/check_lw_competition.jl "${inputs[@]}" "$a" "$OUT/pairs264" 200 253 264
 python3 -B test/check_lw_competition.py 200 "$a" "$OUT/pairs264/pairs.csv" "$OUT/pairs264/summary.csv"
-for f in pairs.csv summary.csv; do cmp "$p/early264/competition/$f" "$OUT/pairs264/$f"; done
+xz -dc "$p/early264/competition/pairs.csv.xz" | cmp - "$OUT/pairs264/pairs.csv"
+cmp "$p/early264/competition/summary.csv" "$OUT/pairs264/summary.csv"
 ```

@@ -40,7 +40,7 @@ The [largest pair depth](checked/intervals.csv) rises from
 normalized by local final angular energy grows from 5.09 × 10⁻⁶
 to 3.44 × 10⁻⁴. The inherited scalar and angular energies still
 disagree by about 1%. The normalization differs from the
-controller error above. Check the [shell terms](checked/mixed.csv)
+controller error above. Check the [shell terms](checked/mixed.csv.xz)
 and the energy exchanged with the gas before interpreting this
 branch as a physical solution.
 
@@ -97,7 +97,7 @@ python3 -B test/check_ir_mixed_trial.py "$LEG" "$OUT/to246" 230 246 "$OUT/verify
 python3 -B test/check_mixed_lw.py "$OUT/to246" "$OUT/verify246/lw.csv"
 python3 -B test/check_ir_restart.py --errors "$q/leg" 246 "$OUT/verify246/errors.csv"
 "${j[@]}" test/check_ir_mixed_history.jl "$LEG" "$OUT/to246" 230 246 "$OUT/verify246/history.csv"
-diff -r "$q/checked" "$OUT/verify246"
+python3 -B test/verification_csv.py "$q/checked" "$OUT/verify246"
 python3 -B test/check_ir_stiff_exchange.py "$OUT/to246" "$OUT/verify246" "$OUT/stiff.csv"
 cmp "$q/stiff.csv" "$OUT/stiff.csv"
 ```

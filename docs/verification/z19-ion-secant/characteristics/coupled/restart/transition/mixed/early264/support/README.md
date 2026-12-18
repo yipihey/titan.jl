@@ -11,7 +11,7 @@ a collapsing core as a star.
 
 ## Momentum and mass
 
-The [reconstruction](faces.csv) uses the native endpoint evaluation
+The [reconstruction](faces.csv.xz) uses the native endpoint evaluation
 of the fixed mesh equations. This includes a fresh radiation snapshot,
 so it is distinct from the finite step average. All quantities are
 in cgs. Face i bounds shell i on the outside. The outer boundary is
@@ -73,7 +73,8 @@ to reproduce container digests. Run from the repository root.
 h="$OUT/support"
 "${j[@]}" scripts/mixed_support.jl "${inputs[@]}" "$a" "$h" 200 201 264
 python3 -B test/check_mixed_support.py 200 "$a" "$h" "$Y/boundary.toml" "$h/summary.csv"
-for key in faces sources summary
+xz -dc "$d/support/faces.csv.xz" | cmp - "$h/faces.csv"
+for key in sources summary
 do
     cmp "$d/support/$key.csv" "$h/$key.csv"
 done

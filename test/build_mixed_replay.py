@@ -12,7 +12,8 @@ from check_lw_shielding import compare, mixed_contract
 from check_lw_competition import checked as pair_summary
 from check_scatter_window import clock, clock_after
 from pack_stream_frames import append_solver_step, restart_steps
-from pack_trial_frames import Trial, identity, profiles, rows, serve, sha, write
+from pack_trial_frames import Trial, identity, profiles, serve, sha, write
+from verification_csv import rows
 
 
 EXTRA = {
