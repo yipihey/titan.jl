@@ -179,3 +179,29 @@ repeat_schedules() {
 repeat_schedules slope "$H" --atomic-slope --exchange --closure "$w/ThermalClosure.jl"
 repeat_schedules native "$A" --exchange --native
 ```
+
+## Solver qualification
+
+At the integrated revision `3f74452f` the 71 thermal checks, smoke
+and experiment suites, 12,738 solver checks and 518 production checks
+passed. The 12-shell Eulerian example advanced two steps and wrote its
+final checkpoint at 5,000,000 s. The final step reported a relative
+energy imbalance of 3.08 × 10⁻¹³. This example uses analytic H₂ cooling.
+The accretion comparison above uses coupled line transfer. The short
+example and the regression tests leave the flux refinement question open.
+
+With the same environment and a new output directory, run these checks
+in the candidate checkout.
+
+```bash
+(
+    cd "$A"
+    "${jl[@]}" --project=. test/test_thermal_closure.jl
+    bin/titan test smoke
+    for suite in experiment v2_perf_improvements production_gates; do
+        "${jl[@]}" --project=. "test/test_${suite}.jl"
+    done
+    bin/titan run eulerian --out "$w/eulerian" --nz 12 --steps 2 --existing-cache
+    bin/titan status "$w/eulerian"
+)
+```
