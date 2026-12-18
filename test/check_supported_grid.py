@@ -27,8 +27,9 @@ def support_pair(base, first, trial, second):
         raise ValueError("Different inflow or halo")
     a,b = x.initial,y.initial
     faces = shared_faces(a["r"], b["r"])
-    if faces != [0,*range(1,2*len(x.mass),2)] or len(y.mass) != 2*len(x.mass)-1:
-        raise ValueError("Expected one central sphere and two children per outer shell")
+    # Either retain the central sphere or halve it in radius as well.
+    if faces[1] not in (1,2) or any(j-i!=2 for i,j in zip(faces[1:],faces[2:])):
+        raise ValueError("Expected two children per outer shell and one or two at the origin")
     i,j = support_join(base,a["m"]), support_join(trial,b["m"])
     if not i or faces[i] != j:
         raise ValueError("Pressure fit moved to a different physical radius")

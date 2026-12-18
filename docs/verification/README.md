@@ -36,6 +36,8 @@ and infall velocity.
 The [shock benchmark](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/shock/README.md)
 checks the viscous energy balance and the resolution of a spherical shock
 on subdivisions of the inner cloud grid.
+The [101 and 202 shell starts](infrared-recovery/cloud/nested/README.md)
+match the pressure fit at a common radius and refine the central sphere.
 
 For the recurring short steps in Run 96, see the [infrared cycle](infrared-recovery/cycle/README.md)
 and the [first recovery test](infrared-recovery/README.md). The
