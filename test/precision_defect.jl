@@ -119,6 +119,11 @@ if first(ARGS) in ("--chords","--reuse-chords")
     exit()
 end
 first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
+if first(ARGS)=="--interface"
+    popfirst!(ARGS)
+    include("install_ir_interface.jl")
+    install_interface()
+end
 if first(ARGS) in ("--factored","--restored")
     # These process-local methods are strictly for verification. A trial
     # checkpoint does not encode the energy convention or isotope algebra.

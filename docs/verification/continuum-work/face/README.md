@@ -6,6 +6,10 @@ Using total intensity instead of intensity relative to the CMB changes
 the result by less than 2.4 × 10⁻⁷ erg cm⁻² s⁻¹ at this face. Keep the
 incoming CMB and transport the signed departure from it.
 
+The [two-sided interface experiment](interface/README.md) applies the
+correction to incoming beams on both sides of each face and measures
+the effect on equilibrium, pulse arrival and a coupled replay.
+
 These tests use the [experimental replays](../README.md) from Run 99
 step 1551 to the physical clock of step 1556. They cover 21,587.55 s.
 All 14 endpoints reproduced exactly, including the controller and ray
