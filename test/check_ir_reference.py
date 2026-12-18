@@ -104,19 +104,19 @@ def pulses(folder, medium, output):
     save(output/"spatial.csv", space)
 
 
-def coupled(root, baseline, trials, output):
+def coupled(root, baseline, trials, output, methods=("reference", "adjacent", "prior")):
     cfg, _, initial = read(checkpoint(root, 1396), precise=True)
     parts = (1, 2, 4)
     paths, flux = report(root, baseline, output/"control", 1396, parts, span=1)
     rows, fields, differences = [], [], []
-    for method in ("reference", "adjacent", "prior"):
+    for method in methods:
         folder = trials/method
         other, series = report(root, folder, output/method, 1396, parts, span=1)
         for p in parts:
             for label, data in (("control", baseline), (method, folder)):
                 lines = list(records(data/str(p)/"sequence.csv"))
                 assert [int(s["goal"]) for s in lines] == list(range(1, p+1))
-                if label == "control" and method != "reference":
+                if label == "control" and method != methods[0]:
                     continue
                 m, end = flux[p] if label == "control" else series[p]
                 cost = list(records(data/str(p)/"cost.csv"))

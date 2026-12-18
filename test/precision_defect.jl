@@ -43,7 +43,7 @@ function observe_passes()
     Base.include_string(Titan.Trbdf2,replace(src,marker=>extra),file)
 end
 
-function compare(lit,root,out,start,parts...;finish=start+2,chords=nothing)
+function compare(lit,root,out,start,parts...;finish=start+2,chords=nothing,projection=nothing)
     stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),start:finish)
     s=archived_cloud_state(root,cfg,start)
     @assert Titan.State.clock_after(_clock(s)...,s.dt_next)==_clock(stop)
@@ -51,23 +51,25 @@ function compare(lit,root,out,start,parts...;finish=start+2,chords=nothing)
     if chords!==nothing
         prepare_chords(lit,s,cfg,bc,out,chords...)
     end
-    Base.invokelatest(partitions,lit,root,out,start,finish,s,cfg,bc,stop,parts)
+    Base.invokelatest(partitions,lit,root,out,start,finish,s,cfg,bc,stop,parts,projection)
 end
 
-function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts)
+function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts,projection)
     for p in parse.(Int,parts)
         dir=mkdir(joinpath(out,string(p)))
         empty!(events)
         goals=[Titan.State.clock_after(_clock(s)...,s.dt_next*i/p) for i in 1:p]
         @assert last(goals)==_clock(stop)
         a=copy(s)
+        observe=isnothing(projection) ? nothing : track_projection(a,projection,
+            joinpath(root,@sprintf("ck/ck_%09d.h5",start)),dir)
         function record_flux(stage,state,L,lines,res,budget)
             for j in eachindex(state.r)
                 Experiment.append_row(joinpath(dir,"stage.csv"),
                     (;step=state.step,face=j,r=state.r[j],tr=stage.F[1,j],endpoint=state.F[1,j]))
             end
         end
-        advance_window(lit,root,dir,a,cfg,bc,goals,_->false;record_thermal=true,observe_stage=record_flux)
+        advance_window(lit,root,dir,a,cfg,bc,goals,_->false;record_thermal=true,observe_stage=record_flux,observe)
         for row in events
             Experiment.append_row(joinpath(dir,"defect.csv"),row)
         end
@@ -78,8 +80,11 @@ function partitions(lit,root,out,start,finish,s,cfg,bc,stop,parts)
                         _clock(first(Titan.load_checkpoint(joinpath(dir,"trial-$k.h5"))))==first(goals))
             b,c=Titan.load_checkpoint(joinpath(dir,"trial-$middle.h5"))
             @assert c==cfg && _clock(b)==first(goals)
-            advance_window(lit,root,mkdir(joinpath(out,"restart")),b,cfg,bc,[last(goals)],_->false;
-                           record_thermal=true)
+            restart=mkdir(joinpath(out,"restart"))
+            resume=isnothing(projection) ? nothing : track_projection(b,joinpath(dir,"projection-$middle.h5"),
+                joinpath(dir,"trial-$middle.h5"),restart)
+            advance_window(lit,root,restart,b,cfg,bc,[last(goals)],_->false;
+                           record_thermal=true,observe=resume)
             @assert isequal(a,b)
         end
     end
@@ -103,6 +108,15 @@ if first(ARGS) in ("--chords","--reuse-chords")
     exit()
 end
 first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
+if first(ARGS) in ("--ir-tracked","--ir-faces")
+    method=popfirst!(ARGS)=="--ir-faces" ? :face_input : :prior_input
+    include("ir_reference.jl")
+    include("ir_projection_record.jl")
+    install_recorder()
+    install_reference(method;infer_prior=false)
+    Base.invokelatest(compare,ARGS[2:4]...,1396,ARGS[5:end]...;finish=1397,projection=ARGS[1])
+    exit()
+end
 if first(ARGS) in ("--ir-reference","--ir-adjacent","--ir-prior")
     method=popfirst!(ARGS)[6:end]
     @assert first(ARGS)=="--single" && basename(ARGS[4])==method

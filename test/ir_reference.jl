@@ -148,13 +148,20 @@ function prior_input(w,geo,history,bath,χ::Vector{S},q,edge,cfg) where S
     subtract_offset(geo.disk,history,bath,orig,orig,removed)
 end
 
-function prepare_projection(st,cfg,bc,L,dt)
+function projection_workspace(st,cfg,bc,L,dt)
     R=Titan.Residuals
     old=R.build_old_stage(st,cfg;ir_snapshot=true)
     Titan.Trbdf2._line_snapshot(st,old,cfg,bc,L,dt,1.,nothing)
     w=R._resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+    @assert w.Tθ==st.T && w.dθ==st.rho
+    old,w
+end
+
+function prepare_projection(st,cfg,bc,L,dt)
+    R=Titan.Residuals
+    old,w=projection_workspace(st,cfg,bc,L,dt)
     T=bc.T_rad_outer
-    @assert T==cfg.radiation.t_cmb && w.Tθ==st.T && w.dθ==st.rho
+    @assert T==cfg.radiation.t_cmb
     ng=L.ng
     edges=cfg.radiation.edges_ev
     scale=Titan.Constants.A_RAD*T^4
@@ -166,8 +173,8 @@ function prepare_projection(st,cfg,bc,L,dt)
     freeze_projection(w,old.ir.grid,st.ir_history,bath,χ,q,edge,cfg)
 end
 
-function install_reference(method=:reference_input)
-    @assert method in (:reference_input,:adjacent_input,:prior_input)
+function install_reference(method=:reference_input;infer_prior=true)
+    @assert method in (:reference_input,:adjacent_input,:prior_input,:face_input)
     dir=joinpath(pkgdir(Titan),"src")
     source=joinpath(dir,"hydro/ResidualAssembly.jl")
     supported=("7e488dfb5af5743429208859c5c1d89c7e7f5e25f86445a7d41f5ae661f24c3e",)
@@ -191,12 +198,13 @@ function install_reference(method=:reference_input)
     finish=replace(finish,"split_streaming!"=>"split_reference!",
         "match === nothing ? nothing : match.increments)"=>"match.increments,sink[:ir_removed])")
     Base.include_string(Titan.Residuals,advance*finish,source)
-    if method==:prior_input
+    if (method==:prior_input && infer_prior) || method==:face_input
         file,step=pinned_method(joinpath(dir,"solver/Trbdf2.jl"),"advance_step!";
             supported=("24081e39348456f38d323e9560b4504c320dd426f37ba3d87209d831a263b187",))
         marker="    st_n = copy(st)"
         @assert count(marker,step)==1
-        step=replace(step,marker=>"    Main.prepare_projection(st,cfg,bc,L,st.dt_next)\n"*marker)
+        setup=method==:face_input ? :prepare_faces : :prepare_projection
+        step=replace(step,marker=>"    Main.$setup(st,cfg,bc,L,st.dt_next)\n"*marker)
         Base.include_string(Titan.Trbdf2,step,file)
     end
 end

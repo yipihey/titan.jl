@@ -16,6 +16,11 @@ The [coupled chord refinement test](chords/README.md) checks both
 initial history choices and the memory cost of the finer paths. The
 time-averaged flux at face 33 remains sensitive to the step size.
 
+The [accepted projection experiment](tracked/README.md) recovers
+the actual correction by replaying the preceding step. It compares
+two rules for carrying that correction forward and checks both early
+signals and release into a transparent medium.
+
 ## Direct spatial test
 
 Use the medium at Run 99 step 1396, a 54.5 K incident bath, and the
