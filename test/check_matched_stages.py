@@ -30,7 +30,7 @@ def stage_inputs(old,tr,last):
     return ((old,mean),(prior,last))
 
 
-def integrate(r,bath,medium,h,old,stored):
+def integrate(r,bath,medium,h,old,stored,*,incident=None):
     """Follow each ray through the centre or turning point, including both jumps.
 
     No transfer matrix or solver intensity differences enter the solution.
@@ -61,6 +61,8 @@ def integrate(r,bath,medium,h,old,stored):
                     incoming[k] = I
                 elif k>i:
                     I += medium[k-1]["jump"]
+                    if incident is not None:
+                        incident(i+1,k+1,I)
                 low_in = min(low_in,I)
                 chi = m["chi"]
                 q = m["emit"]+chi*bath
@@ -104,7 +106,7 @@ def integrate(r,bath,medium,h,old,stored):
                 power_error=peak_face,target_error=peak_target,energy_error=peak_energy)
 
 
-def stages(root,folder,observer,finish):
+def stages(root,folder,observer,finish,*,observe=None):
     bath = Decimal(A_RAD*54.5**4)
     initial = checkpoint(root,finish-1)
     _,_,s = read(initial,precise=True)
@@ -141,7 +143,8 @@ def stages(root,folder,observer,finish):
                 for k,m in enumerate(cells,1):
                     flux = last_flux[k] if j else (before[k]+tr_flux[k])/2
                     check(m["comoving"]==flux,"Wrong comoving flux")
-                metrics = integrate(r,float(bath),cells,h,prior,stored)
+                hook = None if observe is None else observe(surface,cells)
+                metrics = integrate(r,float(bath),cells,h,prior,stored,incident=hook)
                 f = end if j else tr
                 data = read(f,precise=True)[2]
                 angular = balance(bath,grid,history(f,n),data["E_1"],data["ir_lo"],32)

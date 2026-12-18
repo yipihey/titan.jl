@@ -58,12 +58,13 @@ function illumination(r,chi,first,duration,steps,pieces)
     (;mean,last,loss=loss+tail,minimum_total)
 end
 
-function first_quarter(path)
+function numeric_table(path)
     header,lines...=readlines(path)
     fields=split(header,',')
-    rows=[Dict(zip(fields,parse.(Float64,split(line,',')))) for line in lines]
-    filter(m->(m["parts"],m["seq"],m["theta"])==(4.,1.,.5),rows)
+    [Dict(zip(fields,parse.(Float64,split(line,',')))) for line in lines]
 end
+
+first_quarter(path)=filter(m->(m["parts"],m["seq"],m["theta"])==(4.,1.,.5),numeric_table(path))
 
 function material(source)
     # Use the actual first TR material of the four-step trial.

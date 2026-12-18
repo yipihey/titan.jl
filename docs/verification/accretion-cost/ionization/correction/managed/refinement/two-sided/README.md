@@ -10,7 +10,8 @@ a prescribed change through frozen gas from that replay.
 [Steps](joint/steps.csv) · [Time refinement](joint/peak.csv) ·
 [Between methods](differences.csv) · [Field changes](fields.csv) ·
 [Ray checks](transport.csv) · [Light travel](arrival.csv) ·
-[Characteristic histories](characteristic.csv)
+[Characteristic histories](characteristic.csv) ·
+[Timing on a bright background](illuminated/README.md)
 
 ## Coupled test
 
