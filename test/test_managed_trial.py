@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from check_managed_trial import handoff, stage_work, targets
+from check_trial_window import interpolate, windows
 from cloud_common_time import time
 from cloud_prefix import continuation_step, file_digest
 
@@ -16,6 +17,19 @@ def row(low):
 
 
 class Trial(unittest.TestCase):
+    def test_unprorated_warm_window(self):
+        states = [dict(row(i/1024),step=i+7) for i in range(5)]
+        start,end = time(row(0.5/1024)),time(row(3.25/1024))
+        self.assertEqual(windows(states,start,end),(("contained",1,3),("covering",0,4)))
+        self.assertEqual(windows(states,time(states[1]),time(states[3])),
+                         (("contained",1,3),("covering",1,3)))
+        values = [dict(F_1=[-2.*i,1.]) for i in range(5)]
+        self.assertEqual(interpolate(states,values,end),({"F_1":[-6.5,1.]},(10,11,0.25)))
+        with self.assertRaisesRegex(ValueError,"complete warm step"):
+            windows(states,start,time(row(1.5/1024)))
+        with self.assertRaisesRegex(ValueError,"No common clock"):
+            interpolate(states,values,time(row(-1/1024)))
+
     def test_held_field_counts(self):
         row = dict(mode="trbdf2",rejected_newton="0",rejected_error="0",gmres="125",accepted=125,newton="23",
                    h2_transfers="5",h2_reuses="1")

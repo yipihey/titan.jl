@@ -2,6 +2,8 @@
 
 [Refining trial step 1459](refinement/README.md) tests the largest
 local continuum residual and identifies an unresolved IR flux at face 33.
+The [extended trial](extended/README.md) measures warm work across
+another 16 trial steps and checks differences on the two adaptive clocks.
 
 The two solvers start from the same evolving 101-shell z = 19 cloud.
 Run 100 remains the continuous reference. The separate trial includes

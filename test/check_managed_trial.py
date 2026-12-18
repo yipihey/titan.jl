@@ -88,6 +88,18 @@ def stage_work(row,stages):
                 other_newton=extra,other_gmres=int(row["gmres"])-row["accepted"])
 
 
+def step_rows(name,pin,origin,log):
+    stages = {r["step"]:[] for r in log}
+    for stage in records(pin/"h2_stages.csv"):
+        stages[stage["step"]].append(stage)
+    for c,r in zip(log,records(pin/"radiation_budget.csv"),strict=True):
+        check(c["step"]==r["step"] and c["dt_s"]==r["dt_s"],"Unpaired radiation record")
+        yield dict(path=name,**c,elapsed_s=float(time(c)-origin),
+                   **stage_work(c,stages[c["step"]]),
+                   signed_rad_erg=r["signed_erg"],absolute_rad_erg=r["absolute_erg"],
+                   peak_relative=r["relative"],peak_shell=r["shell"],peak_group=r["group"])
+
+
 def report(root,out):
     paths = {k:root/k for k in ("parent","trial")}
     start,changed = handoff(*paths.values())
@@ -121,18 +133,12 @@ def report(root,out):
         lw.extend(lw_history(path,name,ledger,start=checkpoint(path,start)))
         budget = summary(name,ledger[:n])
         check(budget["duration_s"]==duration,"Different durations")
-        radiation = list(records(pin/"radiation_budget.csv"))
-        stages = {r["step"]:[] for r in log}
-        for stage in records(pin/"h2_stages.csv"):
-            stages[stage["step"]].append(stage)
-        for row,c,r in zip(ledger,log,radiation,strict=True):
-            check(row["step"]==r["step"] and row["dt_s"]==r["dt_s"],"Unpaired radiation record")
-            steps.append(dict(path=name,**c,elapsed_s=float(time(c)-origin),
-                              **stage_work(c,stages[c["step"]]),
-                              signed_rad_erg=r["signed_erg"],absolute_rad_erg=r["absolute_erg"],
-                              peak_relative=r["relative"],peak_shell=r["shell"],peak_group=r["group"]))
+        rows = list(step_rows(name,pin,origin,log))
+        for row,c in zip(ledger,rows,strict=True):
+            check(row["step"]==c["step"] and row["dt_s"]==c["dt_s"],"Unpaired energy record")
+        steps.extend(rows)
         effort.append(dict(**budget,last=start+n,
-                           signed_rad_erg=fsum(float(r["signed_erg"]) for r in radiation[:n]),
+                           signed_rad_erg=fsum(float(r["signed_rad_erg"]) for r in rows[:n]),
                            attempt_newton=sum(int(c["newton"]) for c in log[:n]),
                            retained_gmres=sum(c["accepted"] for c in log[:n])))
         # Cover the same physical time without treating interpolated
