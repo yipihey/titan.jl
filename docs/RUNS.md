@@ -345,6 +345,15 @@ for continuation and the audit files to independently verify the replay.
 Packing a live run requires a stable published version during the read.
 If it changes, retry after publication.
 
+The radiation and photosphere legends show the photon energy limits in
+eV. The server reads them from the configuration identified by the
+checkpoint and checks the number and indices of the saved energy fields.
+The radiation budget identifies the band with the largest local error
+ratio. Packed copies retain the limits. Cross-run group profiles require
+identical limits at full precision. If the limits are missing, for
+example in an older snapshot or a bare export, inspect each run's
+groups separately. Gas profiles can still be compared.
+
 Compression for live and ordinary saved runs is automatic. For histories
 with equal frame sizes, the viewer sends the first frame in each response
 and lossless differences for the rest. The same encoding applies to new

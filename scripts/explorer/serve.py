@@ -59,6 +59,18 @@ def checkpoint_config(root):
     return {}, {}
 
 
+def radiation_edges(edges,groups):
+    """Interior photon energies in eV. A group name alone does not specify a band."""
+    if type(groups) is not int or not isinstance(edges,list) or len(edges)+1 != groups:
+        return None
+    previous = 0
+    for edge in edges:
+        if type(edge) not in (float,int) or not previous < edge <= sys.float_info.max:
+            return None
+        previous = edge
+    return edges
+
+
 def central_work_inputs(root,checkpoint,config):
     """Expose only the halo core used by the fixed-grid work estimate."""
     mesh,hydro,micro = (config.get(k,{}) for k in ("mesh","hydro","microphysics"))
@@ -498,26 +510,32 @@ class Run:
             self.snapshot, self.packed_stride = profiles.inspect_snapshot(export)
             self.frozen_version = self.version()
 
-    def geometry(self,inputs=None):
+    def profile_inputs(self,inputs=None):
         if self.snapshot is not None:
-            return self.snapshot.get("regular_sphere",False), self.snapshot.get("central_work")
+            return (self.snapshot.get("regular_sphere",False), self.snapshot.get("central_work"),
+                    self.snapshot.get("radiation_edges_ev"))
         if not (self.managed or self.julia_output):
-            return False,None
+            return False,None,None
         checkpoint,config = checkpoint_config(self.root) if inputs is None else inputs
         mesh = config.get("mesh")
         sphere = (isinstance(mesh,dict) and mesh.get("geometry")=="spherical"
                   and mesh.get("regular_centre") is True)
-        return sphere,central_work_inputs(self.root,checkpoint,config) if sphere else None
+        radiation = config.get("radiation")
+        edges = None
+        if isinstance(radiation,dict) and radiation.get("enabled") is True:
+            edges = radiation_edges(radiation.get("edges_ev"),radiation.get("ngroups"))
+        work = central_work_inputs(self.root,checkpoint,config) if sphere else None
+        return sphere,work,edges
 
     def attachments(self):
         return (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),
                 ("ir",self.ir),("depth",self.depth))
 
-    def version(self, binary_only=False, geometry=None):
+    def version(self, binary_only=False, profile_inputs=None):
         # Includes the inode to detect atomic replacement, even at equal size.
         stats = []
         if not binary_only:
-            stats.append(("geometry",self.geometry() if geometry is None else geometry))
+            stats.append(("profile_inputs",self.profile_inputs() if profile_inputs is None else profile_inputs))
             if self.managed:
                 stats.append(("provenance",tracer.file_digest(self.root/"provenance.json")))
             for kind,entry in self.attachments():
@@ -537,11 +555,11 @@ class Run:
         status = self.info(self.root) if self.managed else {}
         state = status.get("state", "saved")
         inputs = checkpoint_config(self.root) if self.managed else None
-        geometry = self.geometry(inputs)
-        sphere,work = geometry
+        profile_inputs = self.profile_inputs(inputs)
+        sphere,work,edges = profile_inputs
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
                      profile_layout=profiles.LAYOUT, text_layout=profiles.TEXT_LAYOUT,
-                     regular_sphere=sphere, version=self.version(geometry=geometry),
+                     regular_sphere=sphere, version=self.version(profile_inputs=profile_inputs),
                      binary_version=self.version(binary_only=True),
                      mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
                      log_step=status.get("step"), checkpoint=status.get("checkpoint"))
@@ -551,6 +569,7 @@ class Run:
             if entry["version"] != self.frozen_version:
                 raise ValueError("Changed packed snapshot")
             entry.update(self.snapshot)
+            entry.pop("radiation_edges_ev",None)
             entry["label"] += " · packed snapshot"
         if self.julia_output:
             entry["julia_output"] = True
@@ -675,6 +694,10 @@ class Run:
                         entry["stream_progress"] = {"unavailable":True}
                 entry.update(frames=len(meta["frames"]), step=s["step"], t_yr=s["t_yr"],
                              nz=last["n"], ng=sum(k.startswith("logE_") for k,_ in meta["fields"]))
+                if radiation_edges(edges,entry["ng"]) is not None:
+                    names = {k for k,_ in meta["fields"]}
+                    if all(f"logE_{g}" in names for g in range(1,entry["ng"]+1)):
+                        entry["radiation_edges_ev"] = edges
             stats = [f.stat() for f in self.files.values() if f.is_file()]
             entry.update(bytes=sum(s.st_size for s in stats),mtime=max(s.st_mtime for s in stats),
                          data_time=index.stat().st_mtime)

@@ -2,6 +2,7 @@
 // Select a contiguous, every-step run in the URL. Frame zero may be a handoff.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const {chromium} = require("playwright");
 const [url,file] = process.argv.slice(2);
 function csv(path) {
@@ -10,6 +11,9 @@ function csv(path) {
   return rows.map(line=>Object.fromEntries(line.split(",").map((v,i)=>[keys[i],v])));
 }
 const records = csv(file);
+const config = fs.readFileSync(path.join(path.dirname(file),"config.toml"),"utf8");
+const edges = JSON.parse(config.match(/^edges_ev = (.*)$/m)[1]);
+const band = g => (edges[g-2] ?? 0)+"–"+(edges[g-1] ?? "∞")+" eV";
 function peakStep(key) {
   const value = r=>r[key]==="Inf" ? Infinity : Number(r[key]);
   const peak=records.reduce((a,b)=>value(b)>value(a) ? b : a);
@@ -30,6 +34,13 @@ async function check(browser, mobile) {
   assert(await page.isVisible("#continuumBudget"));
   assert.match(await page.textContent("#continuumNote"),/No accepted/);
   assert(await page.isDisabled("#continuumProbe"));
+  assert.deepEqual(await page.evaluate(()=>{
+    const R = RUNS[ST.run], e = R.source.radiation_edges_ev;
+    const same = radiation_edges_ev => sameBands(R,{...R,source:{...R.source,radiation_edges_ev}});
+    return [e,same(e.slice()),same(e.map((v,i)=>i?v:v+1e-10)),same(undefined)];
+  }),[edges,true,false,false]);
+  const legend = await page.textContent("#mgkey");
+  for (let g=1;g<=edges.length+1;g++) assert(legend.includes(band(g)),legend);
   assert.deepEqual(await page.evaluate(()=>{
     const test = (k,g)=>!!peakRadiationSample({n:2,s:{radiation_shell:k,radiation_group:g},
       f:{logE_2:[NaN,0]}});
@@ -75,6 +86,7 @@ async function check(browser, mobile) {
     assert.equal(await height(),firstHeight);
     const values = await page.locator("#continuumValues b").allTextContents();
     assert.equal(values[1],expected.shell+" / "+expected.group);
+    assert.equal(values.at(-1),band(Number(expected.group)));
     assert.equal(values[0],await page.evaluate(x=>fmt(x),Number(expected.relative)));
     assert.equal(values[4],await page.evaluate(x=>fmt(x),Number(expected.centre_group1_erg)));
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

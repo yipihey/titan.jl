@@ -56,6 +56,8 @@ input[type=number]::placeholder { color: var(--faint) }
 #lineBudget h3 { margin:0; font-size:15px }
 @media(max-width:720px) { #lineValues { grid-template-columns:repeat(2,minmax(0,1fr)) } }
 #continuumValues .chip, #lineValues .chip { flex-direction:column; gap:2px; overflow-wrap:anywhere }
+#continuumValues .chip.band { grid-column:1/-1 }
+#mgkey span, #photkey span { overflow-wrap:anywhere }
 #continuumNote strong { display:block }
 #continuumProbe, #lineProbe { min-height:44px }
 .specwarn { border-left: 3px solid var(--c4); padding: 6px 10px; margin: 6px 0 10px; color: var(--fg); font-size: 13px; line-height: 1.45; max-width: 75ch }
@@ -1934,6 +1936,7 @@ async function runBytes(e, v, file, prev, optional=false) {
 // differences even when the entire binary file is unchanged.
 function matchingHistory(prev,e,meta,prefix) {
   if (!prefix || !prev?.meta || prev.source.regular_sphere !== e.regular_sphere ||
+      JSON.stringify(prev.source.radiation_edges_ev) !== JSON.stringify(e.radiation_edges_ev) ||
       JSON.stringify(prev.source.central_work) !== JSON.stringify(e.central_work) ||
       prev.source.provenance_id !== e.provenance_id ||
       JSON.stringify(prev.meta.fields) !== JSON.stringify(meta.fields) ||
@@ -2901,15 +2904,22 @@ function panelDesc(R, P) {
     seen.push("A faint Lyman–Werner profile can remain uncertain even when the gas and H₂ have converged. Check the transport residuals before interpreting its shape.");
   return seen;
 }
+function photonBand(R,g) {
+  const edges = R.source.radiation_edges_ev;
+  if (!edges || !Number.isInteger(g) || g<1 || g>edges.length+1) return "";
+  return (edges[g-2] ?? 0)+"–"+(edges[g-1] ?? "∞")+" eV";
+}
 function groupNames(R) {
   return Object.fromEntries(GC.map((_,i) => {
     const m = /group \d+ \(([^)]+)\)/.exec(R.desc["L_"+(i+1)] || "");
-    return [i+1,m ? esc(m[1]) : ""];
+    const name = m?.[1] || "", range = photonBand(R,i+1);
+    return [i+1,esc(range && !name.endsWith(range) ? (name+" "+range).trim() : name)];
   }));
 }
 function sameBands(A,B) {
-  const names = R => Object.keys(R.desc).filter(k => /^logE_\d+$/.test(k)).sort().map(k => R.desc[k]);
-  return JSON.stringify(names(A)) === JSON.stringify(names(B));
+  if (A===B) return true;
+  const a=A.source.radiation_edges_ev, b=B.source.radiation_edges_ev;
+  return !!a && !!b && a.length===b.length && a.every((x,i)=>x===b[i]);
 }
 
 const touchProfiles = matchMedia("(pointer: coarse)");
@@ -2964,7 +2974,7 @@ function buildProfiles() {
   });
 }
 function legendHTML(R, P, multi, ca) {
-  const gn = groupNames(R), items = [];
+  const items = [];
   P.c.forEach(([key, lab, dash, , ct]) => { if (!entPresent(R, [key])) return;
     const g = P.grp && /_(\d)$/.exec(key); if (g) return;
     const l = lab, c = ct ? tok(ct) : ca;
@@ -3145,7 +3155,7 @@ function drawProfiles() {
   updateProfileCursor();
   for (const s of ["struct", "mg", "cv", "h2"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
-  if (bands.length !== ofrs.length) $("mgkey").append("Group overlays omitted where energy bands differ.");
+  if (bands.length !== ofrs.length) $("mgkey").append("Group overlays omitted where energy limits differ or are unavailable.");
   $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
   drawCrossings([ST.run,...OV.map(o=>o.k).filter(k=>k!==ST.run)]);
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
@@ -4242,6 +4252,8 @@ function drawContinuumBudget() {
     ["Mesh signed (erg)",fmt(s?.radiation_signed_erg)],
     ["Mesh gross (erg)",fmt(s?.radiation_absolute_erg)]
   ]);
+  if (run.source.radiation_edges_ev)
+    $("continuumValues").insertAdjacentHTML("beforeend",`<div class="chip band"><span>Photon energy at largest ratio</span><b>${esc(photonBand(run,s?.radiation_group) || "–")}</b></div>`);
 }
 function drawTracerBudget() {
   const R = RUNS[ST.run], steps = $("tracerStep");

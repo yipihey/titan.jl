@@ -541,6 +541,40 @@ class Explorer(unittest.TestCase):
         latest.write_text("invalid")
         self.assertFalse(self.entry()["regular_sphere"])
 
+    def test_photon_bands_require_pinned_config_and_matching_fields(self):
+        config = self.run_dir/"config.toml"
+        index = self.export/"frames.json"
+        meta = json.loads(index.read_bytes())
+        def pin(edges,ng=2,enabled="true"):
+            config.write_text(f"[radiation]\nenabled={enabled}\nngroups={ng}\nedges_ev={edges}\n")
+            digest = hashlib.sha256(config.read_bytes()).hexdigest()
+            (self.run_dir/"latest.toml").write_text(f'config="{digest}"\n')
+            return self.entry()
+        key = "radiation_edges_ev"
+        self.assertNotIn(key,pin("[11.2]"))
+        meta["fields"] = [["logE_1","IR"],["logE_3","opt"]]
+        index.write_text(json.dumps(meta))
+        self.assertNotIn(key,self.entry())
+        meta["fields"][1][0] = "logE_2"
+        index.write_text(json.dumps(meta))
+        entry = self.entry()
+        self.assertEqual(entry[key],[11.2])
+        with tempfile.TemporaryDirectory() as tmp:
+            frozen = Path(tmp)/"saved"
+            viewer["profiles"].pack(viewer["Run"](self.run_dir,1,info),frozen)
+            self.assertEqual(viewer["Run"](frozen,1,info).describe()[key],entry[key])
+        changed = pin("[11.20000001]")
+        self.assertNotEqual(changed["version"],entry["version"])
+        self.assertEqual(changed["binary_version"],entry["binary_version"])
+        config.write_text(config.read_text()+"\n")
+        self.assertNotIn(key,self.entry())
+        for invalid in ("[true]","[nan]","[inf]","[-1]","[0]","[1,2]","[]"):
+            self.assertNotIn(key,pin(invalid))
+        self.assertNotIn(key,pin("[11.2]",3))
+        self.assertNotIn(key,pin("[11.2]",enabled="false"))
+        self.assertIsNone(viewer["radiation_edges"]([2,1],3))
+        self.assertIsNone(viewer["radiation_edges"]([1,1],3))
+
     def test_central_work_requires_pinned_fixed_sphere_and_halo(self):
         config = self.run_dir/"config.toml"
         boundary = self.run_dir/"boundary.toml"
