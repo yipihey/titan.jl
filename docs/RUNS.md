@@ -354,6 +354,33 @@ identical limits at full precision. If the limits are missing, for
 example in an older snapshot or a bare export, inspect each run's
 groups separately. Gas profiles can still be compared.
 
+### Sharing a compact offline replay
+
+For a recipient without a checkout, include the viewer and the packed
+snapshots once in a single archive. This example uses a clean checkout
+at the revision that created the snapshots. It includes the small fixture
+catalog that the command parser reads at startup. Use a fresh directory.
+
+```sh
+mkdir replay
+git archive HEAD bin/titan explorer/index.html test/fixtures/abn02/library.toml \
+  scripts/explorer/serve.py scripts/explorer/reviews.json \
+  scripts/cloud_prefix.py scripts/force_window.py scripts/compare_cloud_states.py \
+  scripts/central_h2_budget.py scripts/explorer_profiles.py scripts/clock_profiles.py \
+  scripts/stream_progress.py | tar -xf - -C replay
+git rev-parse HEAD > replay/revision.txt
+bin/titan pack-explorer runs/cloud replay/cloud
+bin/titan pack-explorer runs/branch replay/branch
+tar -czf replay.tar.gz replay
+```
+
+After extraction, start the viewer from inside `replay` with
+`python3 -I -B bin/titan explore cloud branch` and open the printed
+local address. This uses Python 3.11 or later and its standard library.
+Keep the solver inputs and checkpoints separately for restart.
+
+### Live transfers
+
 Compression for live and ordinary saved runs is automatic. For histories
 with equal frame sizes, the viewer sends the first frame in each response
 and lossless differences for the rest. The same encoding applies to new
