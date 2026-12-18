@@ -13,7 +13,7 @@ from cloud_spectrum import check, checkpoint
 from compare_cloud_states import read
 from compare_projection_window import records, save, summary
 from force_window import saved_frames
-from refinement_cost import stamp
+from refinement_cost import remaining, stamp
 
 START, ZONE = 1103, 12  # original Run 99 sample
 GAMMA = 2-sqrt(2)
@@ -71,6 +71,13 @@ def screen(root):
                        stops=len(stopped),zone=j,prediction_s=t if j is not None else None,
                        would_cap=int(t<proposal),within_step=int(t<=dt[k]),
                        match=int(t<=dt[k] and j in stopped))
+
+
+def native_stepsizes(t,dt,p):
+    # precision_defect.jl targets offsets from the original epoch. The
+    # difference between successive offsets can differ from dt/p by an ulp.
+    targets = [clock_after(t,dt*i/p) for i in range(1,p+1)]
+    return [remaining(a,b) for a,b in zip([t]+targets[:-1],targets,strict=True)]
 
 
 def interval(root,path,stepsizes,data,original,previous,*,face=ZONE+1):
@@ -150,7 +157,7 @@ def interval(root,path,stepsizes,data,original,previous,*,face=ZONE+1):
     return result,summary(path.name,steps),last
 
 
-def report(root,folder,path,out,*,start=START,face=ZONE+1,parts=(1,2,4,8,16),predicted=True):
+def report(root,folder,path,out,*,start=START,face=ZONE+1,parts=(1,2,4,8,16),native=False):
     pin=root/"pin"
     first,last=recorded_span(pin,1)
     check(first+3<=start+1<=last and parts and parts[0]==1 and
@@ -158,8 +165,9 @@ def report(root,folder,path,out,*,start=START,face=ZONE+1,parts=(1,2,4,8,16),pre
     events=list(screen(root))
     previous,original=[s for s in records(pin/"solver.csv") if start<=int(s["step"])<=start+1]
     dt=float(original["dt_s"])
-    sizes={str(k):[dt/k]*k for k in parts}
-    for model in (("linear","quadratic") if predicted else ()):
+    t0=stamp(previous,"time")
+    sizes={str(k):native_stepsizes(t0,dt,k) if native else [dt/k]*k for k in parts}
+    for model in (() if native else ("linear","quadratic")):
         event,=[r for r in events if r["step"]==start+1 and r["model"]==model]
         check(event["zone"]==face-1 and event["match"],"Unexpected first face to stop")
         t=event["prediction_s"]
@@ -190,6 +198,6 @@ if __name__=="__main__":
     if sys.argv[1:2]==["--event"]:
         start,face=map(int,sys.argv[2:4])
         report(*map(Path,sys.argv[4:8]),start=start,face=face,
-               parts=tuple(map(int,sys.argv[8:])),predicted=False)
+               parts=tuple(map(int,sys.argv[8:])),native=True)
     else:
         report(*map(Path,sys.argv[1:]))

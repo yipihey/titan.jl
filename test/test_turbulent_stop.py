@@ -2,11 +2,24 @@
 from fractions import Fraction
 import unittest
 
-from check_precision_convection import forecast
+from check_precision_convection import forecast, native_stepsizes
+from cloud_prefix import clock_after
 from check_turbulent_stop import integrate
 
 
 class Stop(unittest.TestCase):
+    def test_native_quarters(self):
+        # Trial step 1489. The final two durations straddle dt/4.
+        t=(137410721123562.58,0.004165305871367764)
+        dt=44859.561525291014
+        h=native_stepsizes(t,dt,4)
+        self.assertGreater(h[2],dt/4)
+        self.assertLess(h[3],dt/4)
+        now=t
+        for i,step in enumerate(h,1):
+            now=clock_after(now,step)
+            self.assertEqual(now,clock_after(t,dt*i/4))
+
     def test_affine_speed(self):
         # The last three states are at −7, −4 and 0 seconds. The
         # earliest positive declining face reaches zero after 2 s.

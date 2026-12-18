@@ -49,6 +49,8 @@ physical clocks. Eleven segments give −1.26931 × 10³⁹ erg. The
 single trial segment gives −2.04087 × 10³⁹ erg, 61% larger in
 magnitude. **Both estimates use snapshots.** Neither includes the
 internal stage fluxes needed for the actual energy transfer. The
+[stage replay](refinement/README.md) recovers those fluxes and
+compares one, two and four steps over this same interval. The
 frames table includes the bracketing records and uses seconds
 relative to the beginning of trial step 1489. Its speeds are checked
 against the full precision checkpoint. Flux and parcel diagnostics
