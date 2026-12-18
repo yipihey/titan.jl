@@ -54,10 +54,15 @@ def select_frames(source,dest,steps,clocks):
 
 
 def archive(run,first,last,dest,parent=None):
+    origin = continuation_step(parent,run) if parent else 0
+    _copy_interval(run,first,last,dest,origin,parent)
+
+
+def _copy_interval(run,first,last,dest,origin,parent):
+    """Copy only after the caller has verified this segment's join policy."""
     if dest.exists() or any(root.resolve() in (dest.resolve(),*dest.resolve().parents)
                             for root in (run,parent) if root):
         raise ValueError("Choose a new directory outside all managed runs")
-    origin = continuation_step(parent,run) if parent else 0
     if not origin<=first<last:
         raise ValueError("Expected an increasing interval within the segment")
     files = collect(run,last,start=origin)

@@ -2,6 +2,25 @@
 include("../scripts/cloud_refined_balance.jl")
 using LinearAlgebra: BLAS
 
+function record_partition(out,id,a,s,b,cfg,bc,L,r,cells)
+    (;t,u,row) = partition_step(out,id,a,s,b,cfg,bc,L,r,cells;binding_work=true)
+    d1,d2 = (1+B_BDF)*(GAMMA*b.dt),C2*b.dt
+    for k in 1:a.nz
+        shell = (;id...,k,tr_mass=t.mass[k],bdf_mass=u.mass[k],
+            tr_cs=t.cs[k],bdf_cs=u.cs[k],tr_limit=cfg.solver.newton_tol*(1+B_BDF)*t.mass[k]*t.cs[k]^2,
+            bdf_limit=cfg.solver.newton_tol*u.mass[k]*u.cs[k]^2,
+            tr_combined=Int(t.therm[k]),bdf_combined=Int(u.therm[k]),
+            tr_flux_g=d1*t.flux[k+1],bdf_flux_g=d2*u.flux[k+1])
+        Experiment.append_row(joinpath(out,"scales.csv"),shell)
+        for g in 1:L.ng
+            Experiment.append_row(joinpath(out,"groups.csv"),(;id...,k,g,tr=t.continuum[g,k],
+                bdf=u.continuum[g,k],storage=t.stored[g,k]+u.stored[g,k],
+                change=zone_volume(b.r[k],b.r[k+1],true)*group_change(a,b,k,g)))
+        end
+    end
+    row
+end
+
 function hot_ledger(lit,root,initial,reference,stages,out,levels)
     start,cfg = Titan.load_checkpoint(initial)
     bc = Experiment.read_boundary(joinpath(root,"boundary.toml"))
@@ -31,21 +50,7 @@ function hot_ledger(lit,root,initial,reference,stages,out,levels)
             @assert _clock(b)==Titan.State.clock_after(_clock(start)...,start.dt_next*(seq/bins))
             id = (;step=707,bins,seq)
             cells = view(thermal,(seq-1)*a.nz+1:seq*a.nz)
-            (;t,u,row) = partition_step(out,id,a,s,b,cfg,bc,L,r,cells;binding_work=true)
-            d1,d2 = (1+B_BDF)*(GAMMA*b.dt),C2*b.dt
-            for k in 1:a.nz
-                shell = (;id...,k,tr_mass=t.mass[k],bdf_mass=u.mass[k],
-                    tr_cs=t.cs[k],bdf_cs=u.cs[k],tr_limit=cfg.solver.newton_tol*(1+B_BDF)*t.mass[k]*t.cs[k]^2,
-                    bdf_limit=cfg.solver.newton_tol*u.mass[k]*u.cs[k]^2,
-                    tr_combined=Int(t.therm[k]),bdf_combined=Int(u.therm[k]),
-                    tr_flux_g=d1*t.flux[k+1],bdf_flux_g=d2*u.flux[k+1])
-                Experiment.append_row(joinpath(out,"scales.csv"),shell)
-                for g in 1:L.ng
-                    Experiment.append_row(joinpath(out,"groups.csv"),(;id...,k,g,tr=t.continuum[g,k],
-                        bdf=u.continuum[g,k],storage=t.stored[g,k]+u.stored[g,k],
-                        change=zone_volume(b.r[k],b.r[k+1],true)*group_change(a,b,k,g)))
-                end
-            end
+            row = record_partition(out,id,a,s,b,cfg,bc,L,r,cells)
             println(row)
             flush(stdout)
             a = b
@@ -53,11 +58,13 @@ function hot_ledger(lit,root,initial,reference,stages,out,levels)
     end
 end
 
-@assert BLAS.get_num_threads()==Threads.nthreads()==1
-if first(ARGS) in ("--factored","--both","--fixed")
-    include("isotope_arithmetic.jl")
-    arm = popfirst!(ARGS)
-    arm in ("--both","--fixed") && define_reference(;install=true)
-    arm in ("--factored","--both") && install_factored()
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1
+    if first(ARGS) in ("--factored","--both","--fixed")
+        include("isotope_arithmetic.jl")
+        arm = popfirst!(ARGS)
+        arm in ("--both","--fixed") && define_reference(;install=true)
+        arm in ("--factored","--both") && install_factored()
+    end
+    Base.invokelatest(hot_ledger,ARGS[1:6]...,parse.(Int,ARGS[7:end]))
 end
-Base.invokelatest(hot_ledger,ARGS[1:6]...,parse.(Int,ARGS[7:end]))
