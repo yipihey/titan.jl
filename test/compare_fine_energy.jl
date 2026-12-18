@@ -6,21 +6,26 @@ using ForwardDiff
 
 # Linear response of the stored gas energy along the measured state
 # difference. Use both endpoints to check for a changing derivative.
-function gas_direction(a,b,cfg)
+function gas_direction(a,b,cfg;temperature_only=false)
     A,B=state_lyman_cols(a,cfg),state_lyman_cols(b,cfg)
     @assert a.nnuc==b.nnuc==NNUC_NS
     map(1:a.nz) do k
         r,R=a.r[k],a.r[k+1]
         V=zone_volume(r,R,true)
         ForwardDiff.derivative(0.) do t
-            line(x,y)=x+t*(y-x)
+            line(x,y)=x+t*(temperature_only ? 0. : y-x)
             pair(x,y)=line.(view(x,:,k),view(y,:,k))
             ρ=line(a.rho[k],b.rho[k])
-            T=line(a.T[k],b.T[k])
+            T=a.T[k]+t*(b.T[k]-a.T[k])
             h,he,ion=ntuple(i->line(A[i][k],B[i][k]),3)
             _,e,_=eval_eos(ρ,T,cfg;Y_nuc=pair(a.Y_nuc,b.Y_nuc),
                 x_chem=pair(a.x_chem,b.x_chem),E_g=pair(a.E,b.E),dr=R-r,
                 N_col_H=h,N_col_He1=he,N_col_He2=ion)
+            # Only mass carries the low word in the energy ledger.
+            # The EOS itself receives the high density word.
+            if hasproperty(a,:rho_lo) && !isempty(a.rho_lo)
+                ρ+=line(a.rho_lo[k],b.rho_lo[k])
+            end
             ρ*e*V
         end
     end

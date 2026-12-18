@@ -38,8 +38,8 @@ function observe_passes()
     Base.include_string(Titan.Trbdf2,replace(src,marker=>extra),file)
 end
 
-function compare(lit,root,out,start,parts...)
-    stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),start:start+2)
+function compare(lit,root,out,start,parts...;finish=start+2)
+    stop,cfg,bc=verified_replay_context(root,joinpath(root,"pin","prefix.sha256"),start:finish)
     s=archived_cloud_state(root,cfg,start)
     @assert Titan.State.clock_after(_clock(s)...,s.dt_next)==_clock(stop)
     mkdir(out)
@@ -71,6 +71,7 @@ function compare(lit,root,out,start,parts...)
             @assert isequal(a,b)
         end
     end
+    verify_cloud_inputs(root,joinpath(root,"pin","prefix.sha256"),start:finish)
 end
 
 function verify(lit,root,second,out)
@@ -81,4 +82,23 @@ end
 
 @assert BLAS.get_num_threads()==Threads.nthreads()==1
 first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes())
-Base.invokelatest(verify,ARGS...)
+if first(ARGS) in ("--factored","--restored")
+    # These process-local methods are strictly for verification. A trial
+    # checkpoint does not encode the energy convention or isotope algebra.
+    include("isotope_arithmetic.jl")
+    flag=popfirst!(ARGS)
+    @assert first(ARGS)=="--single" && basename(ARGS[4])==flag[3:end]
+    install_factored()
+    if flag=="--restored"
+        define_reference(;install=true)
+        restore_error_reference()
+    end
+end
+if first(ARGS)=="--single"
+    let finish=parse(Int,ARGS[5])
+        @assert length(ARGS)>=6
+        Base.invokelatest(compare,ARGS[2:4]...,finish-1,ARGS[6:end]...;finish)
+    end
+else
+    Base.invokelatest(verify,ARGS...)
+end

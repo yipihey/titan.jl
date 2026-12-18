@@ -1,5 +1,9 @@
 # What cost 34 Newton iterations at Run 99 step 1397?
 
+The [matched solver comparisons](comparison/README.md) test the
+second continuum correction, timestep refinement, restart and the
+effect of isotope and gas energy arithmetic on conservation.
+
 Two isolated replays of the 8262.455 s interval from checkpoint 1396
 reproduced the entire saved endpoint. One observed Newton and the
 gas energy test. The other measured the time error and recovered the

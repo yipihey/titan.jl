@@ -23,14 +23,16 @@ START = 1059
 TRIALS = ("factored", "shifted", "paired", "restored", "corrected")
 
 
-def samples(root,folder,probes,steps):
-    cfg,clock,initial = read(checkpoint(root,START),precise=True)
+def samples(root,folder,probes,steps,*,start=START,name=None):
+    cfg,clock,initial = read(checkpoint(root,start),precise=True)
     bc = tomllib.loads((root/"boundary.toml").read_text())
     params = tomllib.loads((root/"config.toml").read_text())
     offset = -CHI_H*params["microphysics"]["x_primordial"]/M_H
     inflow = -(4*pi*initial["r"][-1]**2)*bc["u_outer"]*bc["rho_outer"]
     check(inflow>0 and bc["outer_kind"]=="inflow" and bc["inner_kind"]=="wall","Unexpected inflow")
-    name = folder.name
+    if name is None:
+        name=folder.name
+    shifted=name in TRIALS and name!="factored"
     tables = [rows(probes/f"{name}-{bits}.csv") for bits in (128,192)]
     pairs = iter(zip(*tables,strict=True))
     prev = initial
@@ -50,6 +52,10 @@ def samples(root,folder,probes,steps):
             mass = float((Fraction(b["rho"])+Fraction(s["rho_lo"][k]))*Fraction(volume))
             check(mass==b["mass"] and mass>0,"Mass mismatch")
             b["precision"] = abs(b["change"]-a["change"])
+            if "native_gap" in b:
+                check(all(a[field]==b[field] for field in ("native_gap","shifted_gap")) and
+                      b["change"]==b["shifted_gap" if shifted else "native_gap"],
+                      "Unresolved gas gap or incorrect reference")
             b["iso_precision"] = abs(b["isotope"]-a["isotope"])
             b["dX"] = isotope_changes(initial,s,k)
             b["baryons"] = mass*b["dX"]
@@ -58,10 +64,12 @@ def samples(root,folder,probes,steps):
         reported = float(row["imbalance"])
         # Compare every arm in the original energy convention including
         # the boundary mass term. The remaining difference is in gas storage.
-        raw,_ = in_both_references(reported,gap_g,offset,name in TRIALS and name!="factored")
+        raw,_ = in_both_references(reported,gap_g,offset,shifted)
         delta = fsum(b["change"] for b in cells)
         iso = fsum(b["isotope"] for b in cells)
-        yield dict(path=name,step=step,dt_s=row["dt_s"],reported=reported,mass_gap_g=gap_g,
+        gaps=({key:fsum(b[key] for b in cells) for key in ("native_gap","shifted_gap")}
+              if "native_gap" in cells[0] else {})
+        yield dict(path=name,step=step,dt_s=row["dt_s"],reported=reported,mass_gap_g=gap_g,**gaps,
                    original=raw,correction=delta,wide=raw+delta,isotope=iso,
                    outer_isotope=fsum(b["isotope"] for b in cells[-10:]),
                    residual=fsum((raw,delta,-iso)),peak_dY=max(b["ychange"] for b in cells),

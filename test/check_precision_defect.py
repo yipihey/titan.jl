@@ -1,4 +1,4 @@
-"""Compare local radiation corrections at the exact clocks of two Run 99 retries."""
+"""Check continuum correction replays at identical physical clocks."""
 from itertools import groupby
 from math import fsum, sqrt
 from pathlib import Path
@@ -47,7 +47,7 @@ def fluxes(initial,folder,steps,*,stage_files=False):
     return [fsum(q)/duration for q in terms],old
 
 
-def peaks(config,initial,flux,parts):
+def peaks(config,initial,flux,parts,*,interior=True):
     """Locate the largest comoving flux differences and measure the local bath scale."""
     rad=checkpoint_config(config)["radiation"]
     check(rad["t_cmb"]==54.5 and rad["edges_ev"][0]==0.7551,"Unexpected IR group")
@@ -55,24 +55,30 @@ def peaks(config,initial,flux,parts):
     for left,right in zip(parts,parts[1:]):
         for field,a,b in zip(("mean","last"),flux[left],flux[right],strict=True):
             delta,j=max((abs(x-y),j) for j,(x,y) in enumerate(zip(a,b,strict=True)))
-            check(0<j<len(a)-1,"Expected an interior maximum")
-            yield dict(left=left,right=right,field=field,face=j+1,r_cm=initial["r"][j],
+            if interior:
+                check(0<j<len(a)-1,"Expected an interior maximum")
+            # Identical profiles have no unique peak. A boundary
+            # difference, if present, has only one adjacent gas shell.
+            energy=initial["E_1"]
+            yield dict(left=left,right=right,field=field,face=j+1 if delta else None,r_cm=initial["r"][j] if delta else None,
                        change=delta,relative=delta/max(map(abs,b)),over_c_bath=delta/(C*bath),
-                       inner_initial=initial["E_1"][j-1]/bath,outer_initial=initial["E_1"][j]/bath)
+                       inner_initial=energy[j-1]/bath if j and delta else None,
+                       outer_initial=energy[j]/bath if j<len(energy) and delta else None)
 
 
-def report(root,data,out,start,parts):
+def report(root,data,out,start,parts,*,span=2):
     pin=root/"pin"
     diag=list(records(pin/"diagnostics.csv"))
     first=int(float(diag[0]["step"]))
-    pinned_provenance(root,pin/"prefix.sha256",range(start,start+3))
+    finish=start+span
+    pinned_provenance(root,pin/"prefix.sha256",range(start,finish+1))
     previous,=[s for s in diag if float(s["step"])==start]
     t=stamp(previous,"time")
-    ref=reference_window(pin,first,start+2,slice_clock=stamp(diag[0],"time"))[-2:]
+    ref=reference_window(pin,first,finish,slice_clock=stamp(diag[0],"time"))[-span:]
     original=summary("managed",ref)
     duration=original["duration_s"]
     work=[original]
-    paths={"managed":checkpoint(root,start+2)}
+    paths={"managed":checkpoint(root,finish)}
     diagnostics=[]
     delta=[]
     flux={}
@@ -114,9 +120,44 @@ def report(root,data,out,start,parts):
     save(out/"flux.csv",(dict(face=j+1,r=r,**{f"{label}_{p}":flux[p][i][j]
                         for p in parts for i,label in enumerate(("mean","last"))})
                         for j,r in enumerate(initial["r"])))
+    return paths,flux
+
+
+def paired(root,data,out,finish):
+    start=finish-1
+    parts=(1,2,4)
+    out.mkdir()
+    path={}
+    flux={}
+    costs=[]
+    for name in ("original","candidate"):
+        folder=data/name
+        path[name],flux[name]=report(root,folder,out/name,start,parts,span=1)
+        for p in parts:
+            rows=list(records(folder/str(p)/"sequence.csv"))
+            check(len(rows)==p and all(int(r["goal"])==i for i,r in enumerate(rows,1)),
+                  "Extra adaptive substeps invalidate the equal-partition comparison")
+            amounts={k:sum(int(s[k]) for s in rows) for k in
+                     ("accepted_newton","gmres","thermal_trials","thermal_accepted","transfers","reuses")}
+            if name=="original" and p==1:
+                subprocess.run(["h5diff","-q",path[name]["managed"],path[name]["1"]],check=True)
+            costs.append(dict(solver=name,parts=p,dt=float(rows[0]["dt_s"]),
+                              next_s=float(rows[-1]["next_s"]),**amounts))
+    save(out/"iterations.csv",costs)
+    save(out/"profiles.csv",(dict(parts=p,**r) for p in parts
+         for r in profiles(path["original"][str(p)],path["candidate"][str(p)])))
+    cfg,_,initial=read(checkpoint(root,start),precise=True)
+    save(out/"peak.csv",(dict(parts=p,**r) for p in parts
+         for r in peaks(cfg,initial,{name:series[p] for name,series in flux.items()},
+                        ("original","candidate"),interior=False)))
 
 
 if __name__=="__main__":
+    if not __debug__:
+        raise SystemExit("This audit requires assertions")
+    if sys.argv[1]=="--paired":
+        paired(*map(Path,sys.argv[2:5]),int(sys.argv[5]))
+        raise SystemExit
     root,second,data,out=map(Path,sys.argv[1:])
     out.mkdir()
     report(root,data/"original",out/"original",1196,(1,2,4))

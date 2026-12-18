@@ -7,7 +7,9 @@ function shell_energies(st, cfg)
     H, He1, He2 = state_lyman_cols(st, cfg)
     map(1:st.nz) do k
         r, R = st.r[k], st.r[k+1]
-        m = BigFloat(st.rho[k])*zone_volume(r,R,true)
+        # Older checkpoints and solvers have no density remainder.
+        tail = hasproperty(st,:rho_lo) && !isempty(st.rho_lo) ? st.rho_lo[k] : 0.
+        m = (BigFloat(st.rho[k])+tail)*zone_volume(r,R,true)
         _, e, _ = eval_eos(st.rho[k],st.T[k],cfg;
             Y_nuc=st.nnuc == NNUC_NS ? view(st.Y_nuc,:,k) : nothing,
             x_chem=view(st.x_chem,:,k), E_g=view(st.E,:,k), dr=R-r,
