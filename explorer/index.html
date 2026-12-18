@@ -469,7 +469,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf" hidden><div class="hd"><h3>GMRES outside accepted H₂ stages</h3><div class="val" id="pv14"></div></div><canvas id="pf14"></canvas></div>
     </div>
     <p class="note" id="retryNote">Stage failures count timestep retries triggered by Newton, the equation of state, or other stage checks such as H₂ convergence and infrared positivity. The counter alone cannot identify which check failed. Accuracy retries include the time error estimate and the radiation midpoint test.</p>
-    <p class="note" id="solveNote" hidden>TR and end show accepted stages. Backward Euler has only an endpoint. Gas solves may repeat with the H₂ field held fixed when the energy check fails. Each stage requests an initial field. Subtract all transfer calculations and cache hits from gas solves plus initial requests to bound the number of solves without a refresh. Extra requests in discarded attempts can lower this bound to zero. Both iteration averages use accepted stages only. “Other” includes extra work such as an endpoint retry. GMRES outside accepted stages also includes rejected attempts. Missing counts leave gaps.</p>
+    <p class="note" id="solveNote" hidden>TR and end show accepted stages. Backward Euler has only an endpoint. A failed energy check can repeat a gas solve with the H₂ field held fixed. The lower bound adds guaranteed initial field requests to gas solves and subtracts all transfers and cache hits. A predicted endpoint can skip its initial request. Discarded attempts can lower the bound to zero. Both iteration averages use accepted stages only. “Other” includes extra work such as an endpoint retry. GMRES outside accepted stages also includes rejected attempts. Missing counts leave gaps.</p>
     <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. A failed TR-BDF2 solve followed by backward Euler at the same duration adds no extra retry. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
     <p class="note">Δt is the duration used by the solver. The clock increment subtracts consecutive stored times and can differ because of rounding. Step CSV gives both and their signed difference (clock minus Δt). Use Track → recent time to inspect short intervals.</p>
     <p class="note">Only TR-BDF2 has a curvature estimate relative to tolerance. The dashed line marks the target of 1. The current v2 controller accepts values up to 1.2. This estimate measures step curvature and does not bound the error in a physical observable. Backward Euler (be) reports the largest absolute change in log density or log temperature across shells. A fallback (be_fallback) has no estimate. The step CSV preserves the original mode and err_est, including the fallback placeholder zero.</p>
@@ -2289,9 +2289,13 @@ function parsePerf(txt, frames = []) {
     const requests = stagesMatch && linear(s.h2_transfers) && linear(s.h2_reuses)
       ? s.h2_transfers+s.h2_reuses : NaN;
     const stageCount = tr ? 2 : 1;
-    // Each accepted stage needs an initial request and at least one refresh.
+    // A TR midpoint can seed the endpoint, skipping its initial request.
+    // Predictions later in a stage are indistinguishable in old ledgers.
+    // A predicted solve must refresh before an unpredicted solve can
+    // finish, so either way at least two requests per stage are needed.
+    const initial = tr && s?.h2_endpoint_predictions===0 ? 2 : 1;
     o.h2_unrefreshed_min = linear(requests) && requests>=2*stageCount
-      ? Math.max(0,o.h2_gas_solves+stageCount-requests) : NaN;
+      ? Math.max(0,o.h2_gas_solves+initial-requests) : NaN;
     const recorded = complete && linear(s.h2_endpoint_gmres) &&
       (tr ? linear(s.h2_midpoint_gmres) : !finite(s.h2_midpoint_gmres))
       ? (tr ? s.h2_midpoint_gmres : 0)+s.h2_endpoint_gmres : NaN;

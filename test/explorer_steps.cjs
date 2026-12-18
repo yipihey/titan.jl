@@ -24,16 +24,18 @@ const counts = new Map(steps.map(line=>{
   return [get("step"),get("time_s")===times.get(get("step")) ? get("gmres") : NaN];
 }));
 
-const gas = new Map(), linear = new Map(), newton = new Map();
+const gas = new Map(), linear = new Map(), newton = new Map(), predicted = new Map();
 const stages = path.join(dir,"h2_stages.csv");
 if (fs.existsSync(stages)) {
   const [header,...lines] = fs.readFileSync(stages,"utf8").trim().split("\n");
   const col = header.split(",").indexOf("gmres");
   const nit = header.split(",").indexOf("newton");
+  const pred = header.split(",").indexOf("predictions");
   for (const line of lines) {
     const [step,stage,solves] = line.split(",");
     if (!gas.has(+step)) gas.set(+step,{});
     gas.get(+step)[stage] = +solves;
+    if (stage==="endpoint" && pred>=0) predicted.set(+step,Number(line.split(",")[pred]));
     if (nit>=0) {
       if (!newton.has(+step)) newton.set(+step,{});
       newton.get(+step)[stage] = Number(line.split(",")[nit]);
@@ -92,8 +94,9 @@ async function verifyData(page) {
       assert.deepEqual(gasKeys.map(get),expected.map(String));
       if (keys.includes("h2_unrefreshed_min")) {
         const nStages = stages?.midpoint ? 2 : 1;
+        const initial = nStages===2 && predicted.get(step)===0 ? 2 : 1;
         const bound = total && retained && requests.get(step)>=2*nStages ?
-          String(Math.max(0,total+nStages-requests.get(step))) : "";
+          String(Math.max(0,total+initial-requests.get(step))) : "";
         assert.equal(get("h2_unrefreshed_min"),bound);
       }
       if (keys.includes("gmres_per_h2_newton"))
@@ -114,7 +117,8 @@ async function verifyData(page) {
       const {midpoint:m,endpoint:e} = gas.get(k);
       if (keys.includes("h2_unrefreshed_min") && newton.has(k) && requests.get(k)>=4) {
         assert(await page.isVisible("#pf16"));
-        assert.equal(await page.textContent("#pv16"),"step "+k+" · ≥ "+Math.max(0,m+e+2-requests.get(k)));
+        const initial = predicted.get(k)===0 ? 2 : 1;
+        assert.equal(await page.textContent("#pv16"),"step "+k+" · ≥ "+Math.max(0,m+e+initial-requests.get(k)));
       }
       assert.equal(await page.textContent("#pv11"),"step "+k+" · "+(m+e)+" · TR "+m+" + end "+e);
       if (newton.has(k)) {
@@ -152,13 +156,14 @@ async function verifyData(page) {
     return [r.newton_per_h2_solve,r.gmres_per_h2_newton,r.gmres_outside_h2];
   }),[9/4,5,10]);
   assert.deepEqual(await page.evaluate(()=>{
-    const sample = (h2_transfers,h2_reuses)=>{
+    const sample = (h2_transfers,h2_reuses,h2_endpoint_predictions=0)=>{
       const s = {step:2,time_s:2,time_lo_s:0,dt_s:1,newton:27,h2_endpoint_solves:3,h2_midpoint_solves:18,
-        h2_midpoint_newton:21,h2_endpoint_newton:6,h2_transfers,h2_reuses};
+        h2_midpoint_newton:21,h2_endpoint_newton:6,h2_transfers,h2_reuses,h2_endpoint_predictions};
       return parsePerf("step,t_s,dt_s,mode,newton_iters,time_lo_s\n2,2,1,trbdf2,27,0\n",[{s}])[0].h2_unrefreshed_min;
     };
-    return [sample(5,2),sample(6,1),sample(25,2),sample(5),sample(2,1),sample(6,-1)];
-  }),[16,16,0,NaN,NaN,NaN]);
+    return [sample(5,2),sample(6,1),sample(25,2),sample(5),sample(2,1),sample(6,-1),
+            sample(5,2,1),sample(5,2,NaN),sample(2,1,1)];
+  }),[16,16,0,NaN,NaN,NaN,15,15,NaN]);
   const breakdown = await page.evaluate(()=>{
     function read(mode,extra) {
       const s = {step:2,time_s:2,time_lo_s:0,dt_s:1,newton:12,h2_endpoint_solves:2,h2_endpoint_newton:5,...extra};
