@@ -1,5 +1,9 @@
 # Massive-star checkpoint review, 12 December 2026
 
+The [deuterium burning replay](deuterium/README.md) checks gravity
+work and isotope transport on a separate, earlier stellar checkpoint.
+It traces an accepted conservation error to a depleted shell.
+
 **Keep late evolution experimental.** The solver accepts the saved star
 with the experimental chemistry, but the energy balance is poor on this
 100-zone grid. The same initial state exposes a mismatch between the
