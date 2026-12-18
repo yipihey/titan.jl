@@ -69,6 +69,9 @@ a cosmologically evolving radiation field.
 At a later clock [the retry at step 1144](retry/README.md) came
 from the independent gas balance after inner Newton convergence.
 That replay separates coupling work from the time error below.
+The [adaptive comparison after step 1250](correction/README.md)
+tests the atomic correction on a second interval, including both
+discarded attempts and the final gas and radiation balances.
 
 The largest normalized error in 20 of 21 accepted steps comes from
 H⁺ or T in shell 19. Its H⁺ fraction grows from 0.007224 to 0.011949

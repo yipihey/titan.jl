@@ -11,17 +11,22 @@ from compare_projection_window import records, save
 def metrics(name, path, p):
     base = path/str(p)
     steps = list(records(base/"sequence.csv"))
+    check(len(steps)==p and all(s["rejected_newton"]==s["rejected_error"]=="0" for s in steps),
+          "Recheck work including rejected attempts")
+    return work(name,base,steps)
+
+
+def work(name,base,steps):
+    """Include all linear solves and transfers, but Newton counts cover accepted attempts only."""
     costs = list(records(base/"cost.csv"))
     budgets = list(records(base/"radiation.csv"))
-    check(len(steps)==p and [s["step"] for s in steps]==[s["step"] for s in costs]==
+    check(steps and [s["step"] for s in steps]==[s["step"] for s in costs]==
           [s["step"] for s in budgets],"Unmatched stage counts")
-    check(all(s["rejected_newton"]==s["rejected_error"]=="0" for s in steps),
-          "Recheck work including rejected attempts")
     def count(field):
         return sum(int(r[field]) for r in steps)
     check(all(int(r["thermal_accepted"])<=int(r["thermal_trials"]) for r in steps),
           "Invalid correction count")
-    return dict(method=name,parts=p,newton=count("accepted_newton"),gmres=count("gmres"),
+    return dict(method=name,parts=len(steps),newton=count("accepted_newton"),gmres=count("gmres"),
         transfers=count("transfers"),attempts=count("thermal_trials"),accepted=count("thermal_accepted"),
         wall_s=fsum(float(r["wall_s"]) for r in costs),
         compile_s=fsum(float(r["compile_s"]) for r in costs),
