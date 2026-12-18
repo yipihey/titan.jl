@@ -8,6 +8,8 @@ The [two later retries](retries.md) isolate the effect on work
 and check a further correction before the H₂ field is refreshed.
 The [time refinement](retries.md#resolving-the-initial-flux-change)
 compares five step sizes at the same physical clocks.
+The [gas energy and isotope study](inventory/README.md) recomputes
+storage at higher precision and checks the composition used for H₂ transfer.
 
 ## Result
 
