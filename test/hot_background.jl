@@ -31,6 +31,79 @@ function surface_row(sink,w,cfg,bc,L,parts,seq,θ,seconds)
         energy=lab*seconds,defect=(lab-formal)*seconds)
 end
 
+function surface_bands(bands,index,row,w,cfg)
+    theta=row.theta
+    ng,edges=cfg.radiation.ngroups,cfg.radiation.edges_ev
+    bath=Titan.MultigroupRad.planck_group_fracs!(zeros(ng),row.T,ng,edges)
+    bath .*= A_RAD*row.T^4
+    dip=planck_dB_group_fracs!(zeros(ng),row.T,ng,edges)
+    dip .*= (4/3)*A_RAD*row.T^4
+    for g in 1:ng
+        energy=w.Eθ[g,end]
+        pressure=w.f_edd[g,end]*energy
+        comoving=w.Fθ[g,end]
+        net=comoving+row.u*(dip[g]-(4/3)*bath[g])+row.u*bath[g]+row.u*pressure
+        g==1 && @assert abs(net-row.net) <= 8eps(abs(comoving))
+        Experiment.append_row(bands,(;index...,theta,group=g,energy,pressure,comoving,
+            incident=C_LIGHT*bath[g]/4,net))
+    end
+end
+
+function measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe=nothing)
+    old=build_old_stage(a,cfg)
+    mid=combine_bdf2_old(a,tr,cfg;bc,old_n=old)
+    for (st,o,dt,θ,weight) in ((tr,old,GAMMA*b.dt,.5,1+B_BDF),(b,mid,C2*b.dt,1.,1.))
+        sink=_line_snapshot(st,o,cfg,bc,L,dt,θ,nothing)
+        w=_resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+        row=surface_row(sink,w,cfg,bc,L,parts,seq,θ,weight*dt)
+        Experiment.append_row(path,row)
+        isnothing(observe) || observe(row,sink,w,o.ir,bc,dt,cfg)
+    end
+end
+
+function window_background(lit,root,dir,path,start,stop)
+    @assert !ispath(path) && BLAS.get_num_threads()==Threads.nthreads()==1
+    @assert start<stop
+    pin=joinpath(root,"pin","prefix.sha256")
+    _,cfg,bc=verified_replay_context(root,pin,start:stop)
+    initial=archived_cloud_state(root,cfg,start)
+    replay_tables(lit,cfg)
+    L=Experiment.check_layout(initial,cfg)
+    bands=joinpath(dirname(path),"bands.csv")
+    faces=joinpath(dirname(path),"faces.csv")
+    @assert !ispath(bands) && !ispath(faces) && path ∉ (bands,faces)
+    function observe(row,sink,w,stage,bc,dt,cfg)
+        surface_bands(bands,(;row.parts,row.seq),row,w,cfg)
+        @assert iszero(row.band_edge) && w.ur==w.uθ
+        # Save the angular solution before the history projection.
+        for j in 2:length(w.rθ)-1
+            area=w.Aθ[j]
+            angular=C_LIGHT*sink[:ir_power_c][j]/area
+            weight=Titan.Residuals._face_tie(w,1,j,cfg.radiation)
+            net=C_LIGHT*Titan.Residuals._ir_face_power(w,j,w.f_edd[1,j],weight,0.)/area
+            Experiment.append_row(faces,(;row.parts,row.seq,row.theta,face=j,r=w.rθ[j],
+                comoving=w.Fθ[1,j],net,angular,weight,ratio=w.Eθ[1,j-1]/row.bath))
+        end
+    end
+    for parts in (1,2,4)
+        a=initial
+        for seq in 1:parts*(stop-start)
+            folder=joinpath(dir,string(parts))
+            tr,c=Titan.load_checkpoint(joinpath(folder,"tr-$(start+seq).h5"))
+            b,d=Titan.load_checkpoint(joinpath(folder,"trial-$(start+seq).h5"))
+            @assert c==d==cfg && a.r==tr.r==b.r && b.step==start+seq
+            @assert _clock(b)==Titan.State.clock_after(_clock(a)...,b.dt)
+            if seq%parts==0
+                target=archived_cloud_state(root,cfg,start+seq÷parts)
+                @assert _clock(b)==_clock(target) && (parts>1 || isequal(b,target))
+            end
+            measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe)
+            a=b
+        end
+    end
+    verify_cloud_inputs(root,pin,start:stop)
+end
+
 function background(lit,data,path;control=false,step=790,observe=nothing)
     @assert !ispath(path) && BLAS.get_num_threads()==Threads.nthreads()==1
     root=control ? data : joinpath(data,"cloud")
@@ -45,17 +118,6 @@ function background(lit,data,path;control=false,step=790,observe=nothing)
     tables=replay_tables(lit,cfg)
     bc=Experiment.read_boundary(joinpath(root,"boundary.toml"))
     L=Experiment.check_layout(initial,cfg)
-    function measure(a,tr,b,parts,seq)
-        old=build_old_stage(a,cfg)
-        mid=combine_bdf2_old(a,tr,cfg;bc,old_n=old)
-        for (st,o,dt,θ,weight) in ((tr,old,GAMMA*b.dt,.5,1+B_BDF),(b,mid,C2*b.dt,1.,1.))
-            sink=_line_snapshot(st,o,cfg,bc,L,dt,θ,nothing)
-            w=_resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
-            row=surface_row(sink,w,cfg,bc,L,parts,seq,θ,weight*dt)
-            Experiment.append_row(path,row)
-            isnothing(observe) || observe(row,sink,w,o.ir,bc,dt,cfg)
-        end
-    end
     if control
         @assert initial.step==step-1
         target=archived_cloud_state(root,cfg,step)
@@ -65,7 +127,7 @@ function background(lit,data,path;control=false,step=790,observe=nothing)
         lines=H2Coupling(tables,b.nz)
         res=advance_step!(b,nk,cfg,bc,L;lines,st_g_out=tr)
         @assert res.ok && res.mode==:trbdf2 && isequal(b,target)
-        measure(initial,tr,b,1,1)
+        measure_surface(path,cfg,bc,L,initial,tr,b,1,1;observe)
         return
     end
     @assert initial.step==706 && cfg.radiation.compensated_exchange
@@ -76,13 +138,18 @@ function background(lit,data,path;control=false,step=790,observe=nothing)
             b,d=Titan.load_checkpoint(joinpath(data,"late",string(parts),"trial-$(706+seq).h5"))
             @assert c==d==cfg && a.r==tr.r==b.r
             @assert _clock(b)==Titan.State.clock_after(_clock(initial)...,initial.dt_next*(seq/parts))
-            measure(a,tr,b,parts,seq)
+            measure_surface(path,cfg,bc,L,a,tr,b,parts,seq;observe)
             a=b
         end
     end
 end
 
 if abspath(PROGRAM_FILE)==(@__FILE__)
+    if first(ARGS)=="--window"
+        _,lit,root,dir,path,start,stop=ARGS
+        window_background(lit,root,dir,path,parse(Int,start),parse(Int,stop))
+        exit()
+    end
     control=first(ARGS)=="--run98"
     control && popfirst!(ARGS)
     step=control && length(ARGS)==4 ? parse(Int,pop!(ARGS)) : 790

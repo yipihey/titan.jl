@@ -7,22 +7,7 @@ function audit(lit,root,out,last="1083")
     step=parse(Int,last)
     mkdir(out)
     function annuli(row,sink,w,stage,bc,dt,cfg)
-        bands=joinpath(out,"bands99.csv")
-        theta=row.theta
-        ng,edges=cfg.radiation.ngroups,cfg.radiation.edges_ev
-        bath=Titan.MultigroupRad.planck_group_fracs!(zeros(ng),row.T,ng,edges)
-        bath .*= A_RAD*row.T^4
-        dip=planck_dB_group_fracs!(zeros(ng),row.T,ng,edges)
-        dip .*= (4/3)*A_RAD*row.T^4
-        for g in 1:ng
-            energy=w.Eθ[g,end]
-            pressure=w.f_edd[g,end]*energy
-            comoving=w.Fθ[g,end]
-            net=comoving+row.u*(dip[g]-(4/3)*bath[g])+row.u*bath[g]+row.u*pressure
-            g==1 && @assert abs(net-row.net) <= 8eps(abs(comoving))
-            Experiment.append_row(bands,(;step,theta,group=g,energy,pressure,comoving,
-                incident=C_LIGHT*bath[g]/4,net))
-        end
+        surface_bands(joinpath(out,"bands99.csv"),(;step),row,w,cfg)
         g=stage.grid.disk
         old=Rays.field(g,stage.old)
         n=length(g.volume)

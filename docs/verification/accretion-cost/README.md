@@ -97,6 +97,11 @@ accepted timesteps. It cannot predict the cost in the stellar phase.
 
 ## What sets the timestep in Run 100?
 
+The [three time resolutions](ionization/README.md) compare the gas,
+accretion rate, escaping light and internal IR flux at the same ages.
+The surface shows net outward flux in all six bands. The internal IR
+flux near face 33 remains sensitive to the timestep.
+
 An instrumented replay of 1022–1024 preserved all three checkpoints.
 The [largest errors](peaks.csv) in H⁺ abundance and temperature
 are in shell 19, between 1.873 and 2.425 R☉. Its H⁺ fraction increases
