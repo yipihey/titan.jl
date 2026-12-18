@@ -1,6 +1,6 @@
-"""Separate Newton residuals, thermal tests and accepted stage work at step 1197."""
+"""Separate Newton residuals, gas energy checks and stage work in a pinned replay."""
 import csv
-from math import fsum
+from math import fsum, ulp
 from pathlib import Path
 import sys
 import tomllib
@@ -31,10 +31,13 @@ def startup(root):
                        min_excess=min(excess),max_excess=max(excess),outer_excess=excess[-1])
 
 
-def breakdown(root,data):
-    pinned_provenance(root,root/"pin/prefix.sha256",[1196,1197])
+def breakdown(root,data,*,retry=True):
     managed,=records(root/"pin/solver.csv")
+    step=int(managed["step"])
+    pinned_provenance(root,root/"pin/prefix.sha256",[step-1,step])
     midpoint,endpoint=records(root/"pin/h2_stages.csv")
+    check(all(int(row["step"])==step and row["stage"]==stage
+              for row,stage in ((midpoint,"midpoint"),(endpoint,"endpoint"))),"Wrong H2 stages")
     seq,=records(data/"sequence.csv")
     for field in ("step","time_s","time_lo_s","dt_s","gmres","rejected_newton","rejected_error"):
         check(float(managed[field])==float(seq[field]),f"Replay changed {field}")
@@ -43,17 +46,27 @@ def breakdown(root,data):
     ends=records(data/"returns.csv")
     starts=records(data/"residuals.csv")
     gas=records(data/"closures.csv")
-    check([int(s["call"]) for s in ends]==list(range(1,60)) and
+    if retry:
+        check(step==1197,"Expected the pinned 1197 retry")
+        stages=(("full_TR",3),("full_BDF",28),("fresh_BDF",53),("half_TR",57),("half_BDF",59))
+    else:
+        check(int(managed["rejected_newton"])==int(managed["rejected_error"])==0 and
+              managed["mode"]=="trbdf2","Expected a single accepted TR-BDF2 attempt")
+        n=int(midpoint["solves"])
+        stages=(("TR",n),("BDF",n+int(endpoint["solves"])))
+    calls=list(range(1,stages[-1][1]+1))
+    check([int(s["call"]) for s in ends]==calls and
           all(s["converged"]=="true" for s in ends),"Unexpected Newton exit")
-    check([int(s["call"]) for s in gas if s["phase"]=="held"]==list(range(1,60)),
+    check([int(s["call"]) for s in gas if s["phase"]=="held"]==calls,
           "Missing thermal check")
     # The reused preconditioner changes the first solve's path. Compare
     # measured diagnostics thereafter without inferring full state equality.
-    for table,first in ((ends,4),(starts,5)):
-        def attempt(offset):
-            return [{k:v for k,v in row.items() if k not in ("call","gmres")}
-                    for row in table if first+offset<=int(row["call"])<29+offset]
-        check(attempt(0)==attempt(25),"Repeated endpoint traces differ")
+    if retry:
+        for table,first in ((ends,4),(starts,5)):
+            def attempt(offset):
+                return [{k:v for k,v in row.items() if k not in ("call","gmres")}
+                        for row in table if first+offset<=int(row["call"])<29+offset]
+            check(attempt(0)==attempt(25),"Repeated endpoint traces differ")
     for s in starts:
         check(float(s["largest"])==abs(float(s["residual"]))/float(s["scale"])*float(s["weight"]),
               "Wrong weighted residual")
@@ -61,27 +74,46 @@ def breakdown(root,data):
                   ("ir","lw","outer_E_ir","outer_F_ir","outer_E_lw","outer_F_lw")),
               "Invalid band maximum")
     for s in gas:
+        check(s["phase"] in ("held","trial") and int(s["call"]) in calls and
+              s["dt"]==ends[int(s["call"])-1]["dt"],"Wrong thermal solve")
+        terms=[float(s["temperature"])]
+        if s["combined"]=="true":
+            terms.extend(-float(s[f"E{g}"]) for g in range(1,7))
+        # Allow one ulp per term at the scale of the absolute sum for
+        # different summation orders in the independent gas check.
+        check(abs(fsum(terms)-float(s["gas"]))<=len(terms)*ulp(fsum(map(abs,terms))),
+              "Incorrect gas residual")
         signed=float(s["gas"])*float(s["dt"])
         limit=float(s["tol"])*float(s["energy"])
         check(abs(signed)/limit==float(s["ratio"]) and (abs(signed)<=limit)==(s["ok"]=="true"),
               "Inconsistent gas balance")
     # Check the actual crossover to the accepted attempt against native H2 records.
     check(int(ends[-1]["gmres"])==int(seq["gmres"]) and
-          int(ends[56]["gmres"])-int(ends[52]["gmres"])==int(midpoint["gmres"]) and
-          int(ends[58]["gmres"])-int(ends[56]["gmres"])==int(endpoint["gmres"]),
-          "Stage work mismatch")
+          int(managed["newton"])==int(seq["accepted_newton"])==int(midpoint["newton"])+int(endpoint["newton"]),
+          "Step work mismatch")
     prev=0
-    for name,last in (("full_TR",3),("full_BDF",28),("fresh_BDF",53),("half_TR",57),("half_BDF",59)):
+    accepted=dict(zip((s[0] for s in stages[-2:]),(midpoint,endpoint)))
+    for name,last in stages:
         block=ends[prev:last]
         check(len({s["dt"] for s in block})==1 and
               all(float(s["theta"])==(.5 if name.endswith("TR") else 1.) for s in block),
               "Unexpected stage")
         work=int(block[-1]["gmres"])-(int(ends[prev-1]["gmres"]) if prev else 0)
+        if name in accepted:
+            native=accepted[name]
+            check(work==int(native["gmres"]) and len(block)==int(native["solves"]) and
+                  sum(int(s["niters"]) for s in block)==int(native["newton"]),"Stage work mismatch")
         residuals=[s for s in starts if prev<int(s["call"])<=last]
         held=[s for s in gas if prev<int(s["call"])<=last and s["phase"]=="held"]
         trials=[s for s in gas if prev<int(s["call"])<=last and s["phase"]=="trial"]
-        # The first thermal trial includes IR. A possible second excludes it.
-        first=[next(s for s in trials if s["call"]==r["call"]) for r in held]
+        # Only proposals that reached the gas check have a row. The
+        # second proposal, if tried, excludes the IR correction.
+        tested={}
+        for trial in trials:
+            tested.setdefault(trial["call"],trial)
+        if retry:
+            check(len(tested)==len(held),"Missing trial in the original retry")
+        first=list(tested.values())
         bad=[s for s in first if s["ok"]=="false"]
         def fraction(s,g):
             return abs(float(s[f"E{g}"])/float(s["gas"]))
@@ -105,6 +137,10 @@ def breakdown(root,data):
 
 
 if __name__=="__main__":
+    if len(sys.argv)==5 and sys.argv[1]=="--accepted":
+        root,data,out=map(Path,sys.argv[2:])
+        save(out,list(breakdown(root,data,retry=False)))
+        raise SystemExit
     start,root,data,out=map(Path,sys.argv[1:])
     out.mkdir()
     save(out/"startup.csv",startup(start))

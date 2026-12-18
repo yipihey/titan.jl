@@ -1,5 +1,8 @@
 # Is the microwave background driving the retries?
 
+The [later 34-iteration step](step1397/README.md) separates the H₂
+timestep error from the repeated interior gas energy checks.
+
 The [full interval through step 1227](through1227/README.md) includes
 the original states on both sides of the coupling rejection.
 The [two replay tests](correction/README.md) recover the original
