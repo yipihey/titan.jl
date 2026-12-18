@@ -7,8 +7,9 @@ from check_growth_window import trajectory
 from check_thermal_grid import lw_history, profiles
 from cloud_prefix import clock_after
 from cloud_boundary_work import records
+from cloud_retry_cost import GAMMA, C2
 from cloud_spectrum import check, checkpoint
-from compare_cloud_states import read, verify_same_start
+from compare_cloud_states import checkpoint_config, read, verify_same_start
 from compare_projection_window import save, summary
 from refinement_cost import remaining, stamp
 
@@ -18,7 +19,8 @@ def report(data,out,*,polish=False):
     prev,original,dt = interval(root,(700,709,706))
     start = data/"late"/"initial.h5"
     verify_same_start(checkpoint(root,706),start,compensated_exchange=True)
-    _,epoch,initial = read(start,precise=True)
+    config,epoch,initial = read(start,precise=True)
+    solver = checkpoint_config(config)["solver"]
     check(epoch==stamp(prev,"time"),"Invalid starting clock")
     out.mkdir()
     work,budgets,doses,faces,gaps = [],[],[],[],[]
@@ -32,14 +34,34 @@ def report(data,out,*,polish=False):
         del stats["wall_s"]
         if polish:
             calls = list(records(folder/"calls.csv"))
-            check(len(calls)>=2*len(steps) and all(
-                float(r["θ"]) in (0.5,1.) and float(r["dt"])>0 and
+            # With secant iteration, every successful stage has one
+            # initial transfer plus one per post-gas correction attempt.
+            check(solver["h2_iteration"]=="secant" and
+                  stats["rejected_newton"]==stats["rejected_error"]==0,
+                  "Need a trace of rejected or predicted stages")
+            check(len(calls)==stats["transfers"]+stats["reuses"]-2*len(steps) and all(
+                0<=float(r["change"])<=solver["newton_tol"] and
                 r["outcome"] in ("taken","failed","mode","unchanged") and
                 (float(r["change"])>0)==(r["outcome"] in ("taken","failed"))
                 for r in calls),"Invalid correction log")
+            i = 0
+            for step in steps:
+                before = i
+                for theta,factor in ((0.5,GAMMA),(1.,C2)):
+                    j = i
+                    while i<len(calls) and float(calls[i]["θ"])==theta:
+                        check(float(calls[i]["dt"])==factor*float(step["dt_s"]),"Wrong stage clock")
+                        i += 1
+                    check(i>j,"Missing correction stage")
+                check(i-before+2==int(step["transfers"])+int(step["reuses"]),"Wrong transfer count")
+            check(i==len(calls),"Trailing stage")
             stats.update(calls=len(calls),taken=sum(r["outcome"]=="taken" for r in calls),
                          failed=sum(r["outcome"]=="failed" for r in calls))
-            baseline = data/"late"/name/f"trial-{706+n}.h5"
+            base = data/"late"/name
+            baseline_steps = list(records(base/"sequence.csv"))
+            check([stamp(s,"time") for s in steps]==[stamp(s,"time") for s in baseline_steps]==grid,
+                  "Need matched accepted clocks")
+            baseline = base/f"trial-{706+n}.h5"
             for row in profiles(baseline,end):
                 gaps.append(dict(coarse=n,fine=n,elapsed_s=dt,**row))
         durations = [float(row["dt_s"]) for row in steps]
