@@ -50,6 +50,36 @@ in the dilute limit. Temperature inversion alone is insufficient to reject
 a buoyancy model. These diagnostics do not isolate the trigger or close the
 full stage energy budget. No convection, transport or floor change was made.
 
+### Is the large response consistent with equilibrium radiation?
+
+[Capacity comparison](capacity.csv) · [Earlier controlled replays](../../../../z19-ion-secant/199/cold/pressure/replay/README.md)
+
+Invert the published face flux using the configured unit enthalpy
+coefficient. With bars for arithmetic means across the face, the
+inferred heat capacity is (F/w)/(ρ̄ T̄ θ). The inferred expansion
+coefficient is the linear density deficit divided by θ. Only use
+resolved nonzero contrasts.
+
+For an independent scale, count the H and He mass fractions as neutral
+atoms with specific gas constant R. Ignore molecules, ionization and
+changes in composition for this estimate. At fixed pressure with
+P = ρRT + aT⁴/3, the expansion coefficient is δ = 1 + 4aT³/(3ρR).
+The heat capacity is 3R/2 + 4aT³/ρ + Rδ². Compute these per shell
+before taking the arithmetic mean, since the hot side dominates.
+For neutral gas alone the corresponding heat capacity is 5R/2.
+
+At step 105, in erg g⁻¹ K⁻¹, the inferred capacity is 3.309 × 10¹⁸,
+the equilibrium estimate is 3.285 × 10¹⁸ and the neutral gas scale is
+1.677 × 10⁸. Both inferred coefficients are within 1% of the equilibrium
+estimate at all sampled steps from 85 to 108. At step 55 they differ
+by about 25%. This explains the amplification during the inversion
+without invoking extra transport of CMB photons. It does not establish
+that radiation actually equilibrates in a parcel. Substituting the
+neutral value in just the flux would leave the other derivatives and
+driving rates inconsistent.
+
+### Resolution
+
 On 101 shells, steps 49 and 50 bracket the fine-grid crossing in time.
 The gas just inside the common face is at 159.20 and 157.20 K and the
 face speed is zero at both samples. The long coarse timestep could miss
@@ -73,6 +103,7 @@ w=$(mktemp -d)
 (cd "$g" && shasum -a 256 -c inputs.sha256)
 tar -xJf "$g/states.tar.xz" -C "$w"
 python3 -B test/check_nested_pulse.py "$w/review" "$w/out"
+python3 -B test/check_pulse_capacity.py "$w/review/matched202" "$w/out/matched202-samples.csv" "$w/out/capacity.csv"
 python3 -B test/plot_nested_pulse.py "$w/out/matched202.csv" > "$w/out/pulse.svg"
 for f in "$w/out/"*; do cmp "$f" "$g/${f##*/}"; done
 ```
