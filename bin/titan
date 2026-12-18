@@ -208,7 +208,9 @@ def launch(a):
         raise ValueError("--no-convection requires a fresh z19 control without --alpha-t")
     if a.correct_thermal_groups and not a.h2_tables:
         raise ValueError("--correct-thermal-groups requires --h2-tables")
-    if (a.transient_ir or a.matched_ir or a.reconstruct_ir or a.precond_lw or
+    if a.ir_rings < 1:
+        raise ValueError("--ir-rings must be positive")
+    if (a.transient_ir or a.matched_ir or a.reconstruct_ir or a.ir_rings > 1 or a.precond_lw or
         a.correct_thermal_groups or a.h2_local_start or a.h2_iteration == "midpoint_secant") and (
         a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")
     ):
@@ -339,6 +341,7 @@ def launch(a):
                 str(a.reconstruct_ir).lower(),
                 a.h2_spectrum or "",
                 str(a.h2_local_start).lower(),
+                *([f"--ir-rings={a.ir_rings}"] if a.ir_rings > 1 else []),
                 *(["--balanced-isotopes"] if a.balanced_isotopes else []),
             )
         except BaseException as exc:
@@ -417,7 +420,7 @@ def main():
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False, reconstruct_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         cmd.set_defaults(precond_lw=False, correct_thermal_groups=False, h2_spectrum=None, h2_local_start=False)
-        cmd.set_defaults(balanced_isotopes=False)
+        cmd.set_defaults(balanced_isotopes=False, ir_rings=1)
         if name == "run":
             cmd.add_argument("--correct-thermal-groups", action="store_true",
                              help="Try a local continuum energy correction when the held H₂ gas check fails")
@@ -438,6 +441,8 @@ def main():
                              help="Reconstruct the previous intensity on transient IR rays (experimental)")
             cmd.add_argument("--matched-ir", action="store_true",
                              help="Experimental transient IR with outward rays matched to face power")
+            cmd.add_argument("--ir-rings", type=int, default=1,
+                             help="IR impact rings per radial interval (more than one enables transient IR)")
             cmd.add_argument("--transient-ir", action="store_true",
                              help="Experimental time-dependent group 1 transfer in an illuminated fixed sphere")
             cmd.add_argument("--red-density", action="store_true",

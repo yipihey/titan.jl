@@ -1567,6 +1567,16 @@ across timestep refinements before using a trial as a scientific result.
 
 ### IR reconstruction
 
+On a fresh fixed cloud `--ir-rings P` subdivides each projected annulus
+into P impact rings, uniformly in half chord height at its outer radius.
+P defaults to one. A larger value enables transient IR and stores
+`radiation.ir_rings` in the checkpoint. A restart inherits that resolution.
+At N shells the angular history takes 32 × P × N(N+1)/2 bytes. This
+changes the group 1 pressure and flux quadrature only. The H₂ line solver
+has its own angular grid. The incoming CMB is isotropic. Rays carry signed
+departures from it, so cool absorbing matter can reduce the intensity
+below the incident value. Use the net lab-frame power to measure escape.
+
 For a fresh fixed cloud, `--reconstruct-ir` implies `--transient-ir`
 and can be combined with `--matched-ir`. This experimental option
 stores `reconstruct_ir = true` in the radiation configuration.

@@ -1046,7 +1046,7 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         dV, dm, e_int, p_gas, P_turb, E_vol, copy(st.F),
         copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem), copy(st.Y_nuc),
         copy(kstar), [GasStorage(st.rho[k],dV[k],e_int[k],density_tail(st,k)) for k in 1:nz], cfg.radiation.transient_ir ?
-            TimeRays.Stage(TimeRays.geometry(st.r),copy(st.ir_history),ir_snapshot,copy(st.E_lo)) : nothing,
+            TimeRays.Stage(TimeRays.geometry(st.r,cfg.radiation.ir_rings),copy(st.ir_history),ir_snapshot,copy(st.E_lo)) : nothing,
         h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
     )
 end

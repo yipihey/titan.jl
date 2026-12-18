@@ -19,6 +19,9 @@ using ..State: time_sum
 function half_path(a,b,ri,ro)
     u,v = height(ro,a),height(ro,b)
     b==ro && return (2/3)*u
+    # Every ring with a >= ri turns inside this shell. Its inner
+    # intersection is empty, including when b is strictly below ro.
+    a>=ri && return (2/3)*(u+v-u*v/(u+v))
     x,y = height(ri,a),height(ri,b)
     d = (ro-ri)*(ro+ri)
     q = (u+v)*(x+y)
@@ -29,19 +32,44 @@ struct Disk
     area::Vector{Float64}
     volume::Vector{Float64}
     length::Vector{Float64}
+    rings::Int
+    turn::Vector{Int}
+    offset::Vector{Int} # segment in shell k is at offset[ray]+k
 end
 
-function disk(r)
+# Split each projected annulus uniformly in the tangent shell's
+# half-height. Retain every original edge exactly, including r=0.
+function impact_edges(r,p)
+    p>0 || throw(ArgumentError("IR ring count must be positive"))
+    p==1 && return r
+    edges=Vector{Float64}(undef,Base.checked_mul(length(r)-1,p)+1)
+    edges[1]=r[1]
+    for j in 1:length(r)-1
+        a,b=r[j],r[j+1]
+        for m in 1:p-1
+            t=(p-m)/p
+            edges[(j-1)*p+m+1]=sqrt(b^2-t^2*(b^2-a^2))
+        end
+        edges[j*p+1]=b
+    end
+    all(>(0),diff(edges)) || throw(ArgumentError("IR impact rings cannot be resolved on this grid"))
+    edges
+end
+
+function disk(r,rings=1)
     n = length(r)-1
     n>0 && iszero(first(r)) && all(isfinite,r) && all(>(0),diff(r)) ||
         throw(ArgumentError("Expected strictly increasing radial faces from zero"))
-    area = [π*(r[k+1]-r[k])*(r[k+1]+r[k]) for k in 1:n]
+    b = impact_edges(r,rings)
+    turn = [cld(j,rings) for j in 1:n*rings]
+    area = [π*(b[j+1]-b[j])*(b[j+1]+b[j]) for j in eachindex(turn)]
     volume = [zone_volume(r[k],r[k+1],true) for k in 1:n]
-    paths = [half_path(r[j],r[j+1],r[k],r[k+1]) for j in 1:n for k in j:n]
+    paths = [half_path(b[j],b[j+1],r[k],r[k+1]) for j in eachindex(turn) for k in turn[j]:n]
+    offset = cumsum(n+1 .- turn) .- n
     for v in (area,volume,paths)
         all(x->0<x<Inf,v) || throw(ArgumentError("Invalid spherical geometry"))
     end
-    Disk(area,volume,paths)
+    Disk(area,volume,paths,rings,turn,offset)
 end
 
 # The inward and outward averages are distinct, even in a turning
@@ -66,9 +94,9 @@ function field(grid::Disk, history::Matrix{T}) where T
 end
 
 function isotropic(grid::Disk,E)
-    n = length(grid.area)
+    n = length(grid.volume)
     length(E)==n && all(isfinite,E) || throw(ArgumentError("Invalid initial radiation"))
-    ray = Float64[E[k] for j in 1:n for k in j:n]
+    ray = Float64[E[k] for j in grid.turn for k in j:n]
     Field(ray,copy(ray),zero(ray),zero(ray),Float64.(E),zeros(n),zeros(n+1))
 end
 
@@ -208,13 +236,11 @@ function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=not
     end
     profile_bath === nothing || 0<=profile_bath<Inf || throw(ArgumentError("Invalid IR background"))
     invh = inv(h)
-    top = 0
-    for j in 1:n
-        top += n-j+1
+    for j in eachindex(g.area)
         I = boundary
         A = g.area[j]
-        for k in n:-1:j
-            idx = top-(n-k)
+        for k in n:-1:g.turn[j]
+            idx = g.offset[j]+k
             out.outward[idx] = I  # scratch until the returning beam arrives
             L = g.length[idx]
             if profile_bath === nothing
@@ -236,8 +262,8 @@ function advance!(out::Field,old::Field,g::Disk,chi,emit,h,boundary;direct_c=not
         # Symmetry at the tangent point. An inward beam continues on
         # the same chord. There is no source or sink at the origin.
         D = 0.
-        for k in j:n
-            idx = top-(n-k)
+        for k in g.turn[j]:n
+            idx = g.offset[j]+k
             L = g.length[idx]
             incoming = out.outward[idx]
             if profile_bath === nothing
@@ -277,7 +303,7 @@ end
 function moments!(f::Field,g::Disk)
     fill!(f.energy,0)
     idx = 0
-    for j in eachindex(g.area), k in j:length(g.volume)
+    for j in eachindex(g.area), k in g.turn[j]:length(g.volume)
         idx += 1
         f.energy[k] += g.area[j]*g.length[idx]*(f.inward[idx]+f.outward[idx])
     end
@@ -290,7 +316,7 @@ end
 # of z⁴/(z²+b²). Neighbouring annuli subtract nearly equal primitives.
 # Evaluate only the requested diagnostic weights at extra precision,
 # once per grid, never inside a sweep.
-function pressure_weights(r,last)
+function pressure_weights(r,last,rings=1)
     1<=last<length(r) || throw(ArgumentError("Invalid diagnostic region"))
     function cap(b,R)
         R<=b && return zero(R)
@@ -298,9 +324,10 @@ function pressure_weights(r,last)
         b==0 ? z^3/3 : z^3/3-b^2*z+b^3*atan(z/b)
     end
     radii = BigFloat.(r[1:last+1])
-    weight = zeros(last,last)
-    for k in 1:last, j in 1:k
-        a,b = radii[j],radii[j+1]
+    impact = rings==1 ? radii : BigFloat.(impact_edges(r[1:last+1],rings))
+    weight = zeros(last,last*rings)
+    for k in 1:last, j in 1:k*rings
+        a,b = impact[j],impact[j+1]
         lo,hi = radii[k],radii[k+1]
         x = (cap(a,hi)-cap(a,lo))-(cap(b,hi)-cap(b,lo))
         weight[k,j] = Float64((2big(π)/3)*x)
@@ -314,8 +341,8 @@ function pressure_integral(g,field,weight,k)
     n = length(g.volume)
     1<=k<=size(weight,1)<=n || throw(ArgumentError("Missing shell"))
     result = zero(eltype(field.energy))
-    for j in 1:k
-        idx = (j-1)*n - (j-1)*(j-2)÷2 + k-j+1
+    for j in 1:k*g.rings
+        idx = g.offset[j]+k
         result += weight[k,j]*(field.inward[idx]+field.outward[idx])
     end
     result
@@ -335,10 +362,10 @@ struct Geometry
     weight::Matrix{Float64}
 end
 
-function geometry(r)
+function geometry(r,rings=1)
     cached = get(task_local_storage(),geometry,nothing)
-    cached isa Geometry && cached.r == r && return cached
-    grid = Geometry(copy(r),disk(r),pressure_weights(r,length(r)-1))
+    cached isa Geometry && cached.disk.rings == rings && cached.r == r && return cached
+    grid = Geometry(copy(r),disk(r,rings),pressure_weights(r,length(r)-1,rings))
     task_local_storage(geometry,grid)
     grid
 end
@@ -408,7 +435,7 @@ function split_streaming!(field::Field,g::Disk,chi,h,lab_c,bath,increments=nothi
         0 < J < Inf && 0 < J+shift[k] < Inf || return nothing
     end
     idx = 0
-    for j in 1:n, k in j:n
+    for j in g.turn, k in j:n
         idx += 1
         for (high,low) in ((field.inward,field.in_lo),(field.outward,field.out_lo))
             I = (bath+high[idx])+low[idx]

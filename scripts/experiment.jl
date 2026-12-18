@@ -368,7 +368,11 @@ end
 function main(args)
     balanced = !isempty(args) && last(args) == "--balanced-isotopes"
     balanced && (args = args[1:end-1])
+    has_rings = !isempty(args) && startswith(last(args),"--ir-rings=")
+    ir_rings = has_rings ? parse(Int,split(last(args),'=';limit=2)[2]) : 1
+    has_rings && (args = args[1:end-1])
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
+    has_rings && (action!="run" || ir_rings<1) && error("IR rings require a fresh run and a positive count")
     (length(args)==12 || 15<=length(args)<=31) || error("Unexpected experiment inputs")
     balanced && action!="run" && error("Isotope transport changes require a fresh run")
     local_start = length(args)>=31 && parse(Bool,args[31])
@@ -392,7 +396,7 @@ function main(args)
     precond_lw && !(action=="run" && source in ("eulerian","z19") && mode in ("default","eulerian")) &&
         error("LW preconditioning requires a fresh fixed cloud")
     reconstruct_ir = length(args)>=29 && parse(Bool,args[29])
-    transient_ir = matched_ir || reconstruct_ir || (length(args)>=24 && parse(Bool,args[24]))
+    transient_ir = matched_ir || reconstruct_ir || ir_rings>1 || (length(args)>=24 && parse(Bool,args[24]))
     iteration = length(args)>=25 ? args[25] : ""
     isempty(iteration) || !isempty(path) || error("Line iteration requires H₂ tables")
     transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
@@ -417,7 +421,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
             h2_tables=tables,h2_spectrum,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end

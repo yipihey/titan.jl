@@ -32,7 +32,7 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
     n = length(chi)
     g = geo.disk
     f = view(w.f_edd,1,:)
-    change = zeros(S,n)
+    change = zeros(S,length(g.area))
     increments = zeros(S,n)
     gains = ones(S,n)
     # Each incident perturbation has a homogeneous response along the
@@ -53,9 +53,10 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
         # Its contribution and the response to a unit fractional gain
         # are both needed for the right-hand pressure factor.
         hemisphere = dJ = dK = oldJ = oldK = zero(S)
-        index(i) = (i-1)*n - (i-1)*(i-2)÷2 + k-i+1
-        for i in 1:k-1
-            idx = index(i)
+        # Only rays that turned in an earlier shell cross face k.
+        crossing = 1:(k-1)*g.rings
+        for i in crossing
+            idx = g.offset[i]+k
             depth = (chi[k]+inv(h))*g.length[idx]
             trans[i] = exp(-depth)
             mean[i] = -expm1(-depth)/depth
@@ -93,8 +94,8 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
         increments[k] = delta*hemisphere
         gains[k] += delta
         valid &= value(gains[k]) >= 0
-        for i in 1:k-1
-            idx = index(i)
+        for i in crossing
+            idx = g.offset[i]+k
             change[i] += delta*(bath+exits[idx-1]+change[i])
             added = mean[i]*change[i]
             out.outward[idx],out.out_lo[idx] =

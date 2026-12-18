@@ -16,7 +16,7 @@ function angular_storage(root,manifest,last,parent...)
         error("Need transient IR from the initial bath")
     bath = A_RAD*rad.t_cmb^4*planck_group_fracs!(
         zeros(rad.ngroups),rad.t_cmb,rad.ngroups,rad.edges_ev)[1]
-    grid = Rays.disk(initial.r)
+    grid = Rays.disk(initial.r,rad.ir_rings)
     for part in parts, step in (iszero(part.start) ? 0 : part.start+1):part.stop
         st,cfg = load_checkpoint(joinpath(part.path,@sprintf("ck/ck_%09d.h5",step)))
         cfg==c && st.r==initial.r && st.step==step || error("Changed trial")

@@ -45,6 +45,7 @@ Base.@kwdef struct RadiationConfig
     compensated_exchange::Bool = false    # carry all group remainders through storage and absorption
     reconstruct_ir::Bool   = false        # reconstruct intensity within each old half chord
     matched_ir::Bool       = false        # propagate moment power into outward group 1 rays
+    ir_rings::Int          = 1            # impact rings per radial interval for transient IR
     lya_pressure::Bool     = false         # resonant Lyα force multiplier omitted (see docs/MISSING_PHYSICS.md)
     compton::Bool          = false         # Compton energy exchange
 end
@@ -186,6 +187,9 @@ function validate_config(cfg::TitanConfig)
             cfg.mesh.mode===:eulerian && cfg.mesh.geometry===:spherical && cfg.mesh.regular_centre &&
             r.outer_bc===:cmb || throw(ArgumentError("LW preconditioning requires GMRES on a fixed spherical MG6 cloud"))
     end
+    cfg.radiation.ir_rings > 0 || throw(ArgumentError("IR ring count must be positive"))
+    cfg.radiation.ir_rings != 1 && !cfg.radiation.transient_ir &&
+        throw(ArgumentError("IR angular subdivision requires transient IR"))
     cfg.radiation.reconstruct_ir && !cfg.radiation.transient_ir &&
         throw(ArgumentError("Ray reconstruction requires transient IR"))
     cfg.radiation.compensated_exchange && !cfg.radiation.transient_ir &&
@@ -228,6 +232,7 @@ function _struct_to_dict(s)
     d = Dict{String,Any}()
     for f in fieldnames(typeof(s))
         # Preserve the canonical bytes and hashes of historical inputs.
+        s isa RadiationConfig && f === :ir_rings && s.ir_rings == 1 && continue
         s isa HydroConfig && f in (:compensated_density,:balanced_isotope_flux) && !getfield(s,f) && continue
         s isa SolverConfig && f === :isotope_projection && s.isotope_projection === :extended && continue
         s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
@@ -314,7 +319,7 @@ function Base.:(==)(a::TitanConfig, b::TitanConfig)
 end
 Base.:(==)(a::RadiationConfig, b::RadiationConfig) =
     a.enabled == b.enabled && a.ngroups == b.ngroups && a.edges_ev == b.edges_ev &&
-    a.transient_ir == b.transient_ir && a.reconstruct_ir == b.reconstruct_ir &&
+    a.transient_ir == b.transient_ir && a.ir_rings == b.ir_rings && a.reconstruct_ir == b.reconstruct_ir &&
     a.compensated_exchange == b.compensated_exchange &&
     a.matched_ir == b.matched_ir && a.t_cmb == b.t_cmb && a.outer_bc == b.outer_bc && a.slab_flux == b.slab_flux &&
     a.slab_tie == b.slab_tie && a.flux_tie_lo == b.flux_tie_lo &&

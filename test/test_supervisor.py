@@ -63,6 +63,27 @@ class Supervisor(unittest.TestCase):
             cli.main()
         self.assertIn("--balanced-isotopes",json.loads((out / "events.jsonl").read_text())["args"])
 
+    def test_angular_refinement_requires_fixed_cloud(self):
+        out = self.root / "rings"
+        argv = ["titan","run","abn02","--out",str(out),"--ir-rings","2"]
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"fixed"):
+            cli.main()
+        argv[2], argv[-1] = "eulerian", "0"
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"positive"):
+            cli.main()
+        self.assertFalse(out.exists())
+        argv[-1:] = ["2","--balanced-isotopes"]
+        def worker(script,*args):
+            self.assertEqual(args[-2:],("--ir-rings=2","--balanced-isotopes"))
+            (out / "status.toml").write_text('step=1\nstate="target"\n')
+        with (
+            patch.object(sys,"argv",argv),
+            patch.object(cli,"provenance",return_value=({"files":{},"git":"test","args":argv[1:]},b"")),
+            patch.object(cli,"julia",worker),
+            patch.object(sys,"stdout",io.StringIO()),
+        ):
+            cli.main()
+
     def test_lw_preconditioner_is_a_fixed_cloud_option(self):
         out = self.root / "cloud"
         argv = ["titan", "run", "abn02", "--precond-lw", "--out", str(out)]

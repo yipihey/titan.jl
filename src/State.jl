@@ -93,7 +93,8 @@ mutable struct SimState
     ctrl::StepControllerState
 end
 
-ir_shape(nz,cfg) = cfg.radiation.transient_ir ? (nz*(nz+1)÷2,4) : (0,0)
+ir_shape(nz,cfg) = cfg.radiation.transient_ir ?
+    (Base.checked_mul(nz*(nz+1)÷2,cfg.radiation.ir_rings),4) : (0,0)
 density_length(nz,cfg) = cfg.hydro.compensated_density ? nz : 0
 @inline density_tail(st,k) = isempty(st.rho_lo) ? 0.0 : st.rho_lo[k]
 

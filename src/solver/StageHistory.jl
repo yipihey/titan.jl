@@ -231,7 +231,7 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
             E_vol_s[g,k] = E_s[g,k]*dV_s[k]
         end
         history = TimeRays.extrapolate!(similar(st_n.ir_history),st_n.ir_history,st_g.ir_history,B_BDF)
-        TimeRays.Stage(TimeRays.geometry(st_n.r),history,false,tail)
+        TimeRays.Stage(TimeRays.geometry(st_n.r,cfg.radiation.ir_rings),history,false,tail)
     end
     return OldStageData(r_s, m_s, u_s, w_s, dV_s, dm_s, e_s, p_s, P_turb_s, E_vol_s, F_s,
                         rho_s, T_s, E_s, x_s, Y_s, kstar, gas, ir, nothing)

@@ -104,9 +104,54 @@ end
     end
 end
 
+@testset "Signed departure from a uniform bath with refined impact rings" begin
+    r = collect(range(0.,1.,length=9))
+    n = length(r)-1
+    @test_throws ArgumentError Rays.disk(r,0)
+    native = Rays.geometry(r)
+    err = Inf
+    for p in (1,2,4,8,16)
+        geo = Rays.geometry(r,p)
+        g = geo.disk
+        @test (geo === native) == (p==1)
+        @test Rays.geometry(copy(r),p) === geo
+        @test length(g.length)==p*n*(n+1)÷2
+        # Sum up to n*p terms with a few operations per term.
+        tol = 16n*p*eps()
+        uniform = Rays.isotropic(g,ones(n))
+        @test all(x->abs(x-1)<=tol,Rays.moments!(uniform,g))
+        for k in 1:n
+            @test abs(3Rays.pressure_integral(g,uniform,geo.weight,k)/g.volume[k]-1)<=tol
+        end
+        # Radius, extinction and incident bath are unity. Take the
+        # stationary limit and integrate 2μ(1-exp(-2μ)) on [0,1].
+        for d in (-0.5,-1e-11,0.,1e-11,0.5)
+            old = Rays.isotropic(g,zeros(n))
+            field = Rays.isotropic(g,zeros(n))
+            Rays.advance!(field,old,g,ones(n),fill(d,n),1/eps(),0.;profile_bath=1.)
+            @test all(e->sign(e)==sign(d) && 1+e>0,field.energy)
+            flux = field.power_c[end]/π
+            @test abs(flux+sum(g.volume.*(field.energy.-d))/π)<=tol*abs(d)
+            if d==0.5
+                e = abs(flux-d*(1+3exp(-2))/2)
+                @test e<err
+                err = e
+            end
+        end
+    end
+    @test Rays.geometry(r).disk.rings==1
+end
+
 @testset "Matched IR configuration and continuation" begin
     (;st,cfg,bc,E,radius) = bath_state(8,8.,-1e4,true;source_ratio=1.2,transient_ir=true)
     d = config_to_dict(cfg)
+    @test !haskey(d["radiation"],"ir_rings")
+    for (count,enabled) in ((0,true),(-1,true),(2,false))
+        bad = deepcopy(d)
+        bad["radiation"]["ir_rings"] = count
+        bad["radiation"]["transient_ir"] = enabled
+        @test_throws ArgumentError config_from_dict(bad)
+    end
     @test !haskey(d["radiation"],"matched_ir")
     @test !haskey(d["radiation"],"reconstruct_ir")
     invalid = deepcopy(d)
@@ -121,12 +166,15 @@ end
     d["radiation"]["transient_ir"] = true
     d["radiation"]["flux_tie_hi"] = matched.radiation.flux_tie_lo
     @test_throws ArgumentError config_from_dict(d)
-    for integrator in (:trbdf2,:be), reconstruct in (false,true)
+    for integrator in (:trbdf2,:be), reconstruct in (false,true), p in (1,2)
         options = config_to_dict(matched)
+        options["radiation"]["ir_rings"] = p
         options["radiation"]["reconstruct_ir"] = reconstruct
         options["solver"]["integrator"] = String(integrator)
         c = config_from_dict(options)
         s = copy(st)
+        @test all(iszero,s.ir_history)
+        s.ir_history = zeros(Titan.State.ir_shape(s.nz,c))
         L = EqLayout(c)
         work() = NKWorkspace(L.neqn,s.nz+1)
         nk = work()
@@ -135,14 +183,18 @@ end
         old = build_old_stage(s,c)
         @test advance_step!(s,nk,c,bc,L).ok
         @test old.ir.old == initial
-        grid = Rays.disk(s.r)
+        grid = Rays.disk(s.r,p)
         angular = Rays.moments!(Rays.field(grid,s.ir_history),grid)
         @test maximum(abs,s.E[1,:] .- E .+ s.ir_lo .- angular) < E*c.solver.newton_tol
         mktempdir() do dir
             file = joinpath(dir,"matched.h5")
+            if p>1
+                @test_throws ErrorException save_checkpoint(file,st,c)
+            end
             save_checkpoint(file,s,c)
             restored,saved = load_checkpoint(file)
             @test saved == c && saved.radiation.matched_ir
+            @test saved.radiation.ir_rings == p
             @test saved.radiation.reconstruct_ir == reconstruct
             @test advance_step!(s,nk,c,bc,L).ok
             @test advance_step!(restored,work(),saved,bc,L).ok
