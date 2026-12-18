@@ -53,7 +53,7 @@ function install_probe(;apply=false)
     anchor = apply ? "# A predicted iteration cannot close the endpoint." : "if small && !predicted"
     @assert count(anchor,body)==1
     call = "Main.observe_trial(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)"
-    insertion = apply ? "sink,status = Main.polish!(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)" :
+    insertion = apply ? "sink,status = Main.polish!(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)\n        "*anchor :
                         anchor*"\n            "*call
     Base.include_string(TS,replace(body,anchor=>insertion),file)
 end
