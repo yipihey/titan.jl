@@ -42,6 +42,10 @@ At face 33 the difference in time-averaged flux grows from
 The single interval gives no convergence order for this flux and
 does not justify relaxing the production tolerances.
 
+The [pulse analysis at face 33](pulse/README.md) separates the
+adjustments at successive radiation stages and compares their
+effects with direct transport at fixed sources.
+
 ## Two ways to assess the error
 
 **Fully coupled refinement.** Start each calculation at the verified

@@ -56,16 +56,23 @@ def audit(root, data, out):
     check(first.read_bytes()==checkpoint(source,1551).read_bytes(),"Seed checkpoint mismatch")
     cfg, start, initial = read(first, precise=True)
     _, stop, _ = read(checkpoint(window,1556), precise=True)
-    rad = checkpoint_config(cfg)["radiation"]
     with localcontext() as ctx:
         ctx.prec = 90
         seed = inspect(data/"seed/projection-1551.h5", first, weights(initial["r"]), Decimal(BATH), 1551)
-    raw = iter(records(data/"flux.csv"))
-    edge = boundary(data/"flux.csv.surface.csv", list(PATHS.values()), dict(radius_cm=initial["r"][-1]))
+    reconstruct(root, data/"flux.csv", out, PATHS, 1552, cfg, initial, start, stop,
+                lambda name, step: data/name/f"tr-{step}.h5")
+    save(out/"seed.csv",[seed])
+
+
+def reconstruct(root, table, out, paths, first_step, cfg, initial, start, stop, stage_file):
+    """Verify the face rows against the recorded two-stage solution on each path."""
+    rad = checkpoint_config(cfg)["radiation"]
+    raw = iter(records(table))
+    edge = boundary(table.with_suffix(".csv.surface.csv"), list(paths.values()), dict(radius_cm=initial["r"][-1]))
     surfaces = iter(edge)
     comparison, results = {}, {}
     stages = []
-    for name, parts in PATHS.items():
+    for name, parts in paths.items():
         folder = root/name
         sequence = list(records(folder/"sequence.csv"))
         check(len(sequence)==parts,"Unexpected step count")
@@ -73,10 +80,10 @@ def audit(root, data, out):
         recorded = iter(records(folder/"stage.csv"))
         history = {face:[] for face in FACES}
         clock, prev = start, initial
-        for step, item in enumerate(sequence,1552):
+        for step, item in enumerate(sequence,first_step):
             dt = float(item["dt_s"])
             clock = clock_after(clock,dt)
-            c, _, mid = read(data/name/f"tr-{step}.h5", precise=True)
+            c, _, mid = read(stage_file(name,step), precise=True)
             d, end, last = read(folder/f"trial-{step}.h5", precise=True)
             check(c==d==cfg and clock==end and int(item["step"])==step and
                   prev["r"]==mid["r"]==last["r"], "Wrong stage sequence")
@@ -117,23 +124,22 @@ def audit(root, data, out):
                 results[name,face,field] = values
     check(next(raw,None) is None and next(surfaces,None) is None, "Trailing rows")
     delta = []
-    for left,right in zip(PATHS,list(PATHS)[1:]):
+    for left,right in zip(paths,list(paths)[1:]):
         for face in FACES:
             for field in ("mean","last"):
                 a,b = (results[n,face,field] for n in (left,right))
                 delta.append(dict(left=left,right=right,face=face,field=field,
                                   **{k:b[k]-a[k] for k in a}))
     out.mkdir()
-    save(out/"seed.csv",[seed])
     save(out/"surface.csv",edge)
     save(out/"terms.csv",stages)
     save(out/"differences.csv",delta)
-    save(out/"sensitivity.csv",sensitivity(stages,edge))
-    save(out/"flux_refinement.csv",peaks(cfg,initial,comparison,list(PATHS),interior=False))
+    save(out/"sensitivity.csv",sensitivity(stages,edge,paths))
+    save(out/"flux_refinement.csv",peaks(cfg,initial,comparison,list(paths),interior=False))
 
 
-def sensitivity(stages,edge):
-    for name, parts in PATHS.items():
+def sensitivity(stages,edge,paths):
+    for name, parts in paths.items():
         s = [row for row in edge if row["parts"]==parts]
         f = [row for row in stages if row["name"]==name and row["face"]==33]
         yield dict(name=name, count=len(s), min_net=min(r["net"] for r in s),

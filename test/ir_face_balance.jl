@@ -87,7 +87,7 @@ function experiment(sink,old,cfg,w,chi,q,edge,h,history)
     end
 end
 
-function probe(out,name,s,old,cfg,bc,L,step,j,dt,theta,weight,past,parts,seq)
+function probe(out,name,s,old,cfg,bc,L,step,j,dt,theta,weight,past,parts,seq;observe=nothing)
     rad = cfg.radiation
     @assert rad.transient_ir && rad.reconstruct_ir && rad.matched_ir
     t = bc.T_rad_outer
@@ -103,6 +103,7 @@ function probe(out,name,s,old,cfg,bc,L,step,j,dt,theta,weight,past,parts,seq)
         @assert edge==0 && sink[:ir_match].valid && chi==sink[:ir_chi]
         prior = past isa ProjectionRecord ? undo_seed(old.ir.old,past,old.ir.grid.disk,bath) : past
         result = experiment(sink,old,cfg,w,chi,q,edge,C_LIGHT*theta*dt,prior)
+        isnothing(observe) || observe(old.ir,prior,chi,q,result)
         surface = surface_row(sink,w,cfg,bc,L,parts,seq,theta,dt*weight)
         absolute = C_LIGHT*result.absolute.power[end]/surface.A
         dark = C_LIGHT*result.dark.power[end]/surface.A
@@ -137,6 +138,19 @@ function probe(out,name,s,old,cfg,bc,L,step,j,dt,theta,weight,past,parts,seq)
     j==1 ? bdf_input(prior,result.full.buffer) : result.full.buffer
 end
 
+function probe_step(out,name,prev,mid,last,cfg,bc,L,parts,seq,clean;observer=nothing)
+    @assert prev.r==mid.r==last.r && last.step==prev.step+1
+    @assert _clock(last)==Titan.State.clock_after(_clock(prev)...,last.dt)
+    old = build_old_stage(prev,cfg)
+    hist = combine_bdf2_old(prev,mid,cfg;bc,old_n=old)
+    function stage(s,o,j,dt,theta,weight,prior)
+        observe = isnothing(observer) ? nothing : observer(j,dt)
+        probe(out,name,s,o,cfg,bc,L,last.step,j,dt,theta,weight,prior,parts,seq;observe)
+    end
+    input = stage(mid,old,1,GAMMA*last.dt,0.5,1+B_BDF,clean)
+    stage(last,hist,2,C2*last.dt,1.,1.,input)
+end
+
 function probe_paths(lit,root,stages,seed,out,start,finish)
     window = joinpath(root,"window")
     pin = joinpath(window,"pin","prefix.sha256")
@@ -153,12 +167,8 @@ function probe_paths(lit,root,stages,seed,out,start,finish)
             step = start+seq
             mid,c = load_checkpoint(joinpath(stages,name,"tr-$step.h5"))
             last,d = load_checkpoint(joinpath(root,name,"trial-$step.h5"))
-            @assert c==d==cfg && prev.r==mid.r==last.r && last.step==prev.step+1==step
-            @assert _clock(last)==Titan.State.clock_after(_clock(prev)...,last.dt)
-            old = build_old_stage(prev,cfg)
-            hist = combine_bdf2_old(prev,mid,cfg;bc,old_n=old)
-            input = probe(out,name,mid,old,cfg,bc,L,step,1,GAMMA*last.dt,0.5,1+B_BDF,clean,parts,seq)
-            clean = probe(out,name,last,hist,cfg,bc,L,step,2,C2*last.dt,1.,1.,input,parts,seq)
+            @assert c==d==cfg && last.step==step
+            clean = probe_step(out,name,prev,mid,last,cfg,bc,L,parts,seq,clean)
             prev = last
         end
         @assert _clock(prev)==_clock(stop)
@@ -166,5 +176,7 @@ function probe_paths(lit,root,stages,seed,out,start,finish)
     verify_cloud_inputs(window,pin,start:finish)
 end
 
-@assert BLAS.get_num_threads()==Threads.nthreads()==1
-probe_paths(ARGS[1:5]...,parse.(Int,ARGS[6:7])...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1
+    probe_paths(ARGS[1:5]...,parse.(Int,ARGS[6:7])...)
+end
