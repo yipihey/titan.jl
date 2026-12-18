@@ -32,7 +32,9 @@ the convective flux continues. See the [outer radiation balance](../../transfer/
 for a separate check during early accretion.
 
 I paused the 202-shell diagnostic at the first saved temperature below
-10 K. Step 132 still had 10.40 K. At 133 the inferred capacity exceeds
+10 K, verified the archived state and interrupted the worker to release
+its memory. The supervisor records this deliberate interruption as a
+failure. Step 132 still had 10.40 K. At 133 the inferred capacity exceeds
 the equilibrium estimate by 1.23%. The IR excess in the coldest shell
 is the largest in the entire profile. Its gas temperature has left
 the range of the HD cooling fits in `src/kinetics/PrimordialNet.jl`,

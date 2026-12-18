@@ -7,7 +7,8 @@ import sys
 
 from check_growth_window import trajectory
 from check_thermal_grid import profiles
-from compare_cloud_states import read
+from check_hot_background import A_RAD, C
+from compare_cloud_states import checkpoint_config, read
 from cloud_prefix import clock_after, pinned_provenance
 from cloud_spectrum import check, checkpoint
 from compare_projection_window import records, reference_window, save, summary
@@ -35,6 +36,20 @@ def fluxes(initial,folder,steps):
     return [fsum(q)/duration for q in terms],old
 
 
+def peaks(config,initial,flux,parts):
+    """Locate the largest comoving flux differences and measure the local bath scale."""
+    rad=checkpoint_config(config)["radiation"]
+    check(rad["t_cmb"]==54.5 and rad["edges_ev"][0]==0.7551,"Unexpected IR group")
+    bath=A_RAD*rad["t_cmb"]**4
+    for left,right in zip(parts,parts[1:]):
+        for field,a,b in zip(("mean","last"),flux[left],flux[right],strict=True):
+            delta,j=max((abs(x-y),j) for j,(x,y) in enumerate(zip(a,b,strict=True)))
+            check(0<j<len(a)-1,"Expected an interior maximum")
+            yield dict(left=left,right=right,field=field,face=j+1,r_cm=initial["r"][j],
+                       change=delta,relative=delta/max(map(abs,b)),over_c_bath=delta/(C*bath),
+                       inner_initial=initial["E_1"][j-1]/bath,outer_initial=initial["E_1"][j]/bath)
+
+
 def report(root,data,out,start,parts):
     pin=root/"pin"
     diag=list(records(pin/"diagnostics.csv"))
@@ -50,7 +65,7 @@ def report(root,data,out,start,parts):
     diagnostics=[]
     delta=[]
     flux={}
-    _,_,initial=read(checkpoint(root,start),precise=True)
+    config,_,initial=read(checkpoint(root,start),precise=True)
     for p in parts:
         folder=data/str(p)
         goals=[clock_after(t,duration*i/p) for i in range(1,p+1)]
@@ -84,6 +99,7 @@ def report(root,data,out,start,parts):
     save(out/"work.csv",work)
     save(out/"corrections.csv",diagnostics)
     save(out/"profiles.csv",delta)
+    save(out/"peak.csv",peaks(config,initial,flux,parts))
     save(out/"flux.csv",(dict(face=j+1,r=r,**{f"{label}_{p}":flux[p][i][j]
                         for p in parts for i,label in enumerate(("mean","last"))})
                         for j,r in enumerate(initial["r"])))
