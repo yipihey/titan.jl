@@ -104,17 +104,19 @@ function partition_storage(lit,root,data,out,start)
     verify_cloud_inputs(root,pin,start:start+1)
 end
 
-if first(ARGS)=="--partitions"
-    partition_storage(ARGS[2:5]...,parse(Int,ARGS[6]))
-elseif first(ARGS) in ("--window","--isotopes","--refine")
-    @assert length(ARGS) in (4,6)
-    isotopes=first(ARGS)=="--isotopes"
-    isotopes && define_reference()
-    Base.invokelatest(window_storage,ARGS[2:4]...,first(ARGS),parse.(Int,ARGS[5:end])...)
-elseif first(ARGS)=="--difference"
-    define_reference()
-    Base.invokelatest(endpoint_gaps,ARGS[2:5]...,parse(Int,ARGS[6]))
-else
-    any(d->basename(d) in ("paired","shifted","restored","corrected"),ARGS[4:end]) && define_reference()
-    Base.invokelatest(storage,ARGS[1:3]...,ARGS[4:end])
+if abspath(PROGRAM_FILE)==@__FILE__
+    if first(ARGS)=="--partitions"
+        partition_storage(ARGS[2:5]...,parse(Int,ARGS[6]))
+    elseif first(ARGS) in ("--window","--isotopes","--refine")
+        @assert length(ARGS) in (4,6)
+        isotopes=first(ARGS)=="--isotopes"
+        isotopes && define_reference()
+        Base.invokelatest(window_storage,ARGS[2:4]...,first(ARGS),parse.(Int,ARGS[5:end])...)
+    elseif first(ARGS)=="--difference"
+        define_reference()
+        Base.invokelatest(endpoint_gaps,ARGS[2:5]...,parse(Int,ARGS[6]))
+    else
+        any(d->basename(d) in ("paired","shifted","restored","corrected"),ARGS[4:end]) && define_reference()
+        Base.invokelatest(storage,ARGS[1:3]...,ARGS[4:end])
+    end
 end

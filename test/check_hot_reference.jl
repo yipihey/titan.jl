@@ -2,7 +2,8 @@
 # Install only the tracer arithmetic, never the shifted EOS.
 include("../scripts/cloud_refined_balance.jl")
 include("isotope_arithmetic.jl")
-using Titan.EnergyLedger: _radiation_pressure_work, eval_eos, state_lyman_cols
+include("observed_energy.jl")
+using Titan.EnergyLedger: eval_eos, state_lyman_cols
 using LinearAlgebra: BLAS
 
 function energy_shift(st,cfg)
@@ -46,10 +47,7 @@ function audit(lit,root,initial,data,out)
             mid,c = load_checkpoint(joinpath(dir,"tr-only-$i.h5"))
             b,d = load_checkpoint(joinpath(dir,"trial-$(706+i).h5"))
             @assert c==d==cfg && _clock(b)==Titan.State.clock_after(_clock(a)...,r.dt_used)
-            pressure(x,y,dt,θ,z) = (;rad_pressure_erg_s=_radiation_pressure_work(x,y,cfg,bc,dt,θ,z,nothing))
-            h2 = (;r.escaped_erg,midpoint=pressure(a,mid,b.dt*GAMMA,0.5,nothing),
-                  endpoint=pressure(mid,b,b.dt*C2,1.,a))
-            book = check_trbdf2_energy(a,mid,b,cfg,bc,b.dt;h2)
+            book = observed_energy(a,mid,b,cfg,bc,r.escaped_erg)
             @assert book.src_net==r.src_net
             if mode=="factored"
                 @assert book.dE_tot==r.dE_tot && book.flux_work==r.flux_work && book.imbalance==r.imbalance

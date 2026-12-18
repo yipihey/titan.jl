@@ -74,10 +74,9 @@ fall below half a spacing.
 
 This is a conditioning diagnostic. It does not establish a hard lower
 bound on the coupled residual. Temperature, composition and density
-also affect the source terms and transport. A useful next comparison
-would retain extra precision in the EOS energy difference for these
-shells and test the accumulated signed error over many steps without
-changing the physical energy reference.
+also affect the source terms and transport. The [four-step energy
+comparison](energy/README.md) tests whether retaining more precision
+in gas energy and isotope transport reduces the accumulated error.
 
 ## Reproduce
 

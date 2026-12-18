@@ -31,7 +31,7 @@ function restore_error_reference()
             "ρk * (eint_z[k] + Main.E0_H*cfg.microphysics.x_primordial/Main.Titan.Constants.M_H)"])
 end
 
-function install_factored()
+function install_factored(extra=Pair{String,String}[])
     change_method(Titan.Trbdf2,"src/solver/StageHistory.jl",
         ("e766f1aa6a2267a5e9f1c07600cb7ca57815c2266527ebf2fdde89a98d57ad9c",
          "2cca552356fee6f669b83715c5f86ca70e42a7e5aa85b659338a67835c1c98c8",
@@ -54,5 +54,6 @@ function install_factored()
          "7e488dfb5af5743429208859c5c1d89c7e7f5e25f86445a7d41f5ae661f24c3e"),
         "@noinline function _residual_core!(",[
         "(dmn[k] * Yn[i, k] - old.dm[k] * old.Y_nuc[i, k]) / dt +\n                              (dmdt[k + 1] * Yf_row[k + 1] - dmdt[k] * Yf_row[k])" =>
-        "Main.conservative_y(dmn[k], Yn[i,k], old.Y_nuc[i,k], dt, Yf_row[k], Yf_row[k+1], dmdt[k], dmdt[k+1], R[off+L.id])"])
+        "Main.conservative_y(dmn[k], Yn[i,k], old.Y_nuc[i,k], dt, Yf_row[k], Yf_row[k+1], dmdt[k], dmdt[k+1], R[off+L.id])",
+        extra...])
 end
