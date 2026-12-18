@@ -202,9 +202,9 @@ bash test/verify_ion_trbdf2.sh "$Y" "$a" "$OUT/recorded"
 bash test/verify_ion_trbdf2.sh "$Y" "$a" "$OUT/fresh" "$IV" "$pin"
 ```
 
-The [archive](trials.tar.gz) contains all stage records and failure
+The [archive](trials.tar.xz) contains all stage records and failure
 logs. SHA-256 is
-`b4245ea80dbd99e0e8162fab0c9fdbac6c08d0de6f07e64b4ce2abcd45c55d0c`.
+`e395e8f8c4a5568c20b43bd161810bd31bf646ba253ee6d28bfef95e1e67fa5e`.
 The [verifier](../../../../test/check_ion_trbdf2.py) checks original
 inventories against native checkpoints, reconstructs each internal
 state, and checks charge, H, D and He sums. Independent reaction sums

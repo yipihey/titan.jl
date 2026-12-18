@@ -1,5 +1,6 @@
 """Pack Titan step archives in chronological order by table, without extraction."""
 import argparse
+import gzip
 import hashlib
 import lzma
 from pathlib import Path, PurePosixPath
@@ -50,7 +51,8 @@ def write_tables(archive, dst):
 def repack(source, target):
     # Seek on disk so only archive headers and hashes grow with the run.
     with tempfile.TemporaryFile() as raw:
-        with lzma.open(source, "rb") as stream:
+        reader = gzip.open if source.suffix == ".gz" else lzma.open
+        with reader(source, "rb") as stream:
             shutil.copyfileobj(stream, raw)
         raw.seek(0)
         with tarfile.open(fileobj=raw, mode="r:") as archive:
@@ -72,7 +74,7 @@ def repack(source, target):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path)
+    parser.add_argument("source", type=Path, help="Existing .tar.xz or .tar.gz file")
     parser.add_argument("target", type=Path, help="New .tar.xz file")
     args = parser.parse_args()
     count = repack(args.source, args.target)

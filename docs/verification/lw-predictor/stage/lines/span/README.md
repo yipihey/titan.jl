@@ -137,10 +137,10 @@ is cumulative traffic and RSS includes Julia compilation.
 Use the [environment and schedule](../../../reproduce.md).
 The pinned LW solver at `436ed0f4` runs the instrumented versions
 of both predictors. For typed transport replay select DIRECTIONS at
-`10d16bfc`. The [continuation archive](pair.tar.gz) contains
+`10d16bfc`. The [continuation archive](pair.tar.xz) contains
 both sets of native checkpoints, all accepted stages, radiation
 predictions, verification logs, signed defects and work counts.
-Its SHA-256 is `13a52a12e9d67f0e06eaf1b15093afd41c591d26207310c7ad4329c7d7e28584`. Use the verification checkout.
+Its SHA-256 is `3cdc7c311fb93f94ad10c2f05d7c194c0500104ad02868808ee4dcdfa6e2a0e8`. Use the verification checkout.
 
 ```bash
 bash test/verify_lw_span.sh "$OUT/recorded"

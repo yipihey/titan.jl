@@ -1028,6 +1028,26 @@ independent physical benchmarks in any validation claim.
 
 Measured results and limitations are in the [verification report](verification/README.md).
 
+### Compress saved verification tables
+
+For a completed trial archive with many repeated tables, use Python
+3.11 or newer and a fresh output path. Both gzip and XZ tar inputs
+are supported.
+
+```sh
+python3 -B scripts/repack_steps.py trials.tar.gz smaller.tar.xz
+tar -xJf smaller.tar.xz -C "$OUT"
+```
+
+The packer groups equal filenames in step order and verifies the
+paths, types, modes, sizes and SHA-256 digests of the contents after
+compression. It needs temporary disk space for the uncompressed tar.
+Keep the smaller copy only if it saves space. Changing the container
+changes the archive checksum. Update links and replay commands and
+compare the analysis tables before replacing an archived copy.
+Live export files and checkpoints have separate version and restart
+checks. Leave them in place.
+
 ### Time refinement from a checkpoint
 
 Use a fresh directory and a physical interval in seconds. The following

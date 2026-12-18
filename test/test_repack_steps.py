@@ -16,8 +16,8 @@ class RepackSteps(unittest.TestCase):
         self.source = Path(directory.name) / "source.tar.xz"
         self.target = self.source.with_name("smaller.tar.xz")
 
-    def write(self, rows):
-        with tarfile.open(self.source, "w:xz") as archive:
+    def write(self, rows, mode="w:xz"):
+        with tarfile.open(self.source, mode) as archive:
             for name, data in rows:
                 member = tarfile.TarInfo(name)
                 if data is None:
@@ -42,6 +42,14 @@ class RepackSteps(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 repack(self.source, path)
         self.assertEqual(self.source.read_bytes(), original)
+
+    def test_gzip_input(self):
+        self.source = self.source.with_suffix(".gz")
+        data = b"step,s\r\n1,-1e-200\r\n"
+        self.write([("candidate/stages.csv",data)], "w:gz")
+        self.assertEqual(repack(self.source, self.target), 1)
+        with tarfile.open(self.target, "r:xz") as archive:
+            self.assertEqual(archive.extractfile("candidate/stages.csv").read(), data)
 
     def test_ambiguous_or_unsafe(self):
         for rows in [[("a", b"x"), ("a", b"y")], [("../a", b"z")]]:

@@ -28,7 +28,7 @@ then
             "$4" "$5" "$6" "$7" "$prior" "$out/d$n" 203 216 "$origin" "$sha" "$n" > "$out/d$n.log"
     done
 else
-    tar -xzf "$s/pair.tar.gz" -C "$out"
+    tar -xJf "$s/pair.tar.xz" -C "$out"
 fi
 results="$out/results"
 python3 -B test/check_lw_line_span.py "$out/parent" "$out" "$results"

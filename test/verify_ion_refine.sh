@@ -11,7 +11,7 @@ d=docs/verification/primordial-cell/stages
 digest=86358a3d24a3cfe2459547fcfd4179abfd99c59182f173cc4486621896907c86
 echo "$digest  $d/refinement/trials.tar.gz" | shasum -a 256 -c -
 mkdir "$out"
-tar -xzf "$d/trials.tar.gz" -C "$out" candidate
+tar -xJf "$d/trials.tar.xz" -C "$out" candidate
 gzip -dc "$d/cells.csv.gz" > "$out/cells.csv"
 tar -xzf "$d/refinement/trials.tar.gz" -C "$out"
 if [[ $# == 3 ]]; then

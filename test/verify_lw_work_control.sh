@@ -34,7 +34,7 @@ then
             "$first" "$last" "$origin" "$sha" 1 "$mode" "$span/d1/steps.csv" > "$out/$name.log"
     done
 else
-    tar -xzf "$d/trials.tar.gz" -C "$out"
+    tar -xJf "$d/trials.tar.xz" -C "$out"
 fi
 results="$out/results"
 python3 -B test/check_lw_work_control.py "$span" "$out" "$results"

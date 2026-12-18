@@ -197,10 +197,10 @@ bash test/verify_lw_work_control.sh "$OUT/rays" "$DIRECTIONS"
 bash test/verify_lw_work_control.sh "$OUT/fresh" "$DIRECTIONS" "$LW" "${inputs[@]}"
 ```
 
-The [trial archive](trials.tar.gz) contains the recorded stages,
+The [trial archive](trials.tar.xz) contains the recorded stages,
 checkpoints, predicted fields, convergence checks, work and
 attempt logs. Its SHA-256 is
-`4878ab70b6c68f4a88b720975126e480c77cf1c14166a251387aa5feffea0087`. The [parent archive](../README.md)
+`6bd23c4e7d42d651fee0c2e41d719d85f3e420b1d9207a9459cf6ada604e9d2b`. The [parent archive](../README.md)
 supplies the restart inputs and reference clocks. The original
 processes ran simultaneously on four single threads. Julia 1.12.6
 issued a warning about the new binding for `work_window`. The

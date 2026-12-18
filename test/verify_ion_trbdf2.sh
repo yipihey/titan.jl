@@ -10,7 +10,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 VECLIB_MAXIMUM
 out=$3
 d=docs/verification/primordial-cell/stages
 mkdir "$out"
-tar -xzf "$d/trials.tar.gz" -C "$out"
+tar -xJf "$d/trials.tar.xz" -C "$out"
 if [[ $# == 5 ]]
 then
     j=(julia --startup-file=no --compiled-modules=existing -t1 -O2 --project="$4")
