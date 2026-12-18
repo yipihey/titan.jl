@@ -6,7 +6,8 @@ interval. Re-evaluating the correction on those same fine snapshots
 after grouping shells in pairs multiplies its magnitude by 3.94.
 That comparison keeps the collapse history and the time quadrature
 fixed. It shows that much of the change comes from representing the
-same cloud on a different mesh.
+same cloud on a different mesh. A [coupled reconstruction trial](density/README.md)
+tests whether changing just the density in the mass flux helps.
 
 [Integrated work](work.csv) · [Work by shell](shells.csv.xz) ·
 [Native digests](native.sha256) · [Moving sonic surface](../README.md)

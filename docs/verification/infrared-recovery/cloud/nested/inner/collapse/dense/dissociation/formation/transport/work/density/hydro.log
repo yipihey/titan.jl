@@ -1,0 +1,88 @@
+┌ Info: polytrope after 100 s
+│   enabled = false
+│   n = 24
+└   rms = 189.98543660659251
+┌ Info: polytrope after 100 s
+│   enabled = false
+│   n = 48
+└   rms = 48.575193800759095
+┌ Info: polytrope after 100 s
+│   enabled = false
+│   n = 96
+└   rms = 12.210038737457783
+┌ Info: polytrope after 100 s
+│   enabled = true
+│   n = 24
+└   rms = 189.98183833103954
+┌ Info: polytrope after 100 s
+│   enabled = true
+│   n = 48
+└   rms = 48.574777188498736
+┌ Info: polytrope after 100 s
+│   enabled = true
+│   n = 96
+└   rms = 12.210005874280661
+┌ Info: closed sphere
+│   enabled = true
+│   velocity = 0.0
+│   steps = 20
+│   report.rel_imbalance = 6.263646050751097e-17
+└   max_u = 7.195626236581354e-10
+┌ Info: closed sphere
+│   enabled = false
+│   velocity = -100000.0
+│   steps = 1
+│   report.rel_imbalance = 1.425495160456079e-7
+└   max_u = 99778.8140762369
+┌ Info: closed sphere
+│   enabled = true
+│   velocity = -100000.0
+│   steps = 1
+│   report.rel_imbalance = 9.987305178689122e-18
+└   max_u = 99778.8105858358
+┌ Info: closed sphere
+│   enabled = false
+│   velocity = 100000.0
+│   steps = 1
+│   report.rel_imbalance = 3.5697630320943254e-7
+└   max_u = 99777.50285869777
+┌ Info: closed sphere
+│   enabled = true
+│   velocity = 100000.0
+│   steps = 1
+│   report.rel_imbalance = 1.491613852089848e-17
+└   max_u = 99777.49805832296
+┌ Info: Binding work
+│   velocity = -100000.0
+│   backward = false
+└   report.rel_imbalance = 7.99596274233954e-17
+┌ Info: Binding work
+│   velocity = -100000.0
+│   backward = true
+└   report.rel_imbalance = 3.462398660435853e-17
+┌ Info: Binding work
+│   velocity = 0.0
+│   backward = false
+└   report.rel_imbalance = 6.263646050751098e-17
+┌ Info: Binding work
+│   velocity = 0.0
+│   backward = true
+└   report.rel_imbalance = 6.263646050751098e-17
+┌ Info: Binding work
+│   velocity = 100000.0
+│   backward = false
+└   report.rel_imbalance = 4.8027168128077524e-17
+┌ Info: Binding work
+│   velocity = 100000.0
+│   backward = true
+└   report.rel_imbalance = 1.6038849689809847e-16
+┌ Info: gravity Jacobian
+└   c = (max_rel_err = 1.0797542274023865e-8, worst_eq = 4, worst_block = 2, per_eq_max = [8.403133489685922e-10, 8.325862287855583e-10, 2.7328321048278738e-9, 1.0797542274023865e-8, 5.098788962493161e-10], ad_repeat_err = 0.0, two_dec_err = 5.1055436190426946e-8, plateau_ok = true, row_err = [0.0, 0.0, 0.0, 4.6712897721767996e-11, 2.3057055507311558e-10, 3.6362398356641964e-13, 3.285351357521005e-11, 2.0804691454756034e-12, 1.0797542274023865e-8, 7.727121372168315e-11  …  1.8481742926098416e-11, 8.379340998850276e-12, 2.4178414993334036e-11, 4.6943088181752474e-11, 7.928813019613787e-11, 0.0, 1.8740544229076065e-12, 0.0, 0.0, 0.0])
+┌ Info: Noh 5b (T0 = 0.1 K, n = 100)
+│   rsh_over_rs = 1.0076832707138659
+│   med_d = 0.9996876207653751
+└   med_T = 1.1295821203533594
+Test Summary:                  | Pass  Total  Time
+Eulerian potential derivatives |   28     28  4.7s
+Test Summary:         | Pass  Total   Time
+Eulerian gravity work |  188    188  47.8s

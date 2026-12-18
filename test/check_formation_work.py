@@ -36,7 +36,7 @@ def kinetic_flux(velocities,i,rate):
     return rate*(velocities[donor+1]-velocities[donor])**2/8
 
 
-def gravity_work(cells,halo,count,stride=1):
+def gravity_work(cells,halo,count,stride=1,*,reconstruct=face_density):
     """Keep nodal masses and speeds at common faces when grouping fine cells."""
     if (count+2)*stride>len(cells):
         raise ValueError("Missing donor stencil")
@@ -57,7 +57,7 @@ def gravity_work(cells,halo,count,stride=1):
     for k in range(1,count+1):
         lo,x,hi=r[k-1:k+2]
         dual=(dm[k-1]+dm[k])/2
-        rate=4*pi*x*x*u[k]*face_density(d,centres,r,u[k],k)
+        rate=4*pi*x*x*u[k]*reconstruct(d,centres,r,u[k],k)
         gravity=G*(m[k]+4*pi/3*h*x**3)/(x*x)
         # Difference the halo potential analytically to remove the additive constant.
         left=G*m[k-1]/lo if lo else 0.
