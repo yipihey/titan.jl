@@ -60,6 +60,14 @@ def report(data,out,*,polish=False,retry=None,fine=False):
         upgraded = case/"exchange"/"initial.h5"
         verify_same_start(checkpoint(root,anchor),upgraded,compensated_exchange=True)
         verify_same_start(upgraded,start,compensated_density=True)
+    levels = (1,2,4,8,16) if fine else (1,2,4) if polish else (1,2,4,8)
+    folders = {n:(data/f"fine-{n}" if fine and n>4 else trial_dir)/str(n) for n in levels}
+    grid_report(root,window,start,folders,out,base_dir=base_dir if polish else None,retry=retry)
+
+
+def grid_report(root,window,start,folders,out,*,base_dir=None,retry=None):
+    """Compare consecutive factor-of-two grids at their shared two-part clocks."""
+    anchor = window[2]
     prev,original,dt = interval(root,window)
     config,epoch,initial = read(start,precise=True)
     solver = checkpoint_config(config)["solver"]
@@ -67,15 +75,14 @@ def report(data,out,*,polish=False,retry=None,fine=False):
     out.mkdir()
     work,budgets,doses,faces,gaps = [],[],[],[],[]
     previous = {}
-    levels = (1,2,4,8,16) if fine else (1,2,4) if polish else (1,2,4,8)
-    for n in levels:
+    for m,(n,folder) in enumerate(folders.items()):
+        check(n==2**m,"Missing grid level")
         grid = [clock_after(epoch,dt*(i/n)) for i in range(1,n+1)]
         name = str(n)
-        folder = (data/f"fine-{n}" if fine and n>4 else trial_dir)/name
         steps,end = trajectory(root,folder,anchor,prev,original,targets=grid,anchor=start)
         stats = summary(name,steps)
         del stats["wall_s"]
-        if polish:
+        if base_dir is not None:
             check_calls(folder,solver,steps,stats)
             # The two later retries have direct reference runs only
             # at one and two steps. Quarters refine the corrected pair.

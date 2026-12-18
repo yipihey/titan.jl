@@ -4,7 +4,7 @@ include("verified_cloud.jl")
 using Titan.Constants: C_LIGHT
 using Titan.Residuals: idx_F, vefq, _ir_coefficients!
 
-function ir_forces(st,old,cfg,bc,L,dt,θ,faces;moment_comparison=false)
+function ir_forces(st,old,cfg,bc,L,dt,θ,faces;moment_comparison=false,observe_rays=nothing)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
     χ,emit = similar(st.rho),similar(st.rho)
@@ -12,6 +12,7 @@ function ir_forces(st,old,cfg,bc,L,dt,θ,faces;moment_comparison=false)
     history = similar(st.ir_history)
     Titan.TimeRays.endpoint!(history,old.ir,sink[:ir_trial],θ)
     history == st.ir_history || error("Angular history did not reproduce")
+    isnothing(observe_rays) || observe_rays(sink,χ,emit)
     if moment_comparison
         cfg.mesh.mode==:eulerian && w.uθ==w.ur && bc.rad_outer==:cmb || error("Need fixed CMB sphere")
         T = bc.T_rad_outer>=0 ? bc.T_rad_outer : cfg.radiation.t_cmb
