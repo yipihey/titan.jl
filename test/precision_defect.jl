@@ -16,12 +16,17 @@ include("../scripts/cloud_gas_rows.jl")
 using LinearAlgebra: BLAS
 using Titan.Residuals: idx_E
 const events=NamedTuple[]
+const atomic_slope=first(ARGS)=="--atomic-slope"
+if atomic_slope
+    popfirst!(ARGS)
+    include("atomic_slope.jl")
+end
 const probe_low=first(ARGS)=="--remainders"
 const probe_material=first(ARGS)=="--components"
 const probe_exchange=probe_material || first(ARGS)=="--exchange"
 if probe_low || probe_exchange
     popfirst!(ARGS)
-    @assert first(ARGS)=="--closure"
+    @assert first(ARGS)=="--closure" || (first(ARGS)=="--native" && probe_exchange)
     include(probe_low ? "remainder_solve.jl" : "accepted_exchange.jl")
 end
 
@@ -149,14 +154,23 @@ if first(ARGS) in chord_modes
     Base.invokelatest(compare,ARGS[1:3]...,1396,ARGS[4:end]...;finish=1397,chords=(bins,shape,reuse,interface))
     exit()
 end
-if first(ARGS)=="--closure"
+if first(ARGS)=="--native"
+    @assert probe_exchange && !atomic_slope
+    popfirst!(ARGS)
+    install_stage_probe("Main.capture_exchange(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)")
+elseif first(ARGS)=="--closure"
     # Isolate the earlier correction from unrelated changes on its branch.
     popfirst!(ARGS)
     path=abspath(popfirst!(ARGS))
     @assert Experiment.digest(joinpath(pkgdir(Titan),"src/solver/ThermalClosure.jl"))==
         "c76f263f433caaa444891b3e95f785dc12573d49e8ba7ceb09fabd251ce02ca6"
     @assert Experiment.digest(path)==second_pass_hash
-    Base.include(Titan.Trbdf2,path)
+    if atomic_slope
+        @assert first(ARGS) in ("--partition","--adaptive")
+        install_atomic_diagonal(path)
+    else
+        Base.include(Titan.Trbdf2,path)
+    end
     probe_low && install_stage_probe("sink,status = Main.low_solve(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)")
     probe_exchange && install_stage_probe("Main.capture_exchange(st,coupled,nk,cfg,bc,L,dt,θ,sink,status)")
     first(ARGS)=="--observe" && (popfirst!(ARGS); observe_passes(path))

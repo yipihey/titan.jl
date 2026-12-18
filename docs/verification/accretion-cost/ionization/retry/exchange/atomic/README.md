@@ -1,5 +1,8 @@
 # Why does the group 2 line term jump on a small energy correction?
 
+The [coupled solver experiment](solver/README.md) tests the direct
+atomic slope on three schedules without changing the line powers.
+
 At shell 18 of the [second-correction replay](../README.md) hydrogen
 n = 3 → 2 lines account for 83% of the intermediate jump and 74% of
 the endpoint jump. Both stages change the represented group energy by
