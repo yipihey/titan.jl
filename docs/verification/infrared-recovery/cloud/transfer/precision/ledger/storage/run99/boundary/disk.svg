@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 435" role="img" font-family="system-ui,sans-serif">
+<title>Run 99 at step 1185. Half the excess falls inside 124 to 160 AU in projection.</title>
+<rect width="100%" height="100%" rx="12" fill="white"/>
+<text x="27" y="33" text-anchor="start" font-size="23" fill="#172f49" font-weight="650">Where the escaping infrared light appears</text>
+<text x="27" y="58" text-anchor="start" font-size="15" fill="#172f49" font-weight="400">Run 99   ·   Step 1185   ·   Group 1   ·   Fixed cloud frame</text>
+<path d="M70.00 336.00 L702.00 336.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="60" y="341.0" text-anchor="end" font-size="14" fill="#172f49" font-weight="400">0%</text>
+<path d="M70.00 281.50 L702.00 281.50" stroke="#dbe4ee" stroke-width="1"/>
+<text x="60" y="286.5" text-anchor="end" font-size="14" fill="#172f49" font-weight="400">25%</text>
+<path d="M70.00 227.00 L702.00 227.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="60" y="232.0" text-anchor="end" font-size="14" fill="#172f49" font-weight="400">50%</text>
+<path d="M70.00 172.50 L702.00 172.50" stroke="#dbe4ee" stroke-width="1"/>
+<text x="60" y="177.5" text-anchor="end" font-size="14" fill="#172f49" font-weight="400">75%</text>
+<path d="M70.00 118.00 L702.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="60" y="122.99999999999997" text-anchor="end" font-size="14" fill="#172f49" font-weight="400">100%</text>
+<path d="M70.00 336.00 L70.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="70.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">0.1</text>
+<path d="M148.00 336.00 L148.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="148.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">1</text>
+<path d="M226.00 336.00 L226.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="226.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">10</text>
+<path d="M304.00 336.00 L304.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="304.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">100</text>
+<path d="M382.00 336.00 L382.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="382.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">1k</text>
+<path d="M460.00 336.00 L460.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="460.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">10k</text>
+<path d="M538.00 336.00 L538.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="538.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">100k</text>
+<path d="M616.00 336.00 L616.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="616.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">1M</text>
+<path d="M694.00 336.00 L694.00 118.00" stroke="#dbe4ee" stroke-width="1"/>
+<text x="694.0" y="358" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">10M</text>
+<path d="M60.00 87.00 L90.00 87.00" stroke="#006e78" stroke-width="3"/>
+<text x="99" y="92" text-anchor="start" font-size="14" fill="#006e78" font-weight="600">Outgoing intensity above CMB (% of CMB)</text>
+<circle cx="404" cy="87" r="4" fill="#ae4518"/>
+<text x="416" y="92" text-anchor="start" font-size="14" fill="#ae4518" font-weight="600">Enclosed share of net IR flux</text>
+<path d="M70.00 193.13 L74.84 193.13" stroke="#006e78" stroke-width="3"/>
+<circle cx="74.84" cy="336.00" r="3.4" fill="#ae4518"><title>Inside 0.1154 AU · 9.3006e-05%</title></circle>
+<path d="M74.84 193.13 L83.60 193.13" stroke="#006e78" stroke-width="3"/>
+<circle cx="83.60" cy="336.00" r="3.4" fill="#ae4518"><title>Inside 0.1494 AU · 0.00015593%</title></circle>
+<path d="M83.60 193.13 L92.35 193.13" stroke="#006e78" stroke-width="3"/>
+<circle cx="92.35" cy="336.00" r="3.4" fill="#ae4518"><title>Inside 0.1934 AU · 0.00026143%</title></circle>
+<path d="M92.35 193.13 L101.10 193.13" stroke="#006e78" stroke-width="3"/>
+<circle cx="101.10" cy="336.00" r="3.4" fill="#ae4518"><title>Inside 0.2505 AU · 0.0004383%</title></circle>
+<path d="M101.10 193.13 L109.85 193.13" stroke="#006e78" stroke-width="3"/>
+<circle cx="109.85" cy="336.00" r="3.4" fill="#ae4518"><title>Inside 0.3243 AU · 0.00073484%</title></circle>
+<path d="M109.85 193.13 L118.61 193.13" stroke="#006e78" stroke-width="3"/>
+<circle cx="118.61" cy="336.00" r="3.4" fill="#ae4518"><title>Inside 0.4199 AU · 0.001232%</title></circle>
+<path d="M118.61 193.14 L127.36 193.14" stroke="#006e78" stroke-width="3"/>
+<circle cx="127.36" cy="336.00" r="3.4" fill="#ae4518"><title>Inside 0.5437 AU · 0.0020655%</title></circle>
+<path d="M127.36 193.14 L136.11 193.14" stroke="#006e78" stroke-width="3"/>
+<circle cx="136.11" cy="335.99" r="3.4" fill="#ae4518"><title>Inside 0.704 AU · 0.0034629%</title></circle>
+<path d="M136.11 193.15 L144.86 193.15" stroke="#006e78" stroke-width="3"/>
+<circle cx="144.86" cy="335.99" r="3.4" fill="#ae4518"><title>Inside 0.9116 AU · 0.0058056%</title></circle>
+<path d="M144.86 193.16 L153.62 193.16" stroke="#006e78" stroke-width="3"/>
+<circle cx="153.62" cy="335.98" r="3.4" fill="#ae4518"><title>Inside 1.18 AU · 0.009733%</title></circle>
+<path d="M153.62 193.18 L162.37 193.18" stroke="#006e78" stroke-width="3"/>
+<circle cx="162.37" cy="335.96" r="3.4" fill="#ae4518"><title>Inside 1.528 AU · 0.016317%</title></circle>
+<path d="M162.37 193.22 L171.12 193.22" stroke="#006e78" stroke-width="3"/>
+<circle cx="171.12" cy="335.94" r="3.4" fill="#ae4518"><title>Inside 1.979 AU · 0.027352%</title></circle>
+<path d="M171.12 193.28 L179.87 193.28" stroke="#006e78" stroke-width="3"/>
+<circle cx="179.87" cy="335.90" r="3.4" fill="#ae4518"><title>Inside 2.562 AU · 0.045845%</title></circle>
+<path d="M179.87 193.37 L188.63 193.37" stroke="#006e78" stroke-width="3"/>
+<circle cx="188.63" cy="335.83" r="3.4" fill="#ae4518"><title>Inside 3.318 AU · 0.076829%</title></circle>
+<path d="M188.63 193.54 L197.38 193.54" stroke="#006e78" stroke-width="3"/>
+<circle cx="197.38" cy="335.72" r="3.4" fill="#ae4518"><title>Inside 4.296 AU · 0.12872%</title></circle>
+<path d="M197.38 193.81 L206.13 193.81" stroke="#006e78" stroke-width="3"/>
+<circle cx="206.13" cy="335.53" r="3.4" fill="#ae4518"><title>Inside 5.562 AU · 0.21554%</title></circle>
+<path d="M206.13 194.27 L214.88 194.27" stroke="#006e78" stroke-width="3"/>
+<circle cx="214.88" cy="335.21" r="3.4" fill="#ae4518"><title>Inside 7.202 AU · 0.36064%</title></circle>
+<path d="M214.88 195.03 L223.64 195.03" stroke="#006e78" stroke-width="3"/>
+<circle cx="223.64" cy="334.69" r="3.4" fill="#ae4518"><title>Inside 9.326 AU · 0.6026%</title></circle>
+<path d="M223.64 196.29 L232.39 196.29" stroke="#006e78" stroke-width="3"/>
+<circle cx="232.39" cy="333.81" r="3.4" fill="#ae4518"><title>Inside 12.08 AU · 1.0046%</title></circle>
+<path d="M232.39 198.35 L241.14 198.35" stroke="#006e78" stroke-width="3"/>
+<circle cx="241.14" cy="332.36" r="3.4" fill="#ae4518"><title>Inside 15.64 AU · 1.6688%</title></circle>
+<path d="M241.14 201.65 L249.89 201.65" stroke="#006e78" stroke-width="3"/>
+<circle cx="249.89" cy="329.99" r="3.4" fill="#ae4518"><title>Inside 20.24 AU · 2.7556%</title></circle>
+<path d="M249.89 206.84 L258.64 206.84" stroke="#006e78" stroke-width="3"/>
+<circle cx="258.64" cy="326.17" r="3.4" fill="#ae4518"><title>Inside 26.21 AU · 4.5072%</title></circle>
+<path d="M258.64 214.71 L267.40 214.71" stroke="#006e78" stroke-width="3"/>
+<circle cx="267.40" cy="320.16" r="3.4" fill="#ae4518"><title>Inside 33.94 AU · 7.2649%</title></circle>
+<path d="M267.40 226.08 L276.15 226.08" stroke="#006e78" stroke-width="3"/>
+<circle cx="276.15" cy="311.03" r="3.4" fill="#ae4518"><title>Inside 43.95 AU · 11.455%</title></circle>
+<path d="M276.15 241.35 L284.90 241.35" stroke="#006e78" stroke-width="3"/>
+<circle cx="284.90" cy="297.84" r="3.4" fill="#ae4518"><title>Inside 56.91 AU · 17.504%</title></circle>
+<path d="M284.90 260.06 L293.65 260.06" stroke="#006e78" stroke-width="3"/>
+<circle cx="293.65" cy="280.10" r="3.4" fill="#ae4518"><title>Inside 73.68 AU · 25.642%</title></circle>
+<path d="M293.65 280.43 L302.41 280.43" stroke="#006e78" stroke-width="3"/>
+<circle cx="302.41" cy="258.34" r="3.4" fill="#ae4518"><title>Inside 95.41 AU · 35.625%</title></circle>
+<path d="M302.41 299.71 L311.16 299.71" stroke="#006e78" stroke-width="3"/>
+<circle cx="311.16" cy="234.51" r="3.4" fill="#ae4518"><title>Inside 123.5 AU · 46.556%</title></circle>
+<path d="M311.16 315.21 L319.91 315.21" stroke="#006e78" stroke-width="3"/>
+<circle cx="319.91" cy="211.63" r="3.4" fill="#ae4518"><title>Inside 160 AU · 57.052%</title></circle>
+<path d="M319.91 325.62 L328.66 325.62" stroke="#006e78" stroke-width="3"/>
+<circle cx="328.66" cy="192.47" r="3.4" fill="#ae4518"><title>Inside 207.1 AU · 65.837%</title></circle>
+<path d="M328.66 331.39 L337.42 331.39" stroke="#006e78" stroke-width="3"/>
+<circle cx="337.42" cy="178.22" r="3.4" fill="#ae4518"><title>Inside 268.2 AU · 72.376%</title></circle>
+<path d="M337.42 334.07 L346.17 334.07" stroke="#006e78" stroke-width="3"/>
+<circle cx="346.17" cy="168.20" r="3.4" fill="#ae4518"><title>Inside 347.2 AU · 76.971%</title></circle>
+<path d="M346.17 335.17 L354.92 335.17" stroke="#006e78" stroke-width="3"/>
+<circle cx="354.92" cy="161.01" r="3.4" fill="#ae4518"><title>Inside 449.6 AU · 80.269%</title></circle>
+<path d="M354.92 335.62 L363.67 335.62" stroke="#006e78" stroke-width="3"/>
+<circle cx="363.67" cy="155.49" r="3.4" fill="#ae4518"><title>Inside 582.2 AU · 82.804%</title></circle>
+<path d="M363.67 335.81 L372.43 335.81" stroke="#006e78" stroke-width="3"/>
+<circle cx="372.43" cy="150.94" r="3.4" fill="#ae4518"><title>Inside 753.8 AU · 84.89%</title></circle>
+<path d="M372.43 335.90 L381.18 335.90" stroke="#006e78" stroke-width="3"/>
+<circle cx="381.18" cy="146.99" r="3.4" fill="#ae4518"><title>Inside 976.1 AU · 86.703%</title></circle>
+<path d="M381.18 335.95 L389.93 335.95" stroke="#006e78" stroke-width="3"/>
+<circle cx="389.93" cy="143.42" r="3.4" fill="#ae4518"><title>Inside 1264 AU · 88.342%</title></circle>
+<path d="M389.93 335.97 L398.68 335.97" stroke="#006e78" stroke-width="3"/>
+<circle cx="398.68" cy="140.16" r="3.4" fill="#ae4518"><title>Inside 1636 AU · 89.833%</title></circle>
+<path d="M398.68 335.98 L407.44 335.98" stroke="#006e78" stroke-width="3"/>
+<circle cx="407.44" cy="137.21" r="3.4" fill="#ae4518"><title>Inside 2119 AU · 91.187%</title></circle>
+<path d="M407.44 335.99 L416.19 335.99" stroke="#006e78" stroke-width="3"/>
+<circle cx="416.19" cy="134.57" r="3.4" fill="#ae4518"><title>Inside 2744 AU · 92.401%</title></circle>
+<path d="M416.19 336.00 L424.94 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="424.94" cy="132.24" r="3.4" fill="#ae4518"><title>Inside 3552 AU · 93.468%</title></circle>
+<path d="M424.94 336.00 L433.69 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="433.69" cy="130.24" r="3.4" fill="#ae4518"><title>Inside 4600 AU · 94.387%</title></circle>
+<path d="M433.69 336.00 L442.45 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="442.45" cy="128.54" r="3.4" fill="#ae4518"><title>Inside 5956 AU · 95.165%</title></circle>
+<path d="M442.45 336.00 L451.20 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="451.20" cy="127.13" r="3.4" fill="#ae4518"><title>Inside 7712 AU · 95.812%</title></circle>
+<path d="M451.20 336.00 L459.95 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="459.95" cy="125.96" r="3.4" fill="#ae4518"><title>Inside 9986 AU · 96.349%</title></circle>
+<path d="M459.95 336.00 L468.70 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="468.70" cy="124.98" r="3.4" fill="#ae4518"><title>Inside 1.293e+04 AU · 96.796%</title></circle>
+<path d="M468.70 336.00 L477.46 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="477.46" cy="124.15" r="3.4" fill="#ae4518"><title>Inside 1.674e+04 AU · 97.179%</title></circle>
+<path d="M477.46 336.00 L486.21 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="486.21" cy="123.40" r="3.4" fill="#ae4518"><title>Inside 2.168e+04 AU · 97.525%</title></circle>
+<path d="M486.21 336.00 L494.96 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="494.96" cy="122.67" r="3.4" fill="#ae4518"><title>Inside 2.807e+04 AU · 97.86%</title></circle>
+<path d="M494.96 336.00 L503.71 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="503.71" cy="121.91" r="3.4" fill="#ae4518"><title>Inside 3.634e+04 AU · 98.207%</title></circle>
+<path d="M503.71 336.00 L512.47 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="512.47" cy="121.12" r="3.4" fill="#ae4518"><title>Inside 4.706e+04 AU · 98.569%</title></circle>
+<path d="M512.47 336.00 L521.22 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="521.22" cy="120.35" r="3.4" fill="#ae4518"><title>Inside 6.093e+04 AU · 98.92%</title></circle>
+<path d="M521.22 336.00 L529.97 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="529.97" cy="119.69" r="3.4" fill="#ae4518"><title>Inside 7.89e+04 AU · 99.223%</title></circle>
+<path d="M529.97 336.00 L538.72 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="538.72" cy="119.17" r="3.4" fill="#ae4518"><title>Inside 1.022e+05 AU · 99.461%</title></circle>
+<path d="M538.72 336.00 L547.48 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="547.48" cy="118.79" r="3.4" fill="#ae4518"><title>Inside 1.323e+05 AU · 99.636%</title></circle>
+<path d="M547.48 336.00 L556.23 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="556.23" cy="118.53" r="3.4" fill="#ae4518"><title>Inside 1.713e+05 AU · 99.758%</title></circle>
+<path d="M556.23 336.00 L564.98 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="564.98" cy="118.35" r="3.4" fill="#ae4518"><title>Inside 2.218e+05 AU · 99.841%</title></circle>
+<path d="M564.98 336.00 L573.73 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="573.73" cy="118.23" r="3.4" fill="#ae4518"><title>Inside 2.872e+05 AU · 99.896%</title></circle>
+<path d="M573.73 336.00 L582.49 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="582.49" cy="118.15" r="3.4" fill="#ae4518"><title>Inside 3.718e+05 AU · 99.932%</title></circle>
+<path d="M582.49 336.00 L591.24 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="591.24" cy="118.10" r="3.4" fill="#ae4518"><title>Inside 4.814e+05 AU · 99.955%</title></circle>
+<path d="M591.24 336.00 L599.99 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="599.99" cy="118.07" r="3.4" fill="#ae4518"><title>Inside 6.234e+05 AU · 99.969%</title></circle>
+<path d="M599.99 336.00 L608.74 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="608.74" cy="118.05" r="3.4" fill="#ae4518"><title>Inside 8.072e+05 AU · 99.978%</title></circle>
+<path d="M608.74 336.00 L617.49 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="617.49" cy="118.03" r="3.4" fill="#ae4518"><title>Inside 1.045e+06 AU · 99.984%</title></circle>
+<path d="M617.49 336.00 L626.25 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="626.25" cy="118.02" r="3.4" fill="#ae4518"><title>Inside 1.353e+06 AU · 99.989%</title></circle>
+<path d="M626.25 336.00 L635.00 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="635.00" cy="118.02" r="3.4" fill="#ae4518"><title>Inside 1.752e+06 AU · 99.993%</title></circle>
+<path d="M635.00 336.00 L643.75 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="643.75" cy="118.01" r="3.4" fill="#ae4518"><title>Inside 2.269e+06 AU · 99.995%</title></circle>
+<path d="M643.75 336.00 L652.50 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="652.50" cy="118.01" r="3.4" fill="#ae4518"><title>Inside 2.938e+06 AU · 99.997%</title></circle>
+<path d="M652.50 336.00 L661.26 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="661.26" cy="118.00" r="3.4" fill="#ae4518"><title>Inside 3.804e+06 AU · 99.998%</title></circle>
+<path d="M661.26 336.00 L670.01 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="670.01" cy="118.00" r="3.4" fill="#ae4518"><title>Inside 4.925e+06 AU · 99.999%</title></circle>
+<path d="M670.01 336.00 L678.76 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="678.76" cy="118.00" r="3.4" fill="#ae4518"><title>Inside 6.377e+06 AU · 99.999%</title></circle>
+<path d="M678.76 336.00 L687.51 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="687.51" cy="118.00" r="3.4" fill="#ae4518"><title>Inside 8.258e+06 AU · 100%</title></circle>
+<path d="M687.51 336.00 L696.27 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="696.27" cy="118.00" r="3.4" fill="#ae4518"><title>Inside 1.069e+07 AU · 100%</title></circle>
+<path d="M696.27 336.00 L705.02 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="705.02" cy="118.00" r="3.4" fill="#ae4518"><title>Inside 1.384e+07 AU · 100%</title></circle>
+<path d="M705.02 336.00 L713.77 336.00" stroke="#006e78" stroke-width="3"/>
+<circle cx="713.77" cy="118.00" r="3.4" fill="#ae4518"><title>Inside 1.793e+07 AU · 100%</title></circle>
+<text x="453" y="224" text-anchor="start" font-size="15" fill="#ae4518" font-weight="650">Half of the excess</text>
+<text x="453" y="245" text-anchor="start" font-size="15" fill="#ae4518" font-weight="400">inside 124–160 AU</text>
+<path d="M322.88 227.00 L445.00 227.00" stroke="#ae4518" stroke-width="1.3"/>
+<text x="385" y="387" text-anchor="middle" font-size="16" fill="#172f49" font-weight="600">Projected radius in AU (log scale)</text>
+<text x="385" y="415" text-anchor="middle" font-size="14" fill="#172f49" font-weight="400">Bars show individual annuli. Dots include all smaller radii down to zero.</text>
+</svg>
