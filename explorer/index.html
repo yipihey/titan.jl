@@ -350,7 +350,8 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="grid" id="profiles_struct"></div></section>
   <section id="sec_mg"><div class="sechead"><h2>Multigroup radiation</h2><div class="key leg" id="mgkey"></div></div>
     <div class="grid" id="profiles_mg"></div>
-    <p class="note">Groups 1–6 in fixed colours (the frequency bands are named in the legend). L<sub>g</sub> is the group's radiative luminosity (negative = inward, drawn dotted); T<sub>rad,g</sub> is the temperature of the full-spectrum blackbody with the group's energy density; τ<sub>g</sub> is accumulated inwards from the outer mesh boundary with the group's total extinction.</p></section>
+    <p class="note">L<sub>g</sub> averages 4πr²F<sub>g</sub> over the two shell faces. F<sub>g</sub> is measured in the gas frame. Dotted lines indicate inward flux. Gas falling through an isotropic CMB sees outward flux even when the net power crossing a fixed sphere is zero. Measuring escape requires the frame correction and the actual boundary flux.</p>
+    <p class="note">The legend gives the frequency bands. T<sub>rad,g</sub> is the temperature of a full-spectrum blackbody with the group's energy density. τ<sub>g</sub> accumulates total extinction inward from the outer mesh boundary.</p></section>
   <section id="sec_cv"><div class="sechead"><h2>Convection and conduction</h2></div><div class="grid" id="profiles_cv"></div></section>
 
   <section id="sec_track">
@@ -511,7 +512,7 @@ const PANELS = [
     c: [["face_dlnrho", "Δln ρ", false, false, "--run-a"], ["face_dlnT", "Δln T", false, false, "--run-b"],
         ["face_dlnrhoT", "Δln(ρT)", false, false, "--c3"]],
     none: "Equal stored shell values give zero contrast. The outer boundary has no neighbor." },
-  { s: "struct", t: "Radiative luminosity |L| (L☉)", c: [["L"]], log: true, abs: true },
+  { s: "struct", t: "Gas-frame radiative luminosity |L| (L☉)", c: [["L"]], log: true, abs: true },
   { s: "struct", t: "Species: ionised, molecular and H⁻ fractions", c: [["xHp", "H⁺/H", false, false, "--run-a"], ["xH2", "2n(H₂)/n_H,tot", false, false, "--run-b"], ["logxHm", "H⁻/H", false, true, "--c3"],
       ["xHep", "He⁺/He", false, false, "--c4"], ["xHepp", "He⁺⁺/He", false, false, "--c5"], ["xDp", "D⁺/D", false, false, "--c6"], ["xHD", "HD/D", false, false, "--c7"]],
     log: true, cur: true, span: 14, floor: -30, leg: true, none: "No species abundance above 1e-30 in the range shown." },
@@ -560,7 +561,7 @@ const PANELS = [
     none: "No nonzero errors on fully thin interior faces at this time." },
   { s: "mg", t: "Lyman–Werner · |flux + bath| / (c Eₘₐₓ)", face: true, log: true, ref: 1,
     c: [["lw_flux_ratio"]], none: "No positive ratios on fully thin interior faces at this time." },
-  grp("L", "Group luminosity |L_g| (L☉)", { s: "mg", log: true, abs: true }),
+  grp("L", "Gas-frame group luminosity |L_g| (L☉)", { s: "mg", log: true, abs: true }),
   { s: "mg", grp: "logTrad", t: "Group radiation temperature T_rad,g and gas T (K)", log: true, leg: true,
     c: GC.map((c,g) => ["logTrad_" + (g + 1), "g" + (g + 1), false, true, c]).concat([["logT", "gas T", 3, true, "--fg"]]), need: GC.map((_,g) => "logTrad_" + (g+1)) },
   grp("f", "Eddington factor f_g = P_g / E_g", { s: "mg", ref: 1 / 3, fix: [0.3, 1.02] }),
