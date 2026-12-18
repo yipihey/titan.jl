@@ -12,7 +12,7 @@ from compare_projection_window import records, save, summary
 from refinement_cost import stamp
 
 
-def measure_trials(root,trial,target,cases,driver,*,solver=None):
+def measure_trials(root,trial,target,cases,driver,*,solver=None,subdivisions=(1,2,4)):
     """Compare each branch with coarser time grids and earlier cases.
 
     The first case must reproduce the managed checkpoint exactly.
@@ -29,7 +29,7 @@ def measure_trials(root,trial,target,cases,driver,*,solver=None):
         if solver is not None:
             expected["solver"] = solver
         assert tomllib.loads((folder/"branch.toml").read_text())==expected
-        for parts in (1,2,4):
+        for parts in subdivisions:
             # Julia constructs each target from the initial time. The
             # rounded 3/4 offset can move the last two durations by one ulp.
             offsets = [dt*(j/parts) for j in range(parts+1)]

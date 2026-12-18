@@ -90,9 +90,10 @@ Two offline diagnostics separate rates and abundances.
   relative to the native stationary solution. The saved-state columns
   compare the actual trajectory with that same stationary solution.
 
-No rates were changed. The sensitivity of pressure, cooling and collapse
-time to a thermodynamically consistent HD network still requires a
-coupled comparison.
+The live rates remain unchanged. A [coupled replay of step 440](response/README.md)
+measures the pressure and acceleration response to closing the neutral
+cycle at the existing exchange ratio. The effect of a thermodynamically
+consistent network over the full collapse remains open.
 
 ## Work and verification
 
