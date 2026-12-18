@@ -1,5 +1,9 @@
 # Is the microwave background driving the retries?
 
+The [later surface and core checks](../../../../../../../../late/deuterium/transport/solver/arithmetic/energy/README.md)
+repeat the flux comparison through step 1502 and reconstruct the
+energy transported between the central shells at step 1496.
+
 The [later 34-iteration step](step1397/README.md) separates the H₂
 timestep error from the repeated interior gas energy checks.
 The [step 1495 retry and eight-step comparison](step1495/README.md)

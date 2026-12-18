@@ -152,10 +152,10 @@ No monotone convergence is established. Even the largest normalized
 error recorded over the 64 steps is below 0.009. Small local
 curvature can coexist with a large change of trajectory.
 
-In contrast, the endpoint temperature of shell 29 ranges over
-only 0.037 K. The next diagnostic should separate pressure work,
-radiation exchange, turbulent transport and advection in the inner
-shells at the onset of the divergence. This historical calculation
+The endpoint temperature of shell 29 ranges over only 0.037 K.
+The [stage energy comparison](energy/README.md) separates pressure
+work, radiation, turbulent transport and advection in the inner
+shells and measures flow reversals. This historical calculation
 does not establish the behaviour of a regular grid starting at zero.
 
 ## Reproduce the comparison
