@@ -3,7 +3,7 @@
 # warms the code and transient caches. --trial benchmarks another revision
 # without sampling and saves each result in a new isolated directory.
 # --timing disables sampling while retaining exact checkpoint comparisons.
-using Titan, Profile
+using Titan, Profile, Libdl
 using Titan.Trbdf2: H2Coupling, advance_step!
 include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
 include("replay_tables.jl")
@@ -11,6 +11,18 @@ include("verified_cloud.jl")
 
 function profile_step!(st,nk,cfg,bc,L,lines,target)
     advance_step!(st,nk,cfg,bc,L;lines,target)
+end
+
+# Identical --compiled-modules flags can load a cached native image
+# for one checkout and compile the same sources locally for another.
+# Record only observed files. A missing match does not establish why.
+function record_titan_image(out)
+    paths = filter(p -> basename(dirname(p))=="Titan" && isfile(p),Libdl.dllist())
+    image = length(paths)==1 ? only(paths) : nothing
+    row = (;julia=string(VERSION),cpu=Sys.CPU_NAME,images=length(paths),
+           image=isnothing(image) ? "" : basename(image),
+           sha256=isnothing(image) ? "" : Experiment.digest(image))
+    Experiment.append_row(joinpath(out,"image.csv"),row)
 end
 
 function profiles(tables,root,manifest,out,first,last,target;trial=false,sample=!trial)
@@ -23,6 +35,7 @@ function profiles(tables,root,manifest,out,first,last,target;trial=false,sample=
     nk = Titan.NewtonKrylov.NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(replay_tables(tables,root),st.nz)
     mkdir(out)
+    record_titan_image(out)
     # A single thread and multi-second timesteps permit sparse sampling.
     # Keep the sampling buffer bounded and clear it between steps.
     sample && Profile.init(n=4_000_000,delay=0.01)
@@ -45,7 +58,15 @@ function profiles(tables,root,manifest,out,first,last,target;trial=false,sample=
         if trial
             save_checkpoint(joinpath(out,"trial-$k.h5"),st,cfg)
         else
-            isequal(st,archived_cloud_state(root,cfg,k)) || error("Replay diverged at step $k")
+            ref = archived_cloud_state(root,cfg,k)
+            if !isequal(st,ref)
+                # Keep the failed comparison isolated from the input history.
+                path = joinpath(out,"diverged-$k.h5")
+                save_checkpoint(path,st,cfg)
+                changed = [key for key in fieldnames(typeof(st))
+                           if !isequal(getfield(st,key),getfield(ref,key))]
+                error("Replay diverged at step $k in $changed. Saved $path")
+            end
         end
         row = (;step=k,warmup=k==first,dt_s=res.dt_used,newton=res.niters,
                gmres=nk.gmres_total-gm,transfers=lines.transfers-tr,reuses=lines.reuses-re,

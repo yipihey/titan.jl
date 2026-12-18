@@ -14,7 +14,7 @@ from compare_cloud_states import read
 from compare_projection_window import records, save
 
 
-def profile_counts(path):
+def profile_counts(path,*,leg_lines=("152","154")):
     # Use method entry frames for inclusive counts. A second line in the
     # same function can cover a subset of the very same stacks.
     entries={"profile_step!":"solver","newton_solve!":"newton","jv_ad!":"jacobian",
@@ -27,7 +27,8 @@ def profile_counts(path):
             continue
         key=entries[parts[-1]]
         if key=="leg":
-            key={"152":"diagnostic","154":"population"}[parts[3]]
+            diagnostic,population = leg_lines
+            key={diagnostic:"diagnostic",population:"population"}[parts[3]]
         check(key not in counts,"Duplicate entry in profile")
         counts[key]=int(parts[0])
     check(counts["diagnostic"]+counts["population"]<=counts["line"]<=counts["solver"]

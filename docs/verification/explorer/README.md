@@ -1,5 +1,9 @@
 # Explorer verification
 
+The [Run 100 live test](../accretion-cost/README.md#live-monitoring)
+verifies the binary profiles and incremental history updates on a
+phone-sized screen through step 1067.
+
 The [Run 99 interval test](../continuum-work/README.md#explorer-check)
 checks the share and peak of GMRES iterations outside accepted stages,
 frame changes on a phone and exports against the recorded solver data.

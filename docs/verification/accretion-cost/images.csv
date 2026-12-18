@@ -1,0 +1,3 @@
+project,julia,cpu,images,image,sha256
+checkout,1.12.6,apple-m1,1,vAGrZ_YZEDW.dylib,fd35cf8f222189f417351d0539141bb5c61241d39faf947c09a8a7ca7801fe3b
+archive,1.12.6,apple-m1,0,,

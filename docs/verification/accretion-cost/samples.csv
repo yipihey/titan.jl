@@ -1,0 +1,3 @@
+step,warmup,dt_s,newton,gmres,transfers,reuses,rejected_newton,rejected_error,wall_s,compile_s,gc_s,allocated_bytes,peak_rss_bytes,state_bytes,newton_bytes,line_bytes,convection_samples,diagnostic_samples,jacobian_samples,population_samples,line_samples,newton_samples,solver_samples
+1023,false,4383.287691563095,14,71,5,1,0,0,34.004155417,0.199651292,0.030854375,536259328,3161915392,257080,21249732,2085096,261,409,550,556,969,1092,2200
+1024,false,4965.711477065426,12,49,5,1,0,0,31.289772042,0.0,0.123044708,391264000,3161915392,257080,21249732,2085096,232,410,444,566,981,926,2048

@@ -7,12 +7,17 @@ and early accretion. The stellar endpoint remains open. Follow a single
 run ID for a physical history. Every changed solver option in a replay
 starts a separate comparison.
 
+The [independent 101-shell calculation through step 1024](accretion-cost/README.md)
+measures mass inflow at fixed radii against Run 99 over 6.92 days.
+The same checkpoints test faster H₂ population iteration, timed
+restarts and the effect of the Julia package image on reproducibility.
+
 At the Run 99 mass crossing the [molecular-ion inventory](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/README.md)
 fails the trace assumption. [Finite-rate tests](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/ions/finite/README.md)
 measure the force sensitivity and identify missing H₂⁺ radiation.
 The [boundary replay](infrared-recovery/cloud/transfer/precision/ledger/storage/run99/boundary/through1308/mass/edge/README.md)
 measures outward net radiation through the CMB. An [independent start](infrared-recovery/cloud/nested/README.md)
-checks the gas and IR background through step 420.
+checks the gas and IR background through step 1024.
 
 | Run | Solver | What the data establish |
 |---|---|---|
