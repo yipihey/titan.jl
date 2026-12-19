@@ -1,5 +1,9 @@
 # Comparing the early molecular cloud at equal central density
 
+The [collapse times and force checks](dynamics/README.md) extend
+the comparison to 10¹⁰ cm⁻³ and measure the response of both grids
+to smooth contraction and a static pressure gradient.
+
 The [HD and H₂ power comparison](hd/README.md) evaluates the two
 gas losses separately, brackets the change in the dominant coolant
 and provides a replay for both runs in the Explorer.

@@ -3,8 +3,12 @@ import csv
 from fractions import Fraction
 import io
 import math
+from types import SimpleNamespace
 import unittest
 
+from check_graded_clock import contraction, correction, freefall, pace, sphere
+from compare_cloud_forces import moment_weights
+from compare_cloud_states import shell_volume
 from material_transport import reconstruct, samples, steady_flux
 from test_accretion_retry import REPORT
 
@@ -12,6 +16,62 @@ ROOT = REPORT/"material"
 
 
 class Transport(unittest.TestCase):
+    def test_uniform_response(self):
+        # Fixed aperture and exact logarithmic midpoints on two grids.
+        def grid(count):
+            return [0.]+[2.**(i/count) for i in range(7*count+1)]
+        before=None
+        for count in (1,2,4):
+            r=grid(count)
+            last=5*count+1
+            adv,pres=sphere(r,last)
+            self.assertEqual(adv["r_cm"],32.)
+            if count==1:
+                self.assertAlmostEqual(adv["first"],1.875)
+                self.assertAlmostEqual(pres["first"],27/35)
+            error=adv["integrated"]-1,1-pres["integrated"]
+            self.assertGreater(min(error),0)
+            if before:
+                for coarse,fine in zip(before,error):
+                    self.assertLess(2*fine,coarse)
+            before=error
+            mass=[shell_volume(a,b) for a,b in zip(r,r[1:])]
+            s=SimpleNamespace(mass=mass,state=dict(r=r,u=[-x for x in r]))
+            moment=math.fsum(w*x for w,x in zip(moment_weights(s,last),r[1:]))
+            rates=contraction(s,last,-moment)
+            self.assertEqual(rates["slope_spread"],0.)
+            self.assertAlmostEqual(rates["observed"],1.)
+            self.assertAlmostEqual(rates["homologous"],adv["integrated"])
+            s.state["u"][last+1]=0.
+            self.assertIsNone(contraction(s,last,-moment)["observed"])
+
+    def test_homologous_flow(self):
+        # Uniform density and u = h r imply dM/dt = -3 h M, even at the origin.
+        r=[0.,1.,2.,3.,5.,9.,11.]
+        rho=7.
+        mass=[rho*shell_volume(a,b) for a,b in zip(r,r[1:])]
+        for h in (-2.,0.,1.5):
+            s=SimpleNamespace(mass=mass,state=dict(r=r,rho=[rho]*len(mass),u=[h*x for x in r]))
+            for last in (1,2,4):
+                moment=math.fsum(weight*rad for weight,rad in
+                                 zip(moment_weights(s,last),r[1:last+1],strict=True))
+                for graded in (False,True):
+                    term,inflow=correction(s,last,graded)
+                    self.assertAlmostEqual(term/moment,3*h*h)
+                    self.assertAlmostEqual(inflow/math.fsum(mass[:last]),-3*h)
+
+    def test_contraction_reference(self):
+        def bracket(n,t):
+            return [dict(logn=n,time_s=t+offset) for offset in (-1.,0.,1.)]
+        dt=2*(freefall(1e7)-freefall(1e8))
+        x,y=bracket(7,10.),bracket(8,10.+dt)
+        rates=pace(x,y)
+        self.assertEqual(rates["ratio"],1.)
+        self.assertLess(rates["lower"],rates["ratio"])
+        self.assertGreater(rates["upper"],rates["ratio"])
+        with self.assertRaises(ValueError):
+            pace(y,x)
+
     def test_spherical_continuity(self):
         # Original aspect ratio at face 33, compared over one fixed shell.
         with (ROOT/"stencils.csv").open() as stream:

@@ -12,6 +12,11 @@ def reconstruct(row):
     assert c[0] < c[1] < r < c[2] < c[3]
     assert row["u"] != 0
     k, d, u = (1, 2, 0) if row["u"] > 0 else (2, 1, 3)
+    return face_values(r,c,q,k,d,u)
+
+
+def face_values(r,c,q,k,d,u):
+    """Both harmonic reconstructions given donor, downstream and upstream indices."""
     a = (q[k]-q[u])/(c[k]-c[u])
     b = (q[d]-q[k])/(c[d]-c[k])
     if a*b <= 0:

@@ -183,15 +183,21 @@ def check_gravity(snap, halo):
         raise ValueError(f"Gravity mismatch at shell {i}")
 
 
-def through_radius(snap, n):
-    """Integrate full shells 1..n with half their mass at each face."""
+def moment_weights(snap,n):
+    """Radius times the portion of each dual mass inside the aperture."""
     if not 1 <= n < len(snap.mass):
         raise ValueError("Region must end at an interior face")
     m = snap.mass[:n]
     # The contribution at the centre is zero. At the final face only
     # the inner half of the dual cell belongs to the selected region.
-    weights = [r*(a+b)/2 for r,a,b in zip(
+    return [r*(a+b)/2 for r,a,b in zip(
         snap.state["r"][1:n+1], m, m[1:]+[0.], strict=True)]
+
+
+def through_radius(snap, n):
+    """Integrate full shells 1..n with half their mass at each face."""
+    weights = moment_weights(snap,n)
+    m = snap.mass[:n]
     gravity, ratios = moment_ratios(snap.frame, weights)
     # The pressure force is 4π r² ΔP. Summing r times that force
     # telescopes to 3 V (volume-mean P minus surface P). Split the
