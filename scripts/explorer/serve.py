@@ -641,7 +641,8 @@ class Run:
             if type(rtol) in (float,int) and math.isfinite(rtol) and rtol>0:
                 entry["dterr_rtol"] = rtol
                 recipe += f" · time rtol {rtol}"
-            for key,label in (("precond_lw","LW angular preconditioner"),
+            for key,label in (("compensated_atomic_lines","atomic line precision trial"),
+                              ("precond_lw","LW angular preconditioner"),
                               ("correct_thermal_groups","thermal group correction")):
                 if solver.get(key) is True:
                     entry[key] = True

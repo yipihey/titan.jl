@@ -1161,7 +1161,8 @@ kinetics="primordial_coupled"
         config = (b"[microphysics]\nx_primordial = 0.74\n"
                   b"[hydro]\ncompensated_density = true\n"
                   b"[radiation]\ntransient_ir = true\nmatched_ir = true\nir_rings = 2\ncompensated_exchange = true\n"
-                  b"[solver]\ndterr_rtol = 0.00125\nprecond_lw = true\ncorrect_thermal_groups = true\n")
+                  b"[solver]\ndterr_rtol = 0.00125\nprecond_lw = true\ncorrect_thermal_groups = true\n"
+                  b"compensated_atomic_lines = true\n")
         (child/"config.toml").write_bytes(config)
         (child/"latest.toml").write_text(f'config = "{hashlib.sha256(config).hexdigest()}"\n')
         a,b = (viewer["Run"](p,i,info) for i,p in enumerate((parent,child),11))
@@ -1177,6 +1178,8 @@ kinetics="primordial_coupled"
         self.assertIn("compensated density",entry["label"])
         self.assertTrue(entry["precond_lw"])
         self.assertIn("LW angular preconditioner",entry["label"])
+        self.assertTrue(entry["compensated_atomic_lines"])
+        self.assertIn("atomic line precision trial",entry["label"])
         self.assertTrue(entry["correct_thermal_groups"])
         self.assertIn("thermal group correction",entry["label"])
         self.assertEqual(entry["dterr_rtol"],.00125)
@@ -1207,6 +1210,7 @@ kinetics="primordial_coupled"
         for key in ("ir_rings","compensated_exchange","compensated_density"):
             self.assertNotIn(key,catalog([a,b])[1])
         self.assertNotIn("precond_lw",catalog([a,b])[1])
+        self.assertNotIn("compensated_atomic_lines",catalog([a,b])[1])
         self.assertNotIn("correct_thermal_groups",catalog([a,b])[1])
         self.assertNotIn("dterr_rtol",catalog([a,b])[1])
         self.assertNotIn("x_primordial",catalog([a,b])[1])
