@@ -1,0 +1,137 @@
+# A cold shell ahead of the accretion shock
+
+At step 2191, **the compatible gravity correction removed seven times
+the heat supplied by compression** in shell 32. The H₂ lines heated the
+gas slightly. Changing how density is interpolated to faces can reverse
+the sign of this correction on the very same state. An interpretation
+of the temperature dip as a physical cooling layer needs a spatial
+convergence test.
+
+## What the calculation recorded
+
+The [15 endpoints](powers.csv) of Run 104 from step 2185 through 2199
+span 44.38 days on the 101-shell fixed grid. The gas in shell 32
+cooled from 1491.53 K to 1369.16 K at step 2191 and warmed to
+1476.03 K. The temperature there controlled 12 of the 14 accepted
+steps after 2185. At step 2197 a temperature estimate in shell 31
+caused a retry. The [timestep records](step_errors.csv) include the
+discarded proposal. Shell 32 is fixed in space. At the minimum the
+inflow Mach number was 10.47 and the shell mass divided by the inward
+mass rate through its inner face was 4.43 days. The 5.69-day step
+2186 exceeded this turnover time.
+
+The table gives instantaneous contributions at step 2191 in L☉,
+positive into the gas. It omits internal energy advection, the continuum
+exchange, time discretization and other terms. These are local powers.
+The global conservation residual cannot establish their spatial accuracy.
+
+| Term | Power |
+|---|---:|
+| Gas compression | +26.201 |
+| Artificial viscosity | 0 |
+| Compatible gravity correction | −183.891 |
+| Kinetic advection and redistribution | +19.215 |
+| Net H₂ lines after return from the continuum | +0.101 |
+
+The [gravity work derivation](../../../../../transport/work/README.md)
+compares the binding power released by mass flux to the work of the
+gravitational force on the staggered momentum grid. Inserting the work
+of the mass flux in a constant field between shell midpoints splits
+the correction into −183.622 L☉ from mass transport relative to the
+dual mass and −0.269 L☉ from replacing that field with the actual
+discrete potential difference. Removing the correction would break
+the energy accounting.
+
+## Sensitivity to density at faces
+
+For this offline check, hold the entire snapshot fixed and change
+only the density reconstruction in the mass flux. Recompute the
+associated gravitational and kinetic terms. The four formulas are
+specified in the [density study](../../../../../transport/work/density/README.md).
+Fluxes below are ratios to the original inward flux at each face.
+The instantaneous net mass rate is positive for accumulation.
+
+| Reconstruction | Inner | Outer | Gravity (L☉) | Kinetic (L☉) | Net mass rate (g/s) |
+|---|---:|---:|---:|---:|---:|
+| Original radial slope | 1 | 1 | −183.89 | 19.21 | +1.24 × 10²¹ |
+| Volume centroid | 1.014 | 1.011 | −166.28 | 19.42 | −1.07 × 10²² |
+| Bounded parabola | 1.237 | 1.079 | +53.81 | 19.81 | −6.66 × 10²³ |
+| Inverse area | 1.095 | 1.054 | −77.21 | 20.01 | −1.71 × 10²³ |
+
+The sign reversal with the parabola occurs in all 15 snapshots.
+Every alternative in the table changes the sign of the net mass
+rate at the minimum. Choosing a rule solely for its smaller gravity
+correction could introduce a large transient. None of the changes
+were applied to the evolving calculation.
+
+## H₂ formation and transport
+
+The gas at the minimum had 99.848% of its hydrogen nuclei in H₂.
+For comparison on a common scale, multiply the chemical formation
+rate by the ground-state binding energy of 4.478007 eV per molecule.
+Multiply the advective contribution to the molecular fraction by the
+same energy per molecule. At step 2191 these give +69.447 and −69.413 L☉.
+The binding energy is already included in the equation of state.
+Adding these powers again would double count molecular binding.
+
+For the fraction x and signed outward mass flux F the advection
+contribution to shell mass times dx/dt is
+Fᵢ(xᵢ − x) − Fₒ(xₒ − x), with subscripts for the two reconstructed
+face values. Both turbulent face speeds and the recorded diffusivity
+are zero throughout the sample. To recover dx/dt divide the two powers
+in erg/s by `h2_scale_erg`, the binding scale for x = 1 at the local
+hydrogen abundance. The summed endpoint rates integrated by trapezoids
+give a change of +1.3432 × 10⁻⁴ versus the measured +1.7428 × 10⁻⁴.
+The 23% difference relative to this small net change warrants checking
+the actual implicit stages. Endpoint quadrature alone cannot separate
+time sampling from a solver residual.
+
+## Independent checks and precision
+
+The script pairs checkpoint and explorer clocks including their low
+parts, then checks temperature, density, velocity and H₂ fraction across
+the stencil. The gravitational and momentum transport accelerations
+reconstructed from checkpoint data agree with both recorded face values
+after rounding to Float32 in every snapshot.
+
+To recover gas pressure without assuming a constant adiabatic exponent,
+use the solver's turbulent pressure ρ(w₁²+w₂²)/3 from the checkpoint
+and the recorded turbulent to gas pressure ratio in shell 31. Propagate
+total pressure outwards by subtracting each measured pressure
+acceleration times the dual mass divided by face area. Subtract
+turbulent pressure in the destination shell. Repeat from shell 30.
+Both estimates use the final pressure difference. Their rounding
+intervals overlap at all 15 endpoints. At step 2191 they give
+311.18068 and 311.18078 dyn/cm². The columns p and other give the
+two estimates. Widths propagate half a Float32 spacing in the input
+ratios and accelerations and exclude discretization errors.
+
+The power columns use L☉. The binding energy scale uses erg.
+Temperatures are in K. Times are in seconds. The columns ending in
+`_h2_adv` use each trial mass flux with the original fraction
+reconstruction. The first row has no previous interval.
+
+## Reproduce
+
+Use the [parent environment](../README.md) and the managed Run 104.
+The input copies contain only steps 2184–2199. Verify the checkpoint
+digests and the explorer and controller inputs before comparing powers.
+
+```sh
+export PYTHONPATH=test:scripts
+d=docs/verification/infrared-recovery/cloud/nested/inner/collapse/dense/dissociation/formation/accretion/precision/overlap/front/upstream
+(cd "$d" && shasum -a 256 -c SHA256SUMS)
+w=$(mktemp -d)
+python3 -B - "$RUN104" "$w/input" <<'PY'
+from cloud_slice import _copy_interval
+from pathlib import Path
+import sys
+_copy_interval(Path(sys.argv[1]),2184,2199,Path(sys.argv[2]),1862,None)
+PY
+cmp "$d/inputs.sha256" "$w/input/pin/prefix.sha256"
+cmp "$d/step_errors.csv" "$w/input/pin/step_errors.csv"
+(cd "$w/input" && shasum -a 256 export/frames.f32 export/frames.json export/perf.csv) | cmp - "$d/export.sha256"
+python3 -B -m unittest test_upstream_work test_formation_work test_formation_density
+python3 -B test/check_upstream_work.py "$w/input" "$w/powers.csv" 2185 2199 31 32
+cmp "$d/powers.csv" "$w/powers.csv"
+```

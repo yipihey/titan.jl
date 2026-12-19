@@ -151,6 +151,9 @@ The [paired line transfer comparison](bins/README.md) tests exact
 reuse of continuum weights during both sweeps and extends the
 timestep analysis to step 2186.
 
+The [upstream work analysis](upstream/README.md) follows a cold shell
+over steps 2185–2199 and checks its response to the mass flux formula.
+
 ## Reproduce
 
 Set D to a clean checkout of `fd831f992e68da368b9c986de41b22e928c1544f`,
