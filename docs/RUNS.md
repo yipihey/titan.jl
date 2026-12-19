@@ -1064,13 +1064,20 @@ groups 2 and above. Runs without transient IR use only this latter
 proposal. Failed proposals leave the Newton state intact.
 H₂ transfer, stage acceptance and time error checks still apply.
 
-Use `--compensated-atomic-lines` to test higher precision in the IR
-and optical atomic powers. This experimental option requires the
+Use `--compensated-atomic-lines` to test higher precision in the IR,
+optical and Lyman–Werner atomic powers. This experimental option requires the
 default six primordial groups and verified H₂ tables. It enables
 compensated exchange and thermal group correction. A fresh fixed
 cloud starts with transient IR. A branch needs the existing transient
 IR history. Resume inherits the saved choice. The solver field
 `compensated_atomic_lines` defaults to false and is omitted when false.
+
+Revision `fd831f99` used only the first two bands. Use that source to
+reproduce its arithmetic. Continuing such a run with the third band
+included requires an explicit branch. Group 3 is below the MG6 hydrogen
+ionization edge. The added precision applies to atomic lines in that
+band. It leaves the H₂ transfer, dissociation model and step controls
+unchanged.
 
 Direct emission and absorption can nearly cancel, so the calculation
 retains the radiation occupation and their difference in two words

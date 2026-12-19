@@ -445,7 +445,7 @@ def main():
             cmd.add_argument("--compensated-density", action="store_true",
                              help="Retain fixed-grid density remainders in mass and gas energy storage")
             cmd.add_argument("--compensated-atomic-lines", action="store_true",
-                             help="Experimental MG6 IR and optical line arithmetic with compensated exchange and thermal group correction")
+                             help="Experimental MG6 IR, optical and Lyman-Werner line arithmetic with compensated exchange and thermal group correction")
         if name == "run":
             cmd.add_argument("--correct-thermal-groups", action="store_true",
                              help="Try a local continuum energy correction when the held H₂ gas check fails")

@@ -44,7 +44,7 @@ end
 end
 
 function _correct_atomic_lines!(w,old,θ)
-    # The validated MG6 experiment targets the IR and optical bands.
+    # Use the same groups as the compensated atomic products.
     for k in axes(w.En,2), g in COMPENSATED_LINE_GROUPS
         tail = _atomic_remainder(value(w.En[g,k]),w.E_lo[g,k],old.E[g,k],
                                  old.ir.energy_lo[g,k],value(w.Eθ[g,k]),θ)
