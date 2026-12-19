@@ -1,5 +1,9 @@
 # Heat transport through the CMB temperature
 
+The [onset analysis](onset/README.md) follows the density reversal and
+the location of maximum convective cooling before the crossing. It also
+compares the first 12 steps on both grids with revised material transport.
+
 The [matched grids](../README.md) have a shared face at
 5.31439464 × 10¹⁶ cm. On 202 shells the inner neighbour, shell 136,
 cools through 54.5 K between steps 104 and 105. The radiation field in
