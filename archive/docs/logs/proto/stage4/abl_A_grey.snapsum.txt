@@ -1,0 +1,9 @@
+snapshots 25 steps 23302..23350
+w_max    max 7.428e+06 at zone/interface 18 (step 23302)
+Fc/Ftot  max 1 at zone/interface 13 (step 23302)
+Pt/P     max 0.001417 at zone/interface 18 (step 23302)
+Mach_i   max 22.76 at zone/interface 48 (step 23350)
+step 23302 zone 18: r 0.5995 Rsun, T 1.284e+08 K, rho 33.31, tau_out 6.42e+11, w 7.43e+06, Fc/Ftot 1, Pt/P 0.00142, mach_i 0.00468, branch 3.0, u -8.11 km/s, Er/aT4 1
+step 23302 zone 47: r 1000 Rsun, T 8133 K, rho 1.121e-13, tau_out 1.48, w 8.44e+03, Fc/Ftot 5.95e-08, Pt/P 5.69e-07, mach_i 15.7, branch 1.0, u -218 km/s, Er/aT4 1.03
+step 23350 zone 18: r 0.5995 Rsun, T 1.29e+08 K, rho 33.9, tau_out 6.45e+11, w 1.9e+05, Fc/Ftot 0.985, Pt/P 1.08e-06, mach_i 1.35e-07, branch 3.0, u 0.000235 km/s, Er/aT4 1
+step 23350 zone 47: r 1000 Rsun, T 6106 K, rho 1.125e-13, tau_out 0.731, w 2.85e+04, Fc/Ftot 1.23e-08, Pt/P 5.38e-05, mach_i 21.8, branch 1.0, u -214 km/s, Er/aT4 0.424

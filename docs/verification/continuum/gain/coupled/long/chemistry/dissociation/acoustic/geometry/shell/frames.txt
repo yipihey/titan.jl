@@ -1,0 +1,8 @@
+shell 0 0.0 11 False
+shell 1 2000000.0 11 False
+shell 2 5000000.0 11 False
+node 0 0.0 11 False
+node 1 2000000.0 11 False
+node 2 5000000.0 11 False
+node 0 0.0 99 True
+node 377 136853835601877.56 99 True

@@ -1,0 +1,6 @@
+DTERR: error-controlled TR-BDF2 (rtol 0.03, conv 0.01, x floor 1e-06, F floor 1 cE, E floor 0 aT^4, rms norm, PI true, safety/facmin/facmax 0.9/0.2/5, Newton-failure factor 0.25, BE retry false); TITAN's heuristic and caps are diagnostic only
+DTERR jstep 32019 t 2.363805e+05 yr: dt 2.403e+05 err 0.0204 (max 0.616: z_H zone 124; resid 3e-08, 1st filter 0.0382) next 3.567e+05 | heuristic 2.736e+05 | steps 32020 rej 55 fail 3888 | Newton true residual 4.9e-09 | network zones 202, coupled 202 | line cap 5.665e+07 | NK 2.28 Krylov its/Newton 
+DTERR jstep 32039 t 2.363809e+05 yr: dt 3.913e+05 err 0.00352 (max 0.0501: z_H zone 120; resid 3.8e-08, 1st filter 0.00719) next 3.913e+05 | heuristic 3.389e+05 | steps 32040 rej 55 fail 3891 | Newton true residual 7.4e-08 | network zones 202, coupled 202 | line cap 5.666e+07 | NK 2.57 Krylov its/Ne
+run ended: (50, :maxsteps); jstep 32050 jstepe 1e+07 timen 7.460189e+12 tmax 1.543789e+15
+DTERR statistics Dict(:neg_old => 3, :be => 0, :rej_err => 55, :nofsal => 1, :steps => 32050, :fail_newton => 3892, :nonfinite => 0, :nonfinite_est => 3); limiting variable (accepted steps) Dict("x_H+" => 27683, "x_H2" => 873, "F_r" => 39, "w" => 14, "T" => 23, "m" => 30, "u" => 5, "E_r" => 3331, "z
+===== EXIT 0 wall 1225.640382127 =====

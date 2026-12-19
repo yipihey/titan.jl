@@ -1,0 +1,88 @@
+┌ Info: Incident bath sphere
+│   S = 0.5
+│   J = 0.9954629355337274
+│   H = -0.000825472395621535
+└   errors = 4-element Vector{Float64}: …
+┌ Info: Incident bath sphere
+│   S = 2.0
+│   J = 1.0090741289325564
+│   H = 0.0016509447912427483
+└   errors = 4-element Vector{Float64}: …
+┌ Info: Surface flux
+│   τ = 0.01
+│   S = 0.5
+│   H = -0.001654233056122432
+│   flux = -0.0016544812173393023
+│   previous = -0.0012396477588505243
+└   errors = 4-element Vector{Float64}: …
+┌ Info: Surface flux
+│   τ = 0.01
+│   S = 2.0
+│   H = 0.0033084661122450326
+│   flux = 0.0033089624468496666
+│   previous = 0.0024915363715125867
+└   errors = 4-element Vector{Float64}: …
+┌ Info: Surface flux
+│   τ = 0.5
+│   S = 0.5
+│   H = -0.058939720576020045
+│   flux = -0.0589539113852913
+│   previous = -0.043061726012299045
+└   errors = 4-element Vector{Float64}: …
+┌ Info: Surface flux
+│   τ = 0.5
+│   S = 2.0
+│   H = 0.11787944115203886
+│   flux = 0.1179086409341683
+│   previous = 0.09894587283195865
+└   errors = 4-element Vector{Float64}: …
+┌ Info: Angular integral
+│   edges = Float64[]
+│   beta = -1.0e-5
+└   err = 1.1110601327857239e-10
+┌ Info: Angular integral
+│   edges = Float64[]
+│   beta = 1.0e-5
+└   err = 1.0810841111208447e-10
+┌ Info: Angular integral
+│   edges =
+│    5-element Vector{Float64}:
+│     0.7551
+│     ⋮
+│   beta = -1.0e-5
+└   err = 1.1110601327857239e-10
+┌ Info: Angular integral
+│   edges =
+│    5-element Vector{Float64}:
+│     0.7551
+│     ⋮
+│   beta = 1.0e-5
+└   err = 1.0810841111208447e-10
+┌ Info: Angular integral
+│   edges =
+│    5-element Vector{Float64}:
+│     0.002
+│     ⋮
+│   beta = -1.0e-5
+└   err = 4.952496746035706e-11
+┌ Info: Angular integral
+│   edges =
+│    5-element Vector{Float64}:
+│     0.002
+│     ⋮
+│   beta = 1.0e-5
+└   err = 4.936234754282509e-11
+Test Summary:                                    | Pass  Total  Time
+Radiation pressure work through an interior face |   78     78  0.3s
+Test Summary:                        | Pass  Total  Time
+One-sided radiation work and tangent |   18     18  0.0s
+Test Summary:                      | Pass  Total  Time
+Bounded energy on a stretched grid |   12     12  0.1s
+Test Summary:                               | Pass  Total  Time
+Total radiation energy in the thin flux row |   24     24  0.2s
+Test Summary:                              | Pass  Total  Time
+Thin energy flux in the assembled residual |    4      4  0.0s
+Test Summary:                                    | Pass  Total  Time
+Incident and outgoing hemispheres at the surface |   17     17  0.1s
+Test Summary:                                       | Pass  Total  Time
+First-order incident dipole and band-edge transport |   15     15  0.0s

@@ -1,0 +1,20 @@
+DIAGC ngrs 5 ngre 104 ZONE0 104
+DIAGC k  31 rho 0.03959 T 1.804e+07 chi(ZONE=k) 0.33476 tau 2.6507e+09
+DIAGC k  30 rho 0.1253 T 2.533e+07 chi(ZONE=k) 0.32949 tau 6.5381e+09
+DIAGC k  29 rho 0.3912 T 3.511e+07 chi(ZONE=k) 0.32239 tau 1.5732e+10
+DIAGC k  27 rho 3.657 T 6.401e+07 chi(ZONE=k) 0.30335 tau 8.5676e+10
+DIAGC k  25 rho 15.89 T 1.015e+08 chi(ZONE=k) 0.28211 tau 2.9257e+11
+DIAGC k  20 rho 51.79 T 1.498e+08 chi(ZONE=k) 0.25911 tau 9.173e+11
+DIAGC k  15 rho 57.46 T 1.599e+08 chi(ZONE=k) 0.25467 tau 1.1751e+12
+DIAGC k  11 rho 57.73 T 1.608e+08 chi(ZONE=k) 0.25428 tau 1.2405e+12
+DIAGC k  10 rho 57.71 T 1.608e+08 chi(ZONE=k) 0.25426 tau 1.2488e+12
+DIAGC k   9 rho 57.66 T 1.608e+08 chi(ZONE=k) 0.25426 tau 1.2552e+12
+DIAGC k   8 rho 57.61 T 1.609e+08 chi(ZONE=k) 0.25425 tau 1.2602e+12
+DIAGC k   7 rho 57.56 T 1.609e+08 chi(ZONE=k) 0.25424 tau 1.264e+12
+DIAGC k   6 rho 57.5 T 1.609e+08 chi(ZONE=k) 0.25423 tau 1.267e+12
+DIAGC tau at the centre 1.26699e+12 ; non-finite/non-positive chi zones: 0 (first 0)
+DIAGC rho 31.32 T 1.142e+08 n_e 1.445e+25 | n2_lte 0 (finite true) | nlo_base (23.729713042074774, 11.01783248174166)
+DIAGC rho 7.451 T 1.385e+08 n_e 3.441e+24 | n2_lte 0 (finite true) | nlo_base (228.00709130756306, 5.5873249476710205)
+DIAGC rho 22.9 T 9.95e+07 n_e 1.059e+25 | n2_lte 0 (finite true) | nlo_base (23.663526689660095, 11.195346984006028)
+DIAGC nlo_base NaN scan, T = 1.142e8: Tuple{Float64, Bool}[(2.0, 0), (10.0, 0), (20.0, 0), (31.32, 0)]
+DIAGC nlo_base NaN scan, rho = 31.32: Tuple{Float64, Bool}[(1.0e6, 0), (1.0e7, 0), (1.0e8, 0), (1.4e8, 0)]

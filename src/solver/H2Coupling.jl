@@ -1,0 +1,431 @@
+using ..Constants: SIGMA_SB, H_PLANCK, K_BOLTZ, EV_ERG, C_LIGHT
+using ..H2Levels: H2Tables
+using ..H2Lines: H2ALIWorkspace, H2Stage, H2MaterialField, material_field!
+using ..H2Lines: SpectralContinuum
+using ..MultigroupOpacity: _b_group_scaled_bs, get_opacity_table
+import ..CollisionInduced as CIA
+using ..PrimordialNet: get_photo_table
+using ..Residuals: _line_colliders, compute_scales, residual!, idx_E
+
+"""Power in erg/s and line closure defects from the converged stage snapshot."""
+struct H2Balance
+    held::Float64
+    escaped::Float64
+    relative::Float64
+    thermal::Float64
+    solves::Int
+    # Signed continuum pressure work. Report separately from H₂ escape.
+    rad_pressure_erg_s::Float64
+    # Counts cover exactly this attempted stage, including all refreshes.
+    newton::Int
+    gmres::Int
+    predictions::Int
+    first_thermal::Float64
+    thermal_zone::Int
+end
+
+# Every argument of the formal sweep and material response other than
+# the fixed tables and fixed solver controls. Own the arrays across calls.
+const _RadiationInputs = @NamedTuple{r::Vector{Float64},u::Vector{Float64},
+    ρ::Vector{Float64},T::Vector{Float64},n::NTuple{5,Vector{Float64}},
+    κ::Matrix{Float64},emiss::Matrix{Float64},edges::Vector{Float64},T_cmb::Float64,cia_sha::String}
+
+struct _LastTransfer
+    inputs::_RadiationInputs
+    field::H2MaterialField
+end
+
+"""One calculation's private scratch. Treat tables and returned arrays as read-only.
+A fresh instance at restart recomputes the first radiation field from scratch."""
+mutable struct H2Coupling
+    const tables::H2Tables
+    const ws::H2ALIWorkspace
+    midpoint::Union{Nothing,H2Balance}
+    endpoint::Union{Nothing,H2Balance}
+    last::Union{Nothing,_LastTransfer}
+    transfers::Int
+    reuses::Int
+    predictions::Int
+    thermal_trials::Int
+    thermal_accepted::Int
+    # Raw continuum rows from the converged refresh. The driver reads
+    # these only for the stages of a successful step, before the next solve.
+    midpoint_rows::Vector{Float64}
+    endpoint_rows::Vector{Float64}
+end
+
+H2Coupling(tables::H2Tables,nz::Int) = H2Coupling(tables,H2ALIWorkspace(nz,tables.model),
+    nothing,nothing,nothing,0,0,0,0,0,Float64[],Float64[])
+
+function check_h2_mode(st::SimState,cfg::TitanConfig,lines=nothing)
+    m = cfg.microphysics
+    if st.nh2lev == 0 && isempty(m.h2_tables_sha256)
+        lines === nothing || throw(ArgumentError("No H₂ levels in this state"))
+        if m.include_h2_ali
+            @warn "Legacy include_h2_ali=true with zero levels. No H₂ ALI transfer is performed." maxlog=1
+        end
+        return
+    end
+    m.include_h2_ali && lines isa H2Coupling ||
+        throw(ArgumentError("Level-resolved H₂ requires the coupled line solver"))
+    !isempty(m.h2_tables_sha256) && m.h2_tables_sha256 == lines.tables.source_sha256 ||
+        throw(ArgumentError("H₂ table manifest mismatch"))
+    size(st.h2_pops) == (st.nh2lev,st.nz) == size(lines.ws.pops) ||
+        throw(DimensionMismatch("H₂ state and workspace differ"))
+    is_spherical(cfg.mesh) && cfg.mesh.regular_centre && cfg.radiation.enabled &&
+        m.kinetics === :primordial_coupled && m.opacity === :multigroup_primordial ||
+        throw(ArgumentError("H₂ transfer requires regular spherical multigroup primordial chemistry"))
+    cfg.solver.integrator !== :be || cfg.solver.theta_be == 1 ||
+        throw(ArgumentError("H₂ backward Euler requires an endpoint stage"))
+    0 < cfg.solver.h2_coupling_tol < 1 || throw(ArgumentError("Invalid H₂ coupling tolerance"))
+    nothing
+end
+
+# Only replace the transient coefficients. Never reconstruct the BDF2
+# extrapolated conserved quantities or the kinetic energy correction.
+function _with_lines(old::OldStageData,field,nz)
+    history = ntuple(i->getfield(old,i),Val(fieldcount(OldStageData)-1))
+    OldStageData(history...,H2Stage(field,nz))
+end
+
+function _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
+    δ = zeros((st.nz+1)*L.neqn)
+    sink = Dict{Symbol,Any}()
+    rows = similar(δ)
+    scales = compute_scales(st,cfg;dt)
+    residual!(rows,δ,st,old,scales,cfg,bc,L,dt,θ;
+              diag_out=sink,u_grid_prescribed,prepare_h2=old.lines === nothing)
+    sink[:residual] = rows
+    sink[:rad_therm] = scales.rad_therm
+    sink
+end
+
+# Backtracking can make a correction arbitrarily small while the gas
+# still fails its energy equation. Check the held-field residual on
+# the same local energy scale as the subsequent H₂ transfer defect.
+function _gas_row_closed(gas,dm,cs,dt,tol)
+    energy = dm*cs^2
+    isfinite(energy) && energy > 0 && abs(gas)*dt <= tol*energy
+end
+
+function _held_gas_closed(rows,combined,dm,cs,L,dt,tol)
+    for k in eachindex(dm)
+        offset = (k-1)*L.neqn
+        gas = rows[offset+L.it]
+        if combined[k]
+            # In LTE the temperature equation includes the continuum.
+            gas -= sum(rows[offset+idx_E(L,g)] for g in 1:L.ng)
+        end
+        _gas_row_closed(gas,dm[k],cs[k],dt,tol) || return false
+    end
+    true
+end
+
+_held_gas_closed(s,L,dt,tol) =
+    _held_gas_closed(s[:residual],s[:rad_therm],s[:dm],s[:cs],L,dt,tol)
+
+include("ThermalClosure.jl")
+
+function _transfer_inputs(sink,cfg,bc)
+    bc.inner_kind === :wall || throw(ArgumentError("H₂ transfer needs a closed centre"))
+    r,u,ρ,T = (copy(sink[k]) for k in (:h2_r,:h2_u,:h2_rho,:h2_T))
+    x,Y = sink[:h2_x],sink[:h2_Y]
+    # Close the central ray exactly at the regular origin. The hydro
+    # constraint can leave a roundoff-sized displacement in the trial state.
+    r[1] = u[1] = 0.0
+    gas = [_line_colliders(cfg,ρ[k],view(x,:,k),view(Y,:,k)) for k in eachindex(ρ)]
+    n = map(name->getproperty.(gas,name),(:nH,:nH2,:nHe,:nHp,:ne))
+    cia_sha = cfg.microphysics.cia_tables_sha256
+    keys = isempty(cia_sha) ? (:kap_P,:emiss) : (:h2_background_kap,:h2_background_emiss)
+    (;r,u,ρ,T,n,κ=copy(sink[keys[1]]),emiss=copy(sink[keys[2]]),
+      edges=copy(cfg.radiation.edges_ev),T_cmb=cfg.radiation.t_cmb,cia_sha)
+end
+
+# Use the net extinction of the band containing the line. Distribute
+# spontaneous emission independently, with a Planck shape within the band
+# so that 4π ∫ jν dν = ρ emiss[g,k]. Scaling both Bν and its integral by
+# exp(hν_low/kT) avoids 0/0 in cold gas. No division by signed extinction.
+function _line_continuum(x,transitions)
+    pt = get_photo_table(size(x.κ,1),x.edges)
+    groups = [searchsortedlast(pt.lo_ev,H_PLANCK*tr.ν/EV_ERG) for tr in transitions]
+    χ = zeros(length(groups),length(x.T))
+    jν = similar(χ)
+    for g in unique(groups)
+        ids = findall(==(g),groups)
+        ν0 = pt.lo_ev[g]*EV_ERG/H_PLANCK
+        for (k,T) in enumerate(x.T)
+            norm = 4SIGMA_SB*T^4*_b_group_scaled_bs(pt,g,T)
+            norm > 0 && isfinite(norm) || error("Invalid Planck integral in group $g at $T K")
+            for i in ids
+                ν = transitions[i].ν
+                scaled_B = (2H_PLANCK*ν^3/C_LIGHT^2) *
+                    exp(-H_PLANCK*(ν-ν0)/(K_BOLTZ*T))/(-expm1(-H_PLANCK*ν/(K_BOLTZ*T)))
+                χ[i,k] = x.ρ[k]*x.κ[g,k]
+                jν[i,k] = x.ρ[k]*x.emiss[g,k]*(scaled_B/norm)
+            end
+        end
+    end
+    if !isempty(get(x,:cia_sha,""))
+        cia = get_opacity_table(pt.ng,x.edges,x.cia_sha).cia
+        cia.transitions == getproperty.(transitions,:ν) || error("CIA line frequencies changed")
+        nH,nH2,nHe = x.n
+        for (k,T) in enumerate(x.T)
+            b = CIA.brackets(cia.spectrum,T)
+            for (i,ν) in enumerate(cia.transitions)
+                α = CIA.absorption(cia.spectrum,cia.first_line+i-1,b,nH2[k],nHe[k],nH[k])
+                χ[i,k] += α
+                y = H_PLANCK*ν/(K_BOLTZ*T)
+                jν[i,k] += α*(2H_PLANCK*ν^3/C_LIGHT^2)*exp(-y)/(-expm1(-y))
+            end
+        end
+    end
+    SpectralContinuum(χ,jν)
+end
+
+function _transfer!(lines::H2Coupling,sink,cfg,bc;guess=nothing)
+    input = _transfer_inputs(sink,cfg,bc)
+    last = lines.last
+    if last !== nothing && isequal(input,last.inputs)
+        # At a saved endpoint the explorer and the next Eulerian predictor
+        # often request exactly this field, including its diagnostic arrays.
+        lines.reuses += 1
+        return last.field
+    end
+    # A failed sweep may have overwritten any workspace array.
+    lines.last = nothing
+    lines.transfers += 1
+    (;r,u,ρ,T,n,T_cmb) = input
+    continuum = _line_continuum(input,lines.tables.model.transitions)
+    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,continuum;u,T_cmb,tol=1e-12,guess)
+    # Cache only fields that an explorer or a restart can reconstruct
+    # from the input alone, down to the last bit of each population.
+    guess === nothing && (lines.last = _LastTransfer(input,field))
+    field
+end
+
+function initialize_h2!(st,cfg,bc,lines::H2Coupling)
+    st.step == 0 && st.time == 0 && st.time_lo == 0 || throw(ArgumentError("Only initialize a fresh H₂ cloud"))
+    check_h2_mode(st,cfg,lines)
+    sink = _line_snapshot(st,build_old_stage(st,cfg),cfg,bc,EqLayout(cfg),st.dt_next,1.0,nothing)
+    _transfer!(lines,sink,cfg,bc)
+    copyto!(st.h2_pops,lines.ws.pops)
+    nothing
+end
+
+function _line_balance(sink,ws,dt,iteration;newton,gmres,predictions,first_thermal)
+    held = sink[:h2_volume] .* sink[:h2_loss]
+    fresh = diff(ws.luminosity)
+    change = fresh .- held
+    # Do not cancel heating against cooling. Require both convergence of
+    # the line budget and small errors relative to each cell's thermal scale.
+    scale = sum(abs,fresh)
+    relative = scale > 0 ? sum(abs,change)/scale : all(iszero,change) ? 0.0 : Inf
+    defect = dt .* change ./ (sink[:dm] .* sink[:cs].^2)
+    thermal,zone = findmax(abs,defect)
+    balance = H2Balance(sum(held),last(ws.luminosity),relative,thermal,
+                        iteration,sink[:rad_pressure_erg_s],newton,gmres,predictions,
+                        isnothing(first_thermal) ? thermal : first_thermal,zone)
+    balance, defect
+end
+
+# Minimize ‖r + a (r - p)‖₂ for successive signed thermal defects.
+# An unresolved direction gives an ordinary unaccelerated iteration.
+function _line_secant_weight(r,p)
+    top = bottom = 0.0
+    for k in eachindex(r,p)
+        d = r[k]-p[k]
+        top += d*r[k]
+        bottom += d*d
+    end
+    iszero(bottom) || !isfinite(bottom) ? 0.0 : -top/bottom
+end
+
+# Only predict the held material coefficients. Continuum absorption in
+# material_cooling! is per mass. The latest ortho fraction is a starting
+# guess for the local solve. Never modify the formal sweep or its cache.
+function _line_prediction(f,p,a)
+    isfinite(a) && !iszero(a) || return f
+    mix(x,y) = x + a*(x-y)
+    β = mix.(f.β,p.β)
+    J = mix.(f.J,p.J)
+    absorbed = f.ρ .* mix.(f.absorbed ./ f.ρ,p.absorbed ./ p.ρ)
+    all(x->0<=x<Inf,β) && all(x->0<=x<Inf,J) && all(isfinite,absorbed) || return f
+    H2MaterialField(f.tables,β,J,f.ortho,f.ρ,absorbed)
+end
+
+# The converged TR transfer samples the gas at a fraction GAMMA/2
+# of the step. Extrapolate its material coefficients to the endpoint.
+# A rejected extrapolation must start with the ordinary endpoint sweep.
+function _endpoint_prediction(mid,initial)
+    p = GAMMA/2
+    trial = _line_prediction(mid,initial,(1-p)/p)
+    trial === mid ? nothing : trial
+end
+
+function _accept_ir!(st,old,sink,θ)
+    old.ir === nothing && return true
+    haskey(sink,:ir_shift) && sink[:ir_shift] === nothing && return false
+    # A midpoint extrapolation can undershoot. Reject the stage through
+    # the usual rollback path if TOTAL intensity becomes negative. This
+    # check does not apply to the fictitious BDF2 history.
+    h = TimeRays.endpoint!(st.ir_history,old.ir,sink[:ir_trial],θ)
+    for d in 1:2, i in axes(h,1)
+        I = (sink[:ir_bath]+h[i,d])+h[i,d+2]
+        0<=I<Inf || return false
+    end
+    true
+end
+
+# For a fixed sphere, freeze transport, opacity, emission and work at the
+# converged TR stage. The remaining energy row increases linearly with
+# endpoint E. A positive residual at E=0 cannot be removed by any positive
+# E alone. Count these powers without inter-group cancellation. Group 1
+# has its own angular endpoint test and compensated storage.
+function _midpoint_defect(st,L,dt,rows,dm,cs,kap)
+    peak = nothing
+    for k in 1:st.nz
+        acoustic = dm[k]*cs[k]^2
+        volume = zone_volume(st.r[k],st.r[k+1],true)
+        power = largest = 0.0
+        group = 0
+        for g in 2:L.ng
+            slope = _group_slope(volume/dt,0.5,dm[k],kap[g,k])
+            excess = rows[(k-1)*L.neqn+idx_E(L,g)] - slope*st.E[g,k]
+            if !(0 < acoustic < Inf && slope > 0 && isfinite(excess))
+                return (;shell=k,group=g,erg=Inf,acoustic,fraction=Inf)
+            end
+            power += max(0.0,excess)
+            if excess > largest
+                largest,group = excess,g
+            end
+        end
+        # Same quadrature as the step energy budget and the same local
+        # energy scale as the thermal H₂ convergence test.
+        erg = dt*(1+B_BDF)*power
+        fraction = erg/acoustic
+        if isnothing(peak) || fraction > peak.fraction
+            peak = (;shell=k,group,erg,acoustic,fraction)
+        end
+    end
+    peak
+end
+
+function _finish_ir!(result,st,old,sink,L,dt,θ)
+    _accept_ir!(st,old,sink,θ) || return (;result...,converged=false)
+    if old.ir !== nothing && θ == 0.5 && L.ng > 1
+        midpoint = _midpoint_defect(st,L,dt,sink[:residual],sink[:dm],sink[:cs],sink[:kap_E])
+        return (;result...,midpoint)
+    end
+    result
+end
+
+function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=nothing,line_seed=nothing,kwargs...)
+    result = newton_solve!(st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed,kwargs...)
+    if result.converged && old.ir !== nothing
+        sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
+        return _finish_ir!(result,st,old,sink,L,dt,θ)
+    end
+    result
+end
+
+function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
+                       u_grid_prescribed=nothing,allow_cross_stage_reuse=false,line_seed=nothing,kwargs...)
+    gm_start, pred_start = nk.gmres_total, lines.predictions
+    predicted = line_seed !== nothing
+    if predicted
+        field = line_seed
+        lines.predictions += 1
+    else
+        sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
+        field = _transfer!(lines,sink,cfg,bc)
+    end
+    initial = field
+    niters = ncauchy = 0
+    previous = nothing
+    first_thermal = nothing
+    # The nonlinear iteration budget caps radiation refreshes as well.
+    # Exhaustion rejects the stage through the standard timestep retry.
+    for iteration in 1:cfg.solver.newton_max_iter
+        coupled = _with_lines(old,field,st.nz)
+        result = newton_solve!(st,coupled,nk,cfg,bc,L,dt,θ;u_grid_prescribed,
+            allow_cross_stage_reuse=allow_cross_stage_reuse && iteration == 1,kwargs...)
+        niters += result.niters
+        ncauchy += result.ncauchy
+        status = (;result...,niters,ncauchy)
+        result.converged || return status
+        sink = _line_snapshot(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)
+        # Count the solve against the existing budget. Retry with this
+        # same field before spending another transfer or updating secants.
+        required = !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
+        check = nk.step_check
+        required && check === nothing && continue
+        # Even a closed gas row can hide a large individual line error.
+        # Try one further reduction within the same Newton budget. Only
+        # a failed mandatory correction requires another Newton solve.
+        extra = cfg.solver.compensated_atomic_lines && check !== nothing
+        for _ in 1:(required+extra)
+            lines.thermal_trials += 1
+            corrected = _correct_thermal_groups!(st,coupled,nk,cfg,bc,L,dt,θ,sink,status,check)
+            corrected === nothing && break
+            sink,status = corrected
+            lines.thermal_accepted += 1
+            required = false
+        end
+        required && continue
+        # A predicted iteration cannot close the endpoint. Keep every
+        # potential checkpoint on the ordinary, reproducible LTE start.
+        guess = cfg.solver.h2_local_start && (θ == 0.5 || predicted) ? field : nothing
+        field = _transfer!(lines,sink,cfg,bc;guess)
+        balance, defect = _line_balance(sink,lines.ws,dt,iteration;newton=niters,
+            gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_thermal)
+        first_thermal = balance.first_thermal
+        small = max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
+        if small && !predicted
+            status = _finish_ir!(status,st,old,sink,L,dt,θ)
+            status.converged || return status
+            if θ == 1
+                lines.endpoint = balance
+                lines.endpoint_rows = sink[:residual]
+                copyto!(st.h2_pops,lines.ws.pops)
+            else
+                lines.midpoint = balance
+                lines.midpoint_rows = sink[:residual]
+                # Only predict if a TR refresh actually failed line closure.
+                # Otherwise a prediction would force a second endpoint gas
+                # solve even when one might suffice. The returned field lives
+                # only for this attempt, never in a checkpoint or a later step.
+                if cfg.solver.h2_iteration === :midpoint_secant && previous !== nothing
+                    return (;status...,line_seed=_endpoint_prediction(field,initial))
+                end
+            end
+            return status
+        end
+        # A predictor can never supply the accepted gas solve. Reserve
+        # a full iteration after it using the freshly transferred field.
+        predicted = false
+        if cfg.solver.h2_iteration in (:secant,:midpoint_secant)
+            fresh = field
+            if !small && previous !== nothing && iteration+2 <= cfg.solver.newton_max_iter
+                weight = _line_secant_weight(defect,previous.defect)
+                field = _line_prediction(fresh,previous.field,weight)
+                predicted = field !== fresh
+                predicted && (lines.predictions += 1)
+            end
+            previous = (;field=fresh,defect)
+        end
+    end
+    (;converged=false,niters,dmax=Inf,trueres=Inf,ncauchy)
+end
+
+_with_budget(::Nothing,result) = result
+function _with_budget(lines::H2Coupling,result)
+    endpoint = lines.endpoint::H2Balance
+    midpoint = result.mode === :trbdf2 ? lines.midpoint::H2Balance : nothing
+    power(b) = midpoint === nothing ? b(endpoint) :
+        GAMMA*(1+B_BDF)*b(midpoint) + C2*b(endpoint)
+    h2 = (;midpoint,endpoint,escaped_erg=result.dt_used*power(b->b.escaped),
+          held_erg=result.dt_used*power(b->b.held))
+    (;result...,h2)
+end
+
+export H2Coupling, initialize_h2!

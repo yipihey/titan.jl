@@ -25,3 +25,6 @@ lib/popiii/tests/
 lib/popiii/*_test.log
 lib/popiii/tests/
 lib/popiii/*_test.log
+data/fe_lte_*.h5
+
+/runs/

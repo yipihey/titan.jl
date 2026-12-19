@@ -1,0 +1,46 @@
+name = "Titan"
+uuid = "7a1d8b40-9e3c-4f2b-a812-3c9f5e6d1024"
+authors = ["Tom Abel <tabel@stanford.edu>"]
+version = "2.0.0-dev"
+
+[deps]
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+TitanBase = "7a1d8b41-9e3c-4f2b-a812-3c9f5e6d1024"
+TitanHydro = "7a1d8b44-9e3c-4f2b-a812-3c9f5e6d1024"
+TitanMicrophysics = "7a1d8b42-9e3c-4f2b-a812-3c9f5e6d1024"
+TitanSolver = "7a1d8b43-9e3c-4f2b-a812-3c9f5e6d1024"
+
+[workspace]
+projects = ["subpackages/TitanBase", "subpackages/TitanMicrophysics", "subpackages/TitanHydro", "subpackages/TitanSolver"]
+
+[sources]
+TitanBase = {path = "subpackages/TitanBase"}
+TitanHydro = {path = "subpackages/TitanHydro"}
+TitanMicrophysics = {path = "subpackages/TitanMicrophysics"}
+TitanSolver = {path = "subpackages/TitanSolver"}
+
+[compat]
+ForwardDiff = "0.10, 1"
+HDF5 = "0.17"
+PrecompileTools = "1"
+SpecialFunctions = "2"
+StaticArrays = "1"
+TitanBase = "2"
+TitanHydro = "2"
+TitanMicrophysics = "2"
+TitanSolver = "2"
+julia = "1.12"
+
+[extras]
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Random", "Test"]

@@ -1,0 +1,4 @@
+DTERR jstep 5759 t 2.362236e+05 yr: dt 1.366e+05 err 0.00426 (max 0.17: 16 zone 113; resid 7.9e-06, 1st filter 0.00778) next 2.045e+05 | heuristic 2.332e+05 | steps 5760 rej 46 fail 785 | Newton true residual 1.7e-07 | network zones 207, coupled 207 | line cap 3.343e+07 | NK 2.21 Krylov its/Newton it, 0.3 mv/step, nonconv 0 | ETOT 40 solves: G(last bdf) +7.45e-03, sum +7.49e-03, max|G| 8.09e-03 (s
+DTERR jstep 5779 t 2.362237e+05 yr: dt 7.451e+04 err 0.0051 (max 0.226: 16 zone 113; resid 1.1e-06, 1st filter 0.0105) next 1.278e+05 | heuristic 1.521e+05 | steps 5780 rej 46 fail 788 | Newton true residual 0.0013 | network zones 207, coupled 207 | line cap 3.673e+07 | NK 2.46 Krylov its/Newton it, 80.5 mv/step, nonconv 0 | ETOT 40 solves: G(last bdf) +7.23e-03, sum +7.36e-03, max|G| 7.44e-03 (st
+run ended: (40, :maxsteps); jstep 5780 jstepe 1e+07 timen 7.455219e+12 tmax 1.543789e+15
+===== EXIT 0 wall 2765.976529390 =====

@@ -1,0 +1,233 @@
+"""Check a coupled cloud served by Titan against the original local files.
+
+python3 -B scripts/explorer/verify.py URL run27 RUN [--ir-replay PREFIX AUDIT]
+Requires diagnostics and profiles at the initial checkpoint and every subsequent step.
+Direct Julia output has no source provenance. Its provenance_id is null.
+No run data is uploaded. The URL is the explorer root, including any mount path.
+"""
+import argparse
+import csv
+from contextlib import nullcontext
+from fractions import Fraction
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import central_h2_budget as tracer
+
+SOLVER = ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error")
+ENERGY = ("dE_tot", "flux_work", "src_net", "imbalance", "rel_imbalance",
+          "h2_escaped_erg", "h2_held_erg")
+TOTALS = ("cumulative_imbalance_erg", "cumulative_abs_h2_erg", "imbalance_per_h2")
+RADIATION = ("centre_group1_erg","signed_erg","absolute_erg",
+             "shell","group","relative","gross_erg","energy_erg")
+
+
+def number(text):
+    value = float(text)
+    return value if math.isfinite(value) else None
+
+
+def record(rows, step):
+    row = next(rows, None)
+    if not row or float(row["step"]) != step:
+        raise ValueError(f"Expected history at step {step}")
+    return row
+
+
+def check_stage_energy(stats, budget, parts):
+    """Reproduce the solver's Float64 quadrature, including one-stage fallback."""
+    gamma = 2 - math.sqrt(2)
+    b = (1-gamma)**2 / (gamma*(2-gamma))
+    c = (1-gamma) / (2-gamma)
+    for kind in ("held", "escaped"):
+        field = kind + "_erg_s"
+        power = float(parts["endpoint"][field])
+        if stats["mode"] == "trbdf2":
+            power = gamma*(1+b)*float(parts["midpoint"][field]) + c*power
+        energy = power*float(stats["dt_s"])
+        if not math.isfinite(energy) or energy != float(budget["h2_"+kind+"_erg"]):
+            raise ValueError(f"H₂ {kind} stage energy mismatch at step {stats['step']}")
+
+
+def ir_values(root, meta, entry, ir_replay):
+    from cloud_prefix import pinned_provenance
+    from explorer.serve import ir_fields
+    digest = tracer.file_digest(ir_replay[1]) if ir_replay else None
+    if meta.get("ir_replay_id") != digest or entry.get("ir_replay_id") != digest:
+        raise ValueError("IR replay identity differs")
+    if not ir_replay:
+        return [], {}
+    manifest, audit = ir_replay
+    pin = tracer.file_digest(manifest)
+    rows = {}
+    with audit.open() as source:
+        reader = csv.DictReader(source)
+        fields = ir_fields(reader.fieldnames or [])
+        for step, row in enumerate(reader,1):
+            if int(row["step"]) != step or row["prefix_sha256"] != pin:
+                raise ValueError("IR replay prefix or step differs")
+            clock = tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s"))
+            values = [float(row[k]) for k in fields]
+            if not all(map(math.isfinite,clock+tuple(values))):
+                raise ValueError("Nonfinite IR replay")
+            rows[step] = (clock, values)
+    if not rows or len(rows)>entry["step"]:
+        raise ValueError("IR replay outside published frames")
+    pinned_provenance(root,manifest,range(len(rows)+1))
+    return ["ir_replay_"+key for key in fields], rows
+
+
+def check_index(root, meta, entry, tracer_path=None, ir_replay=None):
+    local = json.loads((root / "export/frames.json").read_bytes())
+    names = local["scalars"]
+    frames = meta["frames"]
+    if not frames or len(local["frames"]) < len(frames) or meta["fields"] != local["fields"]:
+        raise ValueError("Index or field definitions differ")
+    origin = local["frames"][0]["s"][names.index("step")]
+    if (origin != int(origin) or origin < 0 or len(frames) != entry["frames"] or
+            entry["step"] != origin+len(frames)-1):
+        raise ValueError("Expected every frame from the initial checkpoint")
+    offset = 0
+    drift = escaped = Fraction(0)
+    stages = root / "h2_stages.csv"
+    radiation = root / "radiation_budget.csv"
+    identity = tracer.file_digest(tracer_path) if tracer_path else None
+    if entry.get("tracer_replay_id")!=identity or meta.get("tracer_replay_id")!=identity:
+        raise ValueError("Central H₂ replay identity differs")
+    central = tracer_path or root/"central_h2.csv"
+    solver, energy = root / "solver.csv", root / "conservation.csv"
+    # Before the first accepted step, Julia publishes the initial snapshot
+    # without any step ledgers. A partial ledger set is never this case.
+    initial_only = len(frames) == 1 and not any(
+        path.exists() for path in (solver, energy, stages, radiation))
+    with ((root / "diagnostics.csv").open() as diag,
+          (nullcontext(()) if initial_only else solver.open()) as stats_file,
+          (nullcontext(()) if initial_only else energy.open()) as energy_file,
+          (stages.open() if stages.exists() else nullcontext()) as source,
+          (radiation.open() if radiation.exists() else nullcontext()) as continuum):
+        diagnostics, iterations, balances = map(csv.DictReader, (diag, stats_file, energy_file))
+        counters = ("h2_transfers","h2_reuses") if "h2_transfers" in (iterations.fieldnames or ()) else ()
+        fields = ("solves","held_erg_s","escaped_erg_s","relative","thermal")
+        lines = csv.DictReader(source) if source else None
+        extra = [f"h2_{stage}_{k}" for stage in ("midpoint","endpoint") for k in fields] if lines else []
+        columns = [] if initial_only else list(SOLVER + counters + ENERGY + TOTALS) + extra
+        records = csv.DictReader(continuum) if continuum else None
+        if records:
+            columns.extend("radiation_"+k for k in RADIATION)
+        budgets = None
+        if central.exists():
+            columns.extend("tracer_"+k for k in tracer.FIELDS)
+            budgets = {r["step"]:r for r in tracer.verified(root,central)}
+            if tracer_path and not all(origin < step <= entry["step"] for step in budgets):
+                raise ValueError("Central H₂ replay extends beyond published frames")
+        ir_names, comparisons = ir_values(root, meta, entry, ir_replay)
+        if comparisons and origin != 0:
+            raise ValueError("Expected IR history from step zero")
+        if meta["scalars"] != names + columns + ir_names:
+            raise ValueError("Unexpected diagnostic columns")
+        for i, frame in enumerate(frames):
+            step = int(origin) + i
+            source = local["frames"][i]
+            if (source["off"] != offset or frame["off"] != offset
+                    or frame["n"] != source["n"] or frame["n"] <= 0):
+                raise ValueError(f"Invalid profile layout at step {step}")
+            offset += 4 * frame["n"] * len(meta["fields"])
+            row = record(diagnostics, step)
+            expected = [number(row[k]) for k in names]
+            if expected != source["s"]:
+                raise ValueError(f"Local diagnostics and index differ at step {step}")
+            if i:
+                stats, budget = record(iterations, step), record(balances, step)
+                for key in ("time_s", "dt_s", "time_lo_s"):
+                    if key == "time_lo_s" and key not in stats and key not in row:
+                        continue
+                    if float(stats[key]) != float(row[key]):
+                        raise ValueError(f"Solver clock differs at step {step}")
+                expected.extend(number(stats[k]) for k in SOLVER + counters)
+                expected.extend(number(budget[k]) for k in ENERGY)
+                # Exact sums of the CSV decimals, independent of server arithmetic.
+                drift += Fraction(budget["imbalance"])
+                escaped += abs(Fraction(budget["h2_escaped_erg"]))
+                expected.extend((float(drift), float(escaped), float(drift/escaped) if escaped else None))
+                if lines:
+                    parts = {}
+                    if stats["mode"] != "trbdf2":
+                        expected.extend([None] * len(fields))
+                    for stage in (("midpoint","endpoint") if stats["mode"] == "trbdf2" else ("endpoint",)):
+                        part = record(lines, step)
+                        if part["stage"] != stage:
+                            raise ValueError(f"Expected {stage} at step {step}")
+                        parts[stage] = part
+                        expected.extend(number(part[k]) for k in fields)
+                    check_stage_energy(stats, budget, parts)
+                if records:
+                    r = record(records,step)
+                    if float(r["dt_s"]) != float(stats["dt_s"]):
+                        raise ValueError(f"Radiation duration differs at step {step}")
+                    expected.extend(number(r[k]) if r[k]!="missing" else None for k in RADIATION)
+                if budgets is not None:
+                    if not tracer_path and step not in budgets:
+                        raise ValueError(f"Missing central H₂ budget at step {step}")
+                    expected.extend(budgets.get(step,{}).get(k) for k in tracer.FIELDS)
+            else:
+                expected.extend([None] * len(columns))
+            if step in comparisons:
+                clock, values = comparisons[step]
+                if clock != tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s")):
+                    raise ValueError(f"IR clock differs at step {step}")
+                expected.extend(values)
+            else:
+                expected.extend([None] * len(ir_names))
+            for key, actual, value in zip(meta["scalars"], frame["s"], expected, strict=True):
+                if actual != value:
+                    raise ValueError(f"Served {key} differs at step {step}")
+    return offset
+
+
+def check_profiles(root, stream, size):
+    with (root / "export/frames.f32").open("rb") as local:
+        remaining = size
+        while remaining:
+            data = stream.read(min(remaining, 1 << 20))
+            if not data or data != local.read(len(data)):
+                raise ValueError(f"Profile mismatch in chunk starting at byte {size-remaining}")
+            remaining -= len(data)
+        if stream.read(1):
+            raise ValueError("Profile bytes beyond published frames")
+
+
+def verify(url, name, root, tracer_path=None, ir_replay=None):
+    base = urlsplit(url)._replace(query="", fragment="").geturl().rstrip("/") + "/data/"
+    with urlopen(base + "runs.json", timeout=30) as response:
+        entry, = [r for r in json.load(response)["runs"] if r["name"] == name]
+    source = root / "provenance.json"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else None
+    if entry.get("provenance_id") != digest or (digest is None and not entry.get("julia_output")):
+        raise ValueError("Different run provenance")
+
+    def fetch(key):
+        return urlopen(f"{base}{name}/{key}?v={entry['version']}", timeout=30)
+
+    with fetch("frames.json") as response:
+        size = check_index(root, json.load(response), entry, tracer_path, ir_replay)
+    with fetch("frames.f32") as response:
+        check_profiles(root, response, size)
+    return dict(run=name, frames=entry["frames"], profile_bytes=size,
+                provenance_id=digest, version=entry["version"])
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("url")
+    parser.add_argument("name")
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--ir-replay", nargs=2, type=Path, metavar=("PREFIX","AUDIT"))
+    parser.add_argument("--tracer", dest="tracer_path", type=Path,
+                        help="Central H₂ stage file from a separate replay")
+    print(json.dumps(verify(**vars(parser.parse_args())), indent=2))

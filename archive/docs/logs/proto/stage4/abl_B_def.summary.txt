@@ -1,0 +1,4 @@
+stopped: TITAN step01: failure to converge after 60 attempts (jstep 23424, t = 8.62982262041348e12)
+run ended: nothing; jstep 23424 jstepe 1e+07 timen 8.629823e+12 tmax 1.543789e+15
+DTERR statistics Dict(:neg_old => 86, :be => 0, :rej_err => 237, :nofsal => 1, :steps => 24888, :fail_newton => 5462, :nonfinite => 0, :repeat => 1463, :nonfinite_est => 86); limiting variable (accepted steps) Dict("x_H+" => 21369, "x_H2" => 1021, "13" => 4, "w" => 7, "T" => 35, "u" => 83, "E_r" => 1001, "z_H" => 92, "rho" => 1274, "16" => 1); TR-BDF2 Dict(:fail_tr => 4845, :fail_bdf => 617, :step
+===== EXIT 0 wall 1707.147422488 =====

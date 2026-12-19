@@ -1,0 +1,2 @@
+/zpool/nvme/data/tabel_scratch/titan_popiii/proto/grfix/hyd/et_h1g0/stdout.txt:ETOTMON HYDROSTATIC=true GR_CORR=false: 20 solves; median |G| 6.156e-05 max |G| 4.323e-04; sum imb / sum thr 1.243e-06
+/zpool/nvme/data/tabel_scratch/titan_popiii/proto/grfix/hyd/et_h1g1/stdout.txt:ETOTMON HYDROSTATIC=true GR_CORR=true: 20 solves; median |G| 5.802e-05 max |G| 4.086e-04; sum imb / sum thr 1.832e-06

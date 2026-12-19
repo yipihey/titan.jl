@@ -1,0 +1,12 @@
+(step = 272, time_s = 1.368913951852695e14, nz = 100, mesh = :eulerian, dt = 1.8879671143379016e9, θ = 0.5, threads = 1)
+H₂ transfer              1936.946 ms       1752992 bytes
+(lines_bytes = 2002808, escape_erg_s = 7.305564305577336e34)
+residual                   13.510 ms       1342784 bytes
+Jacobian product           80.820 ms       2551920 bytes
+GMRES product              58.417 ms       1980240 bytes
+(product_max_abs = 0.0, identical = true)
+precompute                  0.007 ms         55648 bytes
+band assembly             125.047 ms      11245856 bytes
+factorization               5.868 ms             0 bytes
+band solve                  0.281 ms             0 bytes
+(workspace_bytes = 20758239, process_peak_rss_bytes = 5670289408)

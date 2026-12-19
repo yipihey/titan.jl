@@ -1,0 +1,16 @@
+force 6.661338147750939e-16 transfer 5.551115123125783e-16 v1 force 6.661338147750939e-16
+face 1 absolute work gap / gross, node and shell 0.2111672201278151 0.15836940070702352
+absolute heat sums, node, force only and shell 2.257528210151522e-07 3.002983041719522e-07 1.974381152697479e-07
+smaller, sign changes 68 2
+face 2 absolute work gap / gross, node and shell 0.09256394409683227 0.0491571319229803
+absolute heat sums, node, force only and shell 3.3353221287879376e-08 2.6940852057268247e-08 1.5921331235791917e-08
+smaller, sign changes 68 68
+face 3 absolute work gap / gross, node and shell 0.09371464053163876 0.007001610006812602
+absolute heat sums, node, force only and shell 7.951347288835154e-09 7.822278684542241e-09 5.366129361082597e-10
+smaller, sign changes 68 68
+face 4 absolute work gap / gross, node and shell 0.07524722848227502 0.009184717585037937
+absolute heat sums, node, force only and shell 2.4015945905618357e-09 2.5506496012312728e-09 2.658918713140317e-10
+smaller, sign changes 68 68
+face 5 absolute work gap / gross, node and shell 0.07008027206246294 0.008335724950085999
+absolute heat sums, node, force only and shell 1.4798664099185871e-09 1.627082525015232e-09 1.599012765829793e-10
+smaller, sign changes 68 68

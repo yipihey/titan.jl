@@ -1,0 +1,2 @@
+step,bins,bin,from_s,target_s,time_s,dt_used,mode,niters,gmres,wall_s,allocated_bytes,proposal_s,cap_s,next_s,rejected_newton,rejected_error,err_est,T,rho,escaped_erg,imbalance,flux_work,src_net,dE_tot
+1,1,1,0.0,2.0e6,2.0e6,2.0e6,trbdf2,9,9,358.186133,30369534976,2.0e6,Inf,3.0e6,0,0,0.002807944326402349,174.8235758420106,3.553520282317116e-21,1.062403006501034e39,-3.294825420963651e36,1.4573634586566445e41,-201.7695542040306,-1.4573964069108542e41

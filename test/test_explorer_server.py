@@ -1,0 +1,686 @@
+"""Read-only explorer snapshot checks. Run with python3 -B test/test_explorer_server.py."""
+from io import BytesIO
+import json
+import hashlib
+import os
+import runpy
+import signal
+import subprocess
+import sys
+import time
+import struct
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+viewer = runpy.run_path(str(ROOT / "scripts/explorer/serve.py"))
+server = viewer["server"]
+info = runpy.run_path(str(ROOT / "bin/titan"))["info"]
+
+
+class Explorer(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.run_dir = root = Path(temp.name)
+        (root / "provenance.json").write_text(json.dumps(dict(
+            git="a" * 40, args=["replay", "bounce"], files={"Project.toml": "abc"})))
+        (root / "status.toml").write_text('state = "running"\nstep = 3\n')
+        self.export = root / "export"
+        self.export.mkdir()
+        self.publish(2)
+        (root / "conservation.csv").write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance\n"
+            "1,10,-5,4,1,0.1\n2,15,-6,10,-1,0.02\n3,17")
+        http = server([root], 0, info)
+        self.addCleanup(http.server_close)
+        thread = threading.Thread(target=http.serve_forever, args=(0.01,))
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(http.shutdown)
+        self.url = f"http://127.0.0.1:{http.server_port}/"
+
+    def publish(self, step):
+        frames = [dict(n=1, off=8*i, s=[n, n/10]) for i,n in enumerate([0,step])]
+        (self.export / "frames.json").write_text(json.dumps(dict(
+            fields=[["logr","radius"],["logm","mass"]], scalars=["step","t_yr"], frames=frames)))
+        (self.export / "frames.f32").write_bytes(struct.pack("<ffff",1,2,3,step))
+
+    def get(self, url):
+        with urlopen(self.url + url, timeout=3) as r:
+            return r.read()
+
+    def entry(self):
+        return json.loads(self.get("data/runs.json"))["runs"][0]
+
+    def test_review_follows_provenance_independently_of_status(self):
+        original = self.entry()
+        with patch.dict(viewer["REVIEWS"], {original["provenance_id"]: "Review text"}):
+            reviewed = self.entry()
+            self.assertEqual(reviewed["review"], "Review text")
+            self.assertIn("Review text", reviewed["label"])
+            self.assertEqual(reviewed["status"], original["status"])
+            with (self.run_dir / "provenance.json").open("a") as stream:
+                stream.write(" ")
+            self.assertNotIn("review", self.entry())
+
+    def test_retry_below_minimum_is_a_proposal(self):
+        config = self.run_dir/"config.toml"
+        config.write_text("[solver]\ndt_min=0.0001\n")
+        sha = hashlib.sha256(config.read_bytes()).hexdigest()
+        checkpoint = self.run_dir/"latest.toml"
+        checkpoint.write_text(f'step=2\nfile="ck_000000002.h5"\nconfig="{sha}"\n')
+        record = self.run_dir/"status.toml"
+        failure = ('state="failed"\nfailure_mode="failed"\nstep=2\n'
+                   'checkpoint="ck_000000002.h5"\nattempt_dt_s=0.00009\n')
+        record.write_text(failure)
+        self.assertEqual(self.entry()["retry_stop"],dict(proposed_s=.00009,minimum_s=.0001))
+        self.assertNotIn("clock_stop",self.entry())
+        for a,b in (("step=2","step=3"),("0.00009","0.0001"),("0.00009","+inf"),
+                    ("0.00009","0"),("failed","running"),("000002","000003")):
+            record.write_text(failure.replace(a,b))
+            self.assertNotIn("retry_stop",self.entry())
+        record.write_text(failure)
+        config.write_text("[solver]\ndt_min=0.001\n")
+        self.assertNotIn("retry_stop",self.entry())
+
+    def test_clock_stop(self):
+        record = self.run_dir/"status.toml"
+        failure = ('state = "failed"\nstep = 2\nfailure_mode = "time_resolution"\n'
+                   'time_s = 1.3691189485241373e14\nattempt_dt_s = 0.007\nattempt_error = +inf\n')
+        record.write_text(failure)
+        self.assertEqual(self.entry()["clock_stop"],dict(time_s=1.3691189485241373e14,
+                         attempt_dt_s=.007,spacing_s=.015625))
+        for prior,new in (("0.007","0.008"),("0.007","+inf"),("0.007","-1"),
+                          ("failed","running"),("time_resolution","newton")):
+            record.write_text(failure.replace(prior,new))
+            self.assertNotIn("clock_stop",self.entry())
+
+    def test_ir_prefix_and_exact_clocks(self):
+        from cloud_prefix import INPUTS
+        root = self.run_dir
+        pin, audit = root/"prefix.sha256", root/"audit.csv"
+        names = [*INPUTS, "ck/ck_000000000.h5", "ck/ck_000000001.h5"]
+        (root/"ck").mkdir()
+        for name in names:
+            (root/name).touch()
+        pin.write_text("".join(hashlib.sha256((root/name).read_bytes()).hexdigest()+
+                               "  "+name+"\n" for name in names))
+        digest = hashlib.sha256(pin.read_bytes()).hexdigest()
+        header = "prefix_sha256,step,time_s,time_lo_s,dt_s,"+",".join(viewer["IR_FIELDS"])+"\n"
+        row = digest+",1,1,-1e-19,1,2,0,0,0,0\n"
+        def load(text):
+            audit.write_text(header+text)
+            return viewer["ir_history"](root,pin,audit)
+        replay = load(row)
+        def joined(lo):
+            meta = dict(scalars=["step","time_s","time_lo_s","dt_s"],
+                        frames=[dict(s=[k,k,lo,1]) for k in range(3)])
+            viewer["join_ir"](meta,replay)
+            return meta
+        result = joined(-1e-19)
+        self.assertEqual(result["ir_replay_id"],hashlib.sha256(audit.read_bytes()).hexdigest())
+        self.assertEqual([r["s"][4] for r in result["frames"]],[None,2,None])
+        with self.assertRaisesRegex(ValueError,"clocks"):
+            joined(0)
+        for bad in ("",row+row,row.replace(digest,"x"),row.replace(",2,",",nan,")):
+            with self.assertRaises(ValueError):
+                load(bad)
+        legacy_header = header
+        header = header.rstrip()+",solver_excess\n"
+        with self.assertRaisesRegex(ValueError,"Incomplete signed"):
+            load(row.rstrip()+",1\n")
+        header = header.rstrip()+",excess_gap\n"
+        replay = load(row.rstrip()+",1,1\n")
+        signed = joined(-1e-19)
+        self.assertEqual(signed["frames"][1]["s"][-2:],[1.,1.])
+        verify = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["ir_values"]
+        entry = dict(ir_replay_id=signed["ir_replay_id"],step=2)
+        fields, data = verify(root,signed,entry,(pin,audit))
+        self.assertEqual(fields,signed["scalars"][4:])
+        self.assertEqual(data[1],((1.,-1e-19,1.),signed["frames"][1]["s"][4:]))
+        with self.assertRaisesRegex(ValueError,"identity"):
+            verify(root,signed,entry,None)
+        with self.assertRaisesRegex(ValueError,"outside"):
+            verify(root,signed,dict(entry,step=0),(pin,audit))
+        with self.assertRaises(ValueError):
+            load(row.rstrip()+",1,nan\n")
+        header = header.rstrip()+",angular_excess,storage_gap\n"
+        replay = load(row.rstrip()+",1,1,0.9,0.1\n")
+        enriched = joined(-1e-19)
+        self.assertEqual(enriched["frames"][1]["s"][-2:],[0.9,0.1])
+        fields, data = verify(root,enriched,dict(ir_replay_id=enriched["ir_replay_id"],step=2),(pin,audit))
+        self.assertEqual(fields,enriched["scalars"][4:])
+        self.assertEqual(data[1][1],enriched["frames"][1]["s"][4:])
+        for bad in ("1,1,-2,3","-2,0,1,1","0,0,0,nan"):
+            with self.assertRaises(ValueError):
+                load(row.rstrip()+","+bad+"\n")
+        header = legacy_header
+        (root/names[-1]).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError,"pinned"):
+            load(row)
+
+    def test_radiation_replay_binding(self):
+        run = viewer["Run"](self.run_dir, 1, info)
+        original = run.describe()
+        row = dict(step=2,time_s=1.,dt_s=0.5,err_est=0.25)
+        run.replay = dict(sha256="e"*64,provenance=original["provenance_id"],rows=[row])
+        current = run.describe()
+        self.assertEqual(current["radiation_replay_id"],"e"*64)
+        self.assertNotEqual(original["version"],current["version"])
+        self.assertEqual(original["binary_version"],current["binary_version"])
+        def join(step=2, time=1., dt=0.5, estimate=0.25, mode="trbdf2"):
+            meta = dict(scalars=["step","time_s","dt_s","error_estimate"],
+                        frames=[dict(s=[step,time,dt,estimate])])
+            run.join_replay(meta,{step:mode})
+            return meta["radiation_replay"]
+        self.assertEqual(join(),run.replay)
+        for change in (dict(step=3),dict(time=2),dict(dt=0.3),dict(estimate=0.1),dict(mode="be")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                join(**change)
+        run.replay["provenance"] = "a"*64
+        with self.assertRaisesRegex(ValueError,"provenance"):
+            join()
+
+    def test_replay_types_are_independent(self):
+        run = viewer["Run"](self.run_dir,1,info)
+        initial = run.describe()
+        interval = dict(step=2,time_s=1.,dt_s=0.5,err_est=0.25)
+        run.heat = dict(sha256="1"*64,provenance=initial["provenance_id"],interval=interval,
+                        zone=1,rows=[dict(shell=1,heat_erg=-1.)])
+        current = run.describe()
+        self.assertEqual(current["heat_replay_id"],"1"*64)
+        self.assertNotIn("radiation_replay_id",current)
+        self.assertNotEqual(current["version"],initial["version"])
+        self.assertEqual(current["binary_version"],initial["binary_version"])
+        run.replay = dict(sha256="2"*64,provenance=initial["provenance_id"],rows=[interval])
+        def frame():
+            return dict(scalars=["step","time_s","dt_s","error_estimate"],
+                        frames=[dict(s=[2,1.,0.5,0.25])])
+        data = frame()
+        run.join_replay(data,{2:"trbdf2"})
+        run.join_replay(data,{2:"trbdf2"},heat=True)
+        self.assertEqual(data["heat_replay"],run.heat)
+        self.assertEqual(data["radiation_replay"],run.replay)
+        for key in interval:
+            run.heat["interval"] = dict(interval,**{key:99})
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                run.join_replay(frame(),{2:"trbdf2"},heat=True)
+        run.heat["interval"] = interval
+        with self.assertRaisesRegex(ValueError,"disagree"):
+            run.join_replay(frame(),{2:"be_fallback"},heat=True)
+        run.heat["provenance"] = "3"*64
+        with self.assertRaisesRegex(ValueError,"provenance"):
+            run.join_replay(frame(),{2:"trbdf2"},heat=True)
+
+    def test_heat_requires_selected_managed_run(self):
+        with self.assertRaisesRegex(ValueError,"distinct selected"):
+            server([self.run_dir],0,info,heat_replays=[(self.export,Path("bad"),Path("bad"))])
+
+    def test_radiation_replay_requires_explicit_run(self):
+        with self.assertRaisesRegex(ValueError,"distinct selected"):
+            server([self.run_dir],0,info,replays=[(self.export,Path("bad"),Path("bad"))])
+
+    def test_initial_snapshot_without_step_ledgers(self):
+        verify = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))["verify"]
+        root = self.run_dir
+        (root / "conservation.csv").unlink()
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,0\n")
+        index = self.export / "frames.json"
+        meta = json.loads(index.read_text())
+        meta["frames"].pop()
+        index.write_text(json.dumps(meta))
+        (self.export / "frames.f32").write_bytes(struct.pack("<ff",1,2))
+        self.assertEqual(verify(self.url, "run1", root)["profile_bytes"], 8)
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,1\n")
+        with self.assertRaisesRegex(ValueError, "Local diagnostics"):
+            verify(self.url, "run1", root)
+        (root / "diagnostics.csv").write_text("step,t_yr\n0,0\n1,0.1\n")
+        self.publish(1)
+        with self.assertRaises(FileNotFoundError):
+            verify(self.url, "run1", root)
+
+    def test_full_cloud_audit(self):
+        check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))
+        root = self.run_dir
+        self.publish(1)
+        (root / "diagnostics.csv").write_text(
+            "step,t_yr,time_s,dt_s\n0,0,0,1\n1,0.1,10,10\n2,0.")
+        (root / "solver.csv").write_text(
+            "step,time_s,dt_s,newton,gmres,error_estimate,rejected_newton,rejected_error\n"
+            "1,10,10,3,4,0.1,0,0\n")
+        (root / "conservation.csv").write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
+            "1,10,-5,4,1,0.1,2,3\n")
+        result = check["verify"](self.url+"?run=run1", "run1", root)
+        self.assertEqual((result["frames"], result["profile_bytes"]), (2, 16))
+        entry = self.entry()
+        meta = json.loads(self.get("data/run1/frames.json?v=" + entry["version"]))
+        meta["frames"][-1]["s"][-1] = 0.4
+        with self.assertRaisesRegex(ValueError, "imbalance_per_h2 differs at step 1"):
+            check["check_index"](root, meta, entry)
+        binary = (self.export / "frames.f32").read_bytes()
+        for bad in (binary[:-1], binary+b"x", b"x"+binary[1:]):
+            with self.subTest(length=len(bad)), self.assertRaises(ValueError):
+                check["check_profiles"](root, BytesIO(bad), len(binary))
+        (root / "diagnostics.csv").write_text(
+            "step,t_yr,time_s,dt_s\n0,0,0,1\n1,0.1,11,10\n")
+        with self.assertRaisesRegex(ValueError, "Solver clock"):
+            check["verify"](self.url, "run1", root)
+
+    def test_continuum_steps(self):
+        root = self.run_dir
+        path = root/"radiation_budget.csv"
+        header = "step,dt_s,centre_group1_erg,signed_erg,absolute_erg,shell,group,relative,gross_erg,energy_erg\n"
+        row = "1,10,-1,2,4,1,1,0.5,3,6\n"
+        self.publish(1)
+        index = self.export/"frames.json"
+        meta = json.loads(index.read_text())
+        meta["fields"][1][0] = "logE_1"
+        meta["scalars"].append("dt_s")
+        for frame in meta["frames"]:
+            frame["s"].append(10)
+        index.write_text(json.dumps(meta))
+        (root/"diagnostics.csv").write_text("step,t_yr,dt_s,time_s\n0,0,10,0\n1,0.1,10,10\n")
+        (root/"solver.csv").write_text(
+            "step,time_s,dt_s,mode,newton,gmres,error_estimate,rejected_newton,rejected_error\n"
+            "1,10,10,trbdf2,3,4,0.1,0,0\n")
+        (root/"conservation.csv").write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
+            "1,10,-5,4,1,0.1,2,3\n")
+        def sample():
+            data = json.loads(self.get("data/run1/frames.json?v="+self.entry()["version"]))
+            return dict(zip(data["scalars"],data["frames"][-1]["s"],strict=True))
+        path.write_text(header+row.rstrip())
+        v = self.entry()["version"]
+        self.assertIsNone(sample()["radiation_relative"])
+        path.write_text(header+row)
+        self.assertNotEqual(self.entry()["version"],v)
+        self.assertEqual(sample()["radiation_relative"],.5)
+        verify = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["verify"]
+        self.assertEqual(verify(self.url,"run1",root)["frames"],2)
+        # The same Julia output is readable without a supervisor. It
+        # carries no source identity. An explicit export remains isolated.
+        (root/"provenance.json").unlink()
+        for name in ("latest.toml","boundary.toml","config.toml"):
+            (root/name).touch()
+        raw = viewer["Run"](root,2,info)
+        self.assertFalse(raw.managed)
+        self.assertIn("provenance unavailable",raw.describe()["label"])
+        self.assertNotIn("provenance_id",raw.describe())
+        self.assertIn("radiation_relative",json.loads(raw.read("frames.json",raw.version()))["scalars"])
+        bare = viewer["Run"](self.export,3,info)
+        self.assertNotIn("radiation_relative",json.loads(bare.read("frames.json",bare.version()))["scalars"])
+        (root/"provenance.json").write_text(json.dumps(dict(
+            git="a"*40,args=["replay","bounce"],files={"Project.toml":"abc"})))
+        path.write_text(header+row.replace("0.5,3,6","Inf,3,0"))
+        r = sample()
+        self.assertIsNone(r["radiation_relative"])
+        self.assertEqual(r["radiation_energy_erg"],0.)
+        path.write_text(header+"1,10,0,0,0,missing,missing,missing,missing,missing\n")
+        self.assertIsNone(sample()["radiation_shell"])
+        for bad in (row+row,row.replace("10","11"),row.replace("0.5","0.6"),
+                    row.replace("1,1,0.5","1,2,0.5"),row.replace("1,1,0.5","2,1,0.5")):
+            path.write_text(header+bad)
+            with self.assertRaises(HTTPError) as conflict:
+                sample()
+            self.assertEqual(conflict.exception.code,409)
+
+    def test_stage_energy_quadrature(self):
+        check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))["check_stage_energy"]
+        stats = dict(mode="be_fallback",dt_s="2",step="3")
+        budget = dict(h2_held_erg="-4",h2_escaped_erg="10")
+        parts = dict(endpoint=dict(held_erg_s="-2",escaped_erg_s="5"))
+        check(stats,budget,parts)
+        stats["mode"] = "trbdf2"
+        parts["midpoint"] = dict(held_erg_s="-2",escaped_erg_s="5")
+        check(stats,budget,parts)
+        parts["midpoint"]["held_erg_s"] = "2"
+        with self.assertRaisesRegex(ValueError,"held stage energy"):
+            check(stats,budget,parts)
+
+    def test_line_stages_and_restart(self):
+        root = self.run_dir
+        solver = root / "solver.csv"
+        stages = root / "h2_stages.csv"
+        solver.write_text("step,time_s,dt_s,mode,newton,gmres,error_estimate,rejected_newton,rejected_error,h2_transfers,h2_reuses\n"
+                          "1,10,10,be,3,4,0.1,0,0,2,0\n2,20,10,trbdf2,7,8,0.3,1,0,9,2\n")
+        head = ("step,stage,solves,held_erg_s,escaped_erg_s,relative,thermal\n"
+                "1,endpoint,1,-4,-5,0.1,0.2\n")
+        mid = "2,midpoint,2,5,6,0.3,0.4\n"
+        end = "2,endpoint,3,7,8,0.5,0.6\n"
+        stages.write_text(head + mid + end[:11])
+
+        def read():
+            path = "data/run1/frames.json?v=" + self.entry()["version"]
+            meta = json.loads(self.get(path))
+            return [dict(zip(meta["scalars"],f["s"],strict=True)) for f in meta["frames"]]
+
+        old = self.entry()["version"]
+        initial, partial = read()
+        self.assertIsNone(initial["h2_transfers"])
+        self.assertEqual(partial["h2_reuses"],2)
+        self.assertIsNone(partial["h2_midpoint_relative"])
+        self.assertIsNone(partial["h2_endpoint_thermal"])
+        stages.write_text(head + mid + end)
+        self.assertNotEqual(old,self.entry()["version"])
+        with self.assertRaises(HTTPError) as changed:
+            self.get("data/run1/frames.json?v=" + old)
+        self.assertEqual(changed.exception.code,409)
+        _, full = read()
+        self.assertEqual(full["h2_transfers"],9)
+        self.assertEqual(full["h2_midpoint_relative"],0.3)
+        self.assertEqual(full["h2_endpoint_thermal"],0.6)
+        self.assertEqual(full["h2_endpoint_solves"],3)
+        # Truncation on resume, followed by a one-stage fallback at the same step.
+        stages.write_text(head)
+        self.assertIsNone(read()[1]["h2_endpoint_solves"])
+        solver.write_text(solver.read_text().replace("trbdf2","be_fallback"))
+        stages.write_text(head + end)
+        _, resumed = read()
+        self.assertIsNone(resumed["h2_midpoint_solves"])
+        self.assertEqual(resumed["h2_endpoint_held_erg_s"],7)
+        self.publish(1)
+        _, first = read()
+        self.assertIsNone(first["h2_midpoint_solves"])
+        self.assertEqual(first["h2_endpoint_escaped_erg_s"],-5)
+        self.assertEqual(first["h2_reuses"],0)
+        with self.assertRaises(HTTPError) as private:
+            self.get("data/run1/h2_stages.csv")
+        self.assertEqual(private.exception.code,404)
+
+    def test_mismatched_solver_clock_and_duplicate_stages(self):
+        meta = dict(scalars=["step","time_s","dt_s"],frames=[dict(s=[4,40,10])])
+        path = self.run_dir / "solver.csv"
+        path.write_text("step,time_s,dt_s,gmres\n4,39,10,7\n")
+        with self.assertRaisesRegex(ValueError,"clocks differ"):
+            viewer["join_steps"](meta,path,("gmres",))
+        line = "4,endpoint,1,1,1,0,0\n"
+        path.write_text("step,stage,solves,held_erg_s,escaped_erg_s,relative,thermal\n"+line+line)
+        with self.assertRaisesRegex(ValueError,"unexpected H₂ stages"):
+            viewer["join_stages"](meta,path,{4:"be"})
+
+    def test_gas_epoch_comes_from_the_initial_recipe(self):
+        path = self.run_dir / "provenance.json"
+        meta = json.loads(path.read_bytes())
+        self.assertNotIn("gas_epoch", self.entry())  # replay
+        for recipe, epoch in (("z19", "z = 19"), ("abn02", "red (+9 Myr)"), ("eulerian", "red (+9 Myr)")):
+            meta["args"] = ["run", recipe]
+            path.write_text(json.dumps(meta))
+            entry = self.entry()
+            self.assertEqual(entry["gas_epoch"], epoch)
+            self.assertIn(epoch, entry["label"])
+
+    def test_transient_label_is_explicit(self):
+        path = self.run_dir/"provenance.json"
+        meta = json.loads(path.read_bytes())
+        for flag in ([],["--transient-ir"]):
+            meta["args"] = ["run","eulerian",*flag]
+            path.write_text(json.dumps(meta))
+            self.assertEqual("time-dependent IR" in self.entry()["label"],bool(flag))
+
+    def test_cloud_control_label_requires_saved_status(self):
+        self.assertNotIn("convection off",self.entry()["label"])
+        status = self.run_dir/"status.toml"
+        for value in ("false","true"):
+            status.write_text(f'state = "running"\nstep = 3\nconvection_enabled = {value}\n')
+            self.assertEqual("convection off" in self.entry()["label"],value=="false")
+
+    def test_cia_is_unknown_for_legacy_exports(self):
+        self.assertNotIn("h2_cia",self.entry())
+        for value in ("false","true"):
+            (self.run_dir/"status.toml").write_text(f'state = "running"\nstep = 3\nh2_cia = {value}\n')
+            entry = self.entry()
+            self.assertIs(entry["h2_cia"],value=="true")
+            self.assertEqual(" · CIA" in entry["label"],value=="true")
+
+    def test_figure_two_points_require_identified_inputs(self):
+        import hashlib
+        path = self.run_dir/"provenance.json"
+        meta = json.loads(path.read_bytes())
+        table = "data/abn02_red_fig2.csv"
+        for name in (table,"configs/popiii_default.toml"):
+            meta["files"][name] = hashlib.sha256((ROOT/name).read_bytes()).hexdigest()
+        def reference():
+            path.write_text(json.dumps(meta))
+            version=self.entry()["version"]
+            return json.loads(self.get("data/run1/frames.json?v="+version)).get("abn02")
+        self.assertIsNone(reference())
+        meta["args"] = ["run","eulerian"]
+        ref=reference()
+        self.assertEqual(ref["epoch"],"red")
+        self.assertEqual(ref["sha256"],meta["files"][table])
+        later = ref["next"]
+        self.assertEqual((later["epoch"],later["nominal_yr"]),("third",300000))
+        self.assertEqual(later["curves"]["u"][-2:],[[4.29374,-1.64663],[4.29374,-1.69868]])
+        self.assertEqual(len(later["radius"]["logrho"]),57)
+        self.assertNotIn("red_density",self.entry())
+        meta["args"].append("--red-density")
+        ref=reference()
+        self.assertTrue(self.entry()["red_density"])
+        self.assertIn("integrated red density",self.entry()["label"])
+        a,b=ref["radius"]["logrho"],ref["radius"]["logm"]
+        self.assertEqual((len(a),len(b)),(49,52))
+        self.assertAlmostEqual(10**a[0][0]*6.957e10/3.08567758149e18,10**-5.99673,places=16)
+        self.assertAlmostEqual(10**a[0][1]/(1.22*1.6735575e-24*10**5.81065),1.)
+        self.assertAlmostEqual(10**b[-1][0]*6.957e10/3.08567758149e18,10**2.30268)
+        self.assertEqual(b[-1][1],4.63247)
+        v=ref["curves"]["u"]
+        self.assertEqual(len(v),47)
+        self.assertEqual(min(v,key=lambda pt:pt[1]),[3.52458,-1.78858])
+        self.assertEqual(max(ref["curves"]["logT"],key=lambda pt:pt[1]),[3.84614,3.04851])
+        self.assertAlmostEqual(10**ref["curves"]["xH2"][0][1],10**-2.8536/0.75)
+        blue = "data/abn02_z19_fig2.csv"
+        meta["files"][blue] = hashlib.sha256((ROOT/blue).read_bytes()).hexdigest()
+        meta["args"] = ["run","z19"]
+        later = reference()["next"]
+        self.assertEqual((later["epoch"],later["nominal_yr"]),("red",9000000))
+        self.assertEqual(later["curves"],ref["curves"])
+        meta["args"] = ["run","eulerian"]
+        meta["files"][table]="b"*64
+        self.assertIsNone(reference())
+
+    def test_initial_pressure_fit_label(self):
+        path = self.run_dir / "provenance.json"
+        meta = json.loads(path.read_bytes())
+        for args in ([],["--support-msun","72"],["--support-msun=72"]):
+            meta["args"] = ["run","z19",*args]
+            path.write_text(json.dumps(meta))
+            self.assertEqual("fitted core" in self.entry()["label"],bool(args))
+
+    def test_line_budget(self):
+        (self.run_dir / "conservation.csv").write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
+            "2,15,-6,10,-1,0.02,13,14\n3,17")
+        meta = json.loads(self.get("data/run1/frames.json?v=" + self.entry()["version"]))
+        self.assertEqual(meta["scalars"][-5:-3], ["h2_escaped_erg","h2_held_erg"])
+        self.assertEqual(meta["frames"][0]["s"][-5:], [None]*5)
+        self.assertEqual(meta["frames"][1]["s"][-5:], [13,14,None,None,None])
+
+    def test_line_prefix_uses_unsampled_steps_and_branch_origin(self):
+        path = self.run_dir / "conservation.csv"
+        path.write_text(
+            "step,dE_tot,flux_work,src_net,imbalance,rel_imbalance,h2_escaped_erg,h2_held_erg\n"
+            "31,0,0,0,1e18,0,0,0\n32,0,0,0,1,0,-3,-3\n33,0,0,0,-1e18,0,5,5\n34,17")
+        def prefix(steps):
+            meta = dict(scalars=["step"],frames=[dict(s=[i]) for i in steps])
+            viewer["join_steps"](meta,path,viewer["LEDGERS"][path.name])
+            return [row["s"][-3:] for row in meta["frames"]]
+        self.assertEqual(prefix([30,31,33]),[[None]*3,[1e18,0,None],[1,8,0.125]])
+        self.assertEqual(prefix([30,32])[-1],[1e18,3,float(10**18/3)])
+        path.write_text(path.read_text().replace(",1,0,-3,",",nan,0,-3,"))
+        self.assertEqual(prefix([30,33])[-1],[None]*3)
+
+    def test_exact_join_and_rewind(self):
+        initial = self.entry()
+        self.assertEqual(initial["status"], "unverified")
+        self.assertIn("replay bounce", initial["label"])
+        url = "data/run1/frames.json?v="
+        meta = json.loads(self.get(url + initial["version"]))
+        self.assertEqual(meta["frames"][0]["s"][2:], [None] * 5)
+        self.assertEqual(meta["frames"][1]["s"][2:], [15,-6,10,-1,0.02])
+        self.publish(1)
+        for file in ("frames.json", "frames.f32"):
+            with self.assertRaises(HTTPError) as err:
+                self.get("data/run1/" + file + "?v=" + initial["version"])
+            self.assertEqual(err.exception.code, 409)
+        new = self.entry()
+        self.assertEqual(new["step"], 1)
+        self.assertEqual(json.loads(self.get(url+new["version"]))["frames"][-1]["s"][-2], 1)
+
+    def test_start_resume_and_failed_states(self):
+        root = self.run_dir
+        (root / "status.toml").write_text('state = "step_budget"\nstep = 2\nupdated = 1.0\n')
+        self.assertEqual(self.entry()["status"], "step_budget")
+        lock = root / ".writer"
+        lock.write_text(f"{os.uname().nodename} {os.getpid()}\n")
+        self.assertEqual(self.entry()["status"], "starting")
+        (root / "status.toml").write_text(
+            f'state = "running"\nupdated = {lock.stat().st_mtime + 1}\n')
+        self.assertEqual(self.entry()["status"], "unverified")  # no worker PID
+        lock.unlink()
+        (root / "failure.json").write_text("{}")
+        self.assertEqual(self.entry()["status"], "failed")
+
+    def test_paused_local_worker_and_resume(self):
+        root = self.run_dir
+        lock = root / ".writer"
+        lock.write_text(f"{os.uname().nodename} {os.getpid()}\n")
+        status = root / "status.toml"
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as worker:
+            try:
+                def record(pid):
+                    status.write_text(f'state="running"\nupdated={lock.stat().st_mtime + 1}\npid={pid}\n')
+
+                record(os.getpid())  # real PID, wrong parent
+                self.assertEqual(self.entry()["status"], "unverified")
+                record(worker.pid)
+                before = self.entry()
+                self.assertEqual(before["status"], "running")
+                worker.send_signal(signal.SIGSTOP)
+                _, state = os.waitpid(worker.pid, os.WUNTRACED)
+                self.assertTrue(os.WIFSTOPPED(state))
+                paused = self.entry()
+                self.assertEqual(paused["status"], "paused")
+                self.assertEqual(paused["version"], before["version"])
+                self.assertNotIn("pid", paused)
+                self.assertNotIn("owner", paused)
+                worker.send_signal(signal.SIGCONT)
+                for _ in range(100):
+                    if self.entry()["status"] == "running":
+                        break
+                    time.sleep(.01)
+                self.assertEqual(self.entry()["status"], "running")
+            finally:
+                worker.kill()
+        self.assertEqual(self.entry()["status"], "unverified")
+
+    def test_perf_only_refresh_can_reuse_profiles(self):
+        before = self.entry()
+        (self.export / "perf.csv").write_text("step,wall_s\n1,1.0\n")
+        after = self.entry()
+        self.assertNotEqual(before["version"], after["version"])
+        self.assertEqual(before["binary_version"], after["binary_version"])
+
+    def test_funnel_preserves_existing_routes(self):
+        state = dict(BackendState="Running", Self={"DNSName":"test.example."})
+        for route in ({"TCP":{"10000":{}}}, {"Web":{"test.example:10000":{}}},
+                      {"Foreground":{"id":{"TCP":{"10000":{}}}}}):
+            with patch("subprocess.check_output", side_effect=[json.dumps(state),json.dumps(route)]):
+                with self.assertRaisesRegex(ValueError, "occupied"):
+                    viewer["funnel_host"]()
+        with patch("subprocess.check_output", side_effect=[json.dumps(state),'{"TCP":{"443":{}}}']):
+            self.assertEqual(viewer["funnel_host"](),"test.example:10000")
+        with patch("subprocess.check_output", return_value='{"BackendState":"NeedsLogin"}'):
+            with self.assertRaisesRegex(ValueError, "Sign in"):
+                viewer["funnel_host"]()
+
+    def test_funnel_stops_with_viewer(self):
+        guard = runpy.run_path(str(ROOT / "scripts/explorer/funnel_guard.py"))["guard"]
+        with server([self.run_dir],0,info) as http:
+            with (patch("subprocess.Popen") as start, patch("os.killpg") as stop,
+                  patch("select.select",return_value=([sys.stdin],[],[]))):
+                child = start.return_value.__enter__.return_value
+                child.poll.return_value = None
+                guard(http.socket,"/titan-test")
+                start.assert_called_once_with(["tailscale","funnel","--https=10000",
+                    "--set-path=/titan-test/",f"http://127.0.0.1:{http.server_port}"],start_new_session=True)
+                stop.assert_called_once_with(child.pid,signal.SIGTERM)
+
+    def test_abrupt_viewer_exit(self):
+        # Fake client in a disposable PATH. No contact with the user's tailnet.
+        client = self.run_dir / "tailscale"
+        client.write_text(f"""#!{sys.executable}
+import signal, time
+from pathlib import Path
+def stop(*_):
+    Path("stopped").touch()
+    raise SystemExit
+signal.signal(signal.SIGTERM,stop)
+Path("started").touch()
+time.sleep(12)
+""")
+        client.chmod(0o700)
+        script = """
+import runpy, sys
+from http.server import HTTPServer, BaseHTTPRequestHandler
+serve = runpy.run_path(sys.argv[1])['serve_funnel']
+with HTTPServer(('127.0.0.1',0),BaseHTTPRequestHandler) as http:
+    serve(http,'test.example:10000','/titan-test')
+"""
+        def wait_for(marker):
+            for _ in range(150):
+                if (self.run_dir/marker).exists():
+                    return
+                time.sleep(0.02)
+            self.fail(f"Mock Funnel client never {marker}")
+
+        with subprocess.Popen([sys.executable,"-I","-c",script,viewer["__file__"]],
+                              cwd=self.run_dir, env={**os.environ,"PATH":str(self.run_dir)},
+                              stdout=subprocess.DEVNULL) as process:
+            try:
+                wait_for("started")
+            finally:
+                process.kill()
+                process.wait()
+            wait_for("stopped")
+
+    def test_proxy_mount(self):
+        proxy = "test.example:10000"
+        with server([self.run_dir],0,info,proxy_host=proxy,prefix="/titan-test") as http:
+            thread = threading.Thread(target=http.serve_forever,args=(0.01,))
+            thread.start()
+            try:
+                base = f"http://127.0.0.1:{http.server_port}"
+                for path in ("/data/runs.json","/titan-test/data/runs.json"):
+                    with urlopen(Request(base+path,headers={"Host":proxy}),timeout=3) as response:
+                        self.assertEqual(json.load(response)["runs"][0]["step"],2)
+                        self.assertEqual(response.headers["Referrer-Policy"],"no-referrer")
+                with self.assertRaises(HTTPError) as err:
+                    urlopen(Request(base+"/",headers={"Host":"wrong.example"}),timeout=3)
+                self.assertEqual(err.exception.code,403)
+            finally:
+                http.shutdown()
+                thread.join()
+
+    def test_only_selected_data_are_read(self):
+        def state():
+            return {p:(p.read_bytes(),p.stat().st_mtime_ns)
+                    for p in self.run_dir.rglob("*") if p.is_file()}
+        initial = state()
+        self.assertIn(b"Titan.jl", self.get(""))
+        self.get("data/run1/frames.f32?v=" + self.entry()["version"])
+        for key in ("provenance.json", "ck/state.h5", "../status.toml","conservation.csv"):
+            with self.assertRaises(HTTPError) as err:
+                self.get("data/run1/" + key)
+            self.assertEqual(err.exception.code, 404)
+        self.assertEqual(initial, state())
+
+
+if __name__ == "__main__":
+    unittest.main()

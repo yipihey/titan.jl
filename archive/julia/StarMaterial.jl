@@ -1,0 +1,670 @@
+"""
+    StarMaterial
+
+S4: `StarGas`, the TITAN material for a star whose composition is evolved: per-zone NucNet abundance vectors Y[i,k]
+(19 species, mol/g; `NucNet.SP`), burning, and convective mixing.
+
+* Composition seen by the physics (`xyz`): X = Σ_{p,d} A Y (hydrogen), Y_He = Σ_{³He,⁴He,⁷Li,⁷Be,⁸B} A Y, Z = Σ_{rest} A Y
+  (CNO and F; split C:N:O by `zmix` inside `StellarEOS`). ΣA Y = 1 holds to 1e-15 in the network. Opacity: StellarOpacity κ_R(ρ,T,X)
+  (Y = 1−X, Z_CNO = 0 in the tables) incl. conduction, κ_P; `opac = :z0` restores the Z0Physics table of `StellarGas`.
+* Gas only (E_r is TITAN's). `has_source`/`material_source(m, ρ, T)`: ε_nuc(ρ, T; Y_lagged) net of neutrinos, generic in the number
+  type (ForwardDiff through `NucNet.rates_k`; the screening plasma uses Float64 ρ and the lagged Y, so the ρ-dependence of the screening
+  enhancement, a few % of ∂ε/∂ρ, is not in the Jacobian). The Y of a zone is fixed during the Newton iteration of a step.
+* `burn!(m)` after every converged step (as `PrimordialGas`' `chem!`): per zone `NucNet.burn` at fixed ρ and the temperature of the
+  step (`burnT = :end`: T_n; `:theta`: θT_n + (1−θ)T_o) over Δt → new Y. Energy: the hydro step has already put
+  Einj = Δt (θ ε(ρ_n,T_n) + (1−θ) ε(ρ_o,T_o)) (ρΔV)_θ into the zone (read back from the residual: `TX.step_diag`);
+  the network released Ebur = ε_burn Δt (time average over the substeps, = Σ_r N_A (Q_r − ⟨E_ν⟩_r) nev_r exactly). The difference
+  Ebur − Einj (per gram of the zone) is added to the gas energy e at fixed ρ, and T is re-solved from the EOS with the NEW Y
+  (Newton, 1e-13): total energy (gas + cumulative nuclear release) is conserved to the Newton tolerance; `ledger` records Einj, Ebur
+  (`dabs/Eabs` = Σ|Ebur − Einj|/Σ|Ebur| is the size of the operator-splitting correction, `resid` the energy error of the T re-solve).
+* `mix!(m)` after `burn!`: implicit conservative diffusion of all species on the Lagrangian mass grid,
+  ∂Y/∂t = ∂/∂m[(4πr²ρ)² D ∂Y/∂m], D = α_D ℓ w at interfaces with w > 0 (Stage 2: the TDC turbulent velocity w = `sd.vcv` and mixing length ℓ = `sd.lcv`
+  of the converged state, α_D = `TX.TDCP[].α_D`, as the turbulent mixing of the coupled species in the residual rows; it was the MLT D = v ℓ/3). Tridiagonal, one
+  factorisation for all species. Σ_k dm_k Y_k is conserved to round-off. Composition change at fixed e: T is re-solved at fixed
+  ρ and the zone's gas energy e, so mixing changes no zone's energy (energy exactly conserved; nuclear binding energy moves with
+  the material).
+* S5 (consistent coupling, TR-BDF2): `install_stage_hook!` books, at every converged implicit solve (θ-step, TR stage, BDF stage, BE fallback), the
+  energy injected by the residual's source and lost through the boundary with the weights of the scheme; `burn!` integrates the network along
+  the T/ρ history of the step (`burnT = :path`; E_inj of every stage is known, so TR-BDF2 needs no special case); `solve_step!` iterates a per-zone
+  level factor f_k on ε in the residual (state restored from a snapshot between iterations) until Σ|E_bur − E_inj| ≲ 3e-3 ΣE_bur and no zone's mismatch exceeds `ztol` of its own energy (default 2e-4, the star runs 3e-3, i.e. ΔT/T ≲ 0.2 %; the central zones release 1e-4 of the total, a sum criterion alone left 5 % T_c excursions after the post-step correction). Without a stage
+  hook `burn!` behaves as in S4 (E_inj from `step_diag`, constant T_n, f = 1), which the S4 tests rely on.
+* Time-step control: after burn!, `m.dtcap` = Δt min(dX_max/max_k|ΔX_H|, f_e e/max_{i,k}|ΔY_i|Q_i N_A MeV, ...), consulted by
+  `TitanCore.timstp!` through `TitanCore.DT_HOOKS` and also applied at once to `dtime` (timstp! runs before burn!).
+"""
+module StarMaterial
+
+import ..TitanDriver, ..TitanCore, ..TitanResidFast, ..TitanMaterials, ..Z0Physics, ..StellarEOS, ..StellarOpacity, ..NucNet
+using ForwardDiff
+const TD = TitanDriver; const TF = TD.TF; const TX = TitanResidFast; const TM = TitanMaterials; const TC = TitanCore
+const SE = StellarEOS; const Z0 = Z0Physics; const SO = StellarOpacity; const NN = NucNet
+const NS = NN.NS; const MeV = NN.MeV; const NA = NN.NA
+
+const IH = NN.IDX[:p]; const ID = NN.IDX[:d]
+const HEL = [NN.IDX[s] for s in (:he3, :he4, :li7, :be7, :b8)]
+const METALS = [i for i in 1:NS if !(i == IH || i == ID || i in HEL)]
+# Energy-weighted time-step criterion: Qspec[i] = MeV released when species i is consumed by its main channel (p: 4p→⁴He per proton,
+# D: d(p,γ), ³He: ³He(³He,2p), ⁴He: 3α per α, ⁷Li: 7Li(p,α)). Catalysts and short-lived intermediates (CNO, ⁷Be, ⁸B, ...) have Q = 0:
+# they sit in quasi-equilibrium within the implicit burn step and their (large) binding energies are not released by changing them.
+const Qspec = let q = zeros(NN.NS)
+    q[NN.IDX[:p]] = 6.68; q[NN.IDX[:d]] = 5.494; q[NN.IDX[:he3]] = 12.86; q[NN.IDX[:he4]] = 7.275 / 3; q[NN.IDX[:li7]] = 17.35; q
+end
+# binding energy per nucleus [MeV] from the AME2020 atomic mass excesses (keV): B = Z Δ(¹H) + (A−Z) Δ(n) − Δ
+const BIND = [(NN.ZZ[i] * NN.MEXC[:p] + (NN.AA[i] - NN.ZZ[i]) * NN.MEXC[:n] - NN.MEX[i]) * 1e-3 for i in 1:NS]
+
+"Energy booked at every converged implicit solve of the step (TitanDriver.STAGE_HOOK), with the weights of the scheme."
+mutable struct StageAcc
+    Einj::Vector{Float64}                 # per zone: erg injected by the residual's nuclear source (4π included)
+    Fout::Float64; Fin::Float64           # energy through the outer / inner boundary, erg
+    Tg::Vector{Float64}; dg::Vector{Float64}   # zone T, ρ at the end of the TR stage
+    last::Symbol                          # kind of the last stage booked (:single, :tr, :bdf, :be)
+    ngam::Int
+    nstage::Int
+end
+StageAcc(n) = StageAcc(zeros(n + 2), 0.0, 0.0, zeros(n + 2), zeros(n + 2), :none, 0, 0)
+
+mutable struct StarGas{T} <: TM.Material
+    Y::Matrix{Float64}                    # Y[i, k] mol/g
+    zmix::NamedTuple{(:C, :N, :O),NTuple{3,Float64}}
+    tab::T
+    opac::Symbol                          # :stellar (StellarOpacity) | :z0 (Z0Physics table, as StellarGas)
+    grey::Bool
+    coulomb::Bool; pairs::Bool
+    kcap::Float64                         # soft upper limit of κ_R/κ_P (Γ cap, S5 hand-over; Inf = off)
+    nuc::Bool                             # nuclear source in the residual and burn! on
+    screen::Symbol
+    burnT::Symbol
+    dXmax::Float64; efrac::Float64
+    dtcap::Float64
+    capE::Float64                         # energy part of the post-step cap (burn!)
+    Yprev::Matrix{Float64}                # abundances at the start of burn! (for the net, mixing-aware ΔX_H)
+    mixing::Bool
+    ledger::NamedTuple{(:Einj, :Ebur, :dabs, :Eabs, :resid, :nsteps),NTuple{6,Float64}}   # cumulative totals (erg, 4π incl.); corr = dabs/Eabs
+    last::NamedTuple
+    Dmix::Vector{Float64}                 # diffusion coefficient at interfaces of the last mix!
+    fscale::Vector{Float64}               # S5: last measured E_bur/E_inj⁰ per zone (diagnostic)
+    fslope::Vector{Float64}               # S5: d(E_bur/E_inj⁰)/dΔ [1/s]: predictor of the level factor, f = 1 + fslope·Δ, see solve_step!
+    fcur::Vector{Float64}                 # S5: level factor on ε in the residual of the step being solved (iterated by solve_step!)
+    acc::StageAcc                         # S5: energy booked by the stage hook during the step
+    fcoupling::Bool                       # use fscale (true) or the plain ε of S4 (false)
+end
+function StarGas(n::Integer; X = 0.76, Y = 0.24, Z = 0.0, zmix = SE.ZMIX, tab = Z0.table(), opac = :stellar, grey = false,
+                 coulomb = true, pairs = true, kcap = Inf, nuc = false, screen = :chugunov, burnT = :path, dXmax = 1e-3, efrac = 0.05, mixing = true, fcoupling = true)
+    Yv = zeros(NS, n)
+    s = zmix.C + zmix.N + zmix.O
+    for k in 1:n
+        Yv[IH, k] = X; Yv[NN.IDX[:he4], k] = Y / 4
+        Yv[NN.IDX[:c12], k] = Z * zmix.C / s / 12; Yv[NN.IDX[:n14], k] = Z * zmix.N / s / 14; Yv[NN.IDX[:o16], k] = Z * zmix.O / s / 16
+    end
+    StarGas(Yv, zmix, tab, opac, grey, coulomb, pairs, kcap, nuc, screen, burnT, dXmax, efrac, Inf, Inf, copy(Yv), mixing,
+            (Einj = 0.0, Ebur = 0.0, dabs = 0.0, Eabs = 0.0, resid = 0.0, nsteps = 0.0), (;), zeros(n + 2), ones(n + 2), zeros(n + 2), ones(n + 2), StageAcc(n), fcoupling)
+end
+
+"Metal mass fractions below this are set to zero in the EOS/opacity composition (their effect is far below 1e-18)."
+const ZCUT = 1e-18
+"(X, Y_He, Z) mass fractions of an abundance vector."
+@inline function xyz(Y)
+    X = NN.AA[IH] * Y[IH] + NN.AA[ID] * Y[ID]
+    Yh = 0.0; for i in HEL; Yh += NN.AA[i] * Y[i]; end
+    Z = 0.0; for i in METALS; Z += NN.AA[i] * Y[i]; end
+    Z < ZCUT && (Z = 0.0)             # trace metals (3α makes 1e-240 of C): the Saha/EOS code gives NaN derivatives for such values
+    X, Yh, Z
+end
+@inline zonecomp(m::StarGas, k) = (t = xyz(view(m.Y, :, k)); SE.composition(t[1], t[2], t[3], m.zmix))
+@inline zonecomp(m::StarGas) = zonecomp(m, TX.ZONE[])
+@inline hmass(m::StarGas, k) = NN.AA[IH] * m.Y[IH, k] + NN.AA[ID] * m.Y[ID, k]
+
+"Set the abundances of zone k (a vector of 19 mol/g)."
+setY!(m::StarGas, k, Y) = (m.Y[:, k] .= Y; m)
+function ghosts!(m::StarGas)
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
+    for k in max(a - 2, 1):a-1; m.Y[:, k] .= m.Y[:, a]; end
+    for k in b+1:min(b + 2, size(m.Y, 2)); m.Y[:, k] .= m.Y[:, b]; end
+end
+
+const STAR_FREE_EOS = Ref(get(ENV, "STAR_FREE_EOS", "0") == "1")
+@inline function _star_pe_raw(m::StarGas, ρ, T, cp)
+    if STAR_FREE_EOS[] && isdefined(Main, :FreeEnergyEOS)
+        FE = Main.FreeEnergyEOS
+        u, p = FE.eos_full_ion(ρ, T, cp; pairs = m.pairs, coulomb = m.coulomb)
+        return p, u
+    end
+    g = SE.gas_state(ρ, T, cp; pairs = m.pairs, coulomb = m.coulomb)
+    return g.p, g.e
+end
+@inline _fval(x::ForwardDiff.Dual) = _fval(ForwardDiff.value(x))
+@inline _fval(x) = Float64(x)
+"Chain-rule lift of _star_pe_raw(ρ, T) onto arbitrary outer Duals (avoids compiling 24-wide nested Duals inside EOS)."
+function _star_pe(m::StarGas, ρ, T, cp)
+    if !(ρ isa ForwardDiff.Dual || T isa ForwardDiff.Dual)
+        return _star_pe_raw(m, ρ, T, cp)
+    end
+    D = promote_type(typeof(ρ), typeof(T))
+    ρd = D(ρ); Td = D(T)
+    ρv = ForwardDiff.value(ρd); Tv = ForwardDiff.value(Td)
+    # Note: if outer D is itself a Dual of a Dual, recurse cleanly on value; for 1-level outer Dual, evaluate 2-wide on Float64!
+    if ρv isa ForwardDiff.Dual || Tv isa ForwardDiff.Dual
+        return _star_pe_raw(m, ρd, Td, cp)
+    end
+    # 2-wide ForwardDiff on Float64 (ρv, Tv): exact value + ∂(p,e)/∂(ρ,T)
+    res = ForwardDiff.jacobian(v -> begin
+        p_, e_ = _star_pe_raw(m, v[1], v[2], cp)
+        [p_, e_]
+    end, [Float64(ρv), Float64(Tv)])
+    p0, e0 = _star_pe_raw(m, Float64(ρv), Float64(Tv), cp)
+    Pρ = ForwardDiff.partials(ρd); PT = ForwardDiff.partials(Td)
+    return D(p0, res[1, 1] * Pρ + res[1, 2] * PT), D(e0, res[2, 1] * Pρ + res[2, 2] * PT)
+end
+@inline function TX.material_gas(m::StarGas, ρ, T)
+    p, e = _star_pe(m, ρ, T, zonecomp(m))
+    return p, e, sqrt(5.0 / 3.0 * p / ρ)
+end
+@inline function TX.material_gasne(m::StarGas, ρ, T)
+    cp = zonecomp(m)
+    p, e = _star_pe(m, ρ, T, cp)
+    return p, e, sqrt(5.0 / 3.0 * p / ρ), ρ * cp.νe
+end
+"C¹ soft cap: identity below 0.7c, saturating to c above."
+@inline softcap(κ, c) = isinf(c) ? κ : (κ <= 0.7c ? κ : c - 0.3c * exp(-(κ - 0.7c) / (0.3c)))
+@inline function TX.material_opac(m::StarGas, ρ, T)
+    if m.opac === :z0
+        κR = Z0.kap(m.tab, ρ, T)
+        m.grey && return κR, κR, κR
+        κP = Z0.kapP(m.tab, ρ, T)
+        return κR, κP, κP
+    end
+    X = hmass(m, TX.ZONE[])
+    κR = softcap(SO.kappa_R(ρ, T, X), m.kcap)
+    m.grey && return κR, κR, κR
+    κP = softcap(SO.kappa_P(ρ, T, X), m.kcap)
+    return κR, κP, κP
+end
+function TX.material_thermo(m::StarGas, ρ, T)
+    st = SE.eos(ρ, T; comp = zonecomp(m), pairs = m.pairs, coulomb = m.coulomb, radiation = true)
+    return st.∇ad, st.cP, st.δ
+end
+"Stage-2 TDC local zone thermodynamics for StarGas: Float64 2×2 Jacobian + Hessian lifted onto outer Duals (no 3-deep 24-wide Duals!)."
+function TX.material_lrzone(m::StarGas, k, ρ, T, x, rs, dual::Bool)
+    cp = zonecomp(m, k)
+    ρv = _fval(ρ); Tv = _fval(T)
+    # 1st derivatives at Float64 (ρv, Tv):
+    f1(v) = begin; p_, e_ = _star_pe_raw(m, v[1], v[2], cp); [p_, e_]; end
+    v0 = [ρv, Tv]
+    p0, u0 = _star_pe_raw(m, ρv, Tv, cp)
+    J = ForwardDiff.jacobian(f1, v0)      # 2×2: [pρ pT; uρ uT]
+    D = promote_type(typeof(ρ), typeof(T))
+    z = zero(D)
+    if D <: ForwardDiff.Dual
+        # 2nd derivatives via tiny 4-point central difference in ln ρ, ln T on the exact Float64 J
+        # (accurate to ~1e-10, ZERO 3-deep nested Dual compilation!)
+        h = 1e-5
+        Jrp = ForwardDiff.jacobian(f1, [ρv * exp(h), Tv]); Jrm = ForwardDiff.jacobian(f1, [ρv * exp(-h), Tv])
+        Jtp = ForwardDiff.jacobian(f1, [ρv, Tv * exp(h)]); Jtm = ForwardDiff.jacobian(f1, [ρv, Tv * exp(-h)])
+        dJ_dρ = (Jrp .- Jrm) ./ (2h * ρv)
+        dJ_dT = (Jtp .- Jtm) ./ (2h * Tv)
+        ρd = D(ρ); Td = D(T)
+        Pρ = ForwardDiff.partials(ρd); PT = ForwardDiff.partials(Td)
+        p  = D(p0, J[1, 1] * Pρ + J[1, 2] * PT)
+        u  = D(u0, J[2, 1] * Pρ + J[2, 2] * PT)
+        pρ = D(J[1, 1], dJ_dρ[1, 1] * Pρ + dJ_dT[1, 1] * PT)
+        pT = D(J[1, 2], dJ_dρ[1, 2] * Pρ + dJ_dT[1, 2] * PT)
+        uρ = D(J[2, 1], dJ_dρ[2, 1] * Pρ + dJ_dT[2, 1] * PT)
+        uT = D(J[2, 2], dJ_dρ[2, 2] * Pρ + dJ_dT[2, 2] * PT)
+        d = (; ρ = ρd, T = Td, p, u, dp = (pρ, pT, z, z), du = (uρ, uT, z, z), dS1 = (z, z, z, z), dS2 = (z, z, z, z))
+    else
+        d = (; ρ = ρv, T = Tv, p = p0, u = u0, dp = (J[1, 1], J[1, 2], 0.0, 0.0), du = (J[2, 1], J[2, 2], 0.0, 0.0),
+               dS1 = (0.0, 0.0, 0.0, 0.0), dS2 = (0.0, 0.0, 0.0, 0.0))
+    end
+    return (; cpl = false, d, fr = TX.LResp.lresp_frozen(d), tau = 0.0)
+end
+
+# ----------------------------------------------------------------------------------------------- nuclear source
+"""
+    eps_nuc(ρ, T, Y; screen) -> ε [erg g⁻¹ s⁻¹]
+
+Net of neutrino losses, generic in the number type of ρ, T (screening plasma from Float64 ρ and the abundances Y).
+"""
+function eps_nuc(ρ, T, Y; screen = :chugunov)
+    pl = NN.Plasma(Float64(ForwardDiff.value(ρ)), Y)
+    k = NN.rates_k(T, ρ, pl, NN.ye_of(Y); screen)
+    e = zero(T) * 1.0
+    for (ir, r) in enumerate(NN.NET)
+        e += (NA * MeV * (r.Q - r.Enu)) * NN.event(r, k[ir], Y)
+    end
+    e
+end
+TX.has_source(m::StarGas) = m.nuc
+TX.material_source(m::StarGas, ρ, T) = m.nuc ? (m.fcoupling ? m.fcur[TX.ZONE[]] : 1.0) * eps_nuc(ρ, T, view(m.Y, :, TX.ZONE[]); screen = m.screen) : zero(T)
+
+# ----------------------------------------------------------------------------------------------- state fills
+function TM.fill_eos!(m::StarGas)
+    dn, tn = TM.v(:dn), TM.v(:tn)
+    pgn, egn, asn, xnen = TM.v(:pgn), TM.v(:egn), TM.v(:asn), TM.v(:xnen)
+    @inbounds for k in TM.krange()
+        ρ, T = dn[k], tn[k]
+        (ρ > 0 && T > 0) || continue
+        TX.ZONE[] = k
+        pg, eg, as_, ne = TX.material_gasne(m, ρ, T)
+        pgn[k] = pg; egn[k] = eg; asn[k] = as_; xnen[k] = ne
+    end
+    nothing
+end
+function TM.fill_opac!(m::StarGas)
+    dn, tn = TM.v(:dn), TM.v(:tn)
+    chifn, xken, xkpn, xnen = TM.v(:chifn), TM.v(:xken), TM.v(:xkpn), TM.v(:xnen)
+    @inbounds for k in TM.krange()
+        (dn[k] > 0 && tn[k] > 0) || continue
+        TX.ZONE[] = k
+        χ, κE, κP = TX.material_opac(m, dn[k], tn[k])
+        chifn[k] = χ; xken[k] = κE; xkpn[k] = κP
+        xnen[k] = TX.material_gasne(m, dn[k], tn[k])[4]
+    end
+    nothing
+end
+
+"Refresh ghost zones, EOS, opacity, E_r + e_g sums after the state arrays were changed by burn!/mix!."
+refresh!() = TC._ghost_and_derived!(:update, () -> TD.EOS[](), () -> TD.OPAC[]())
+
+# ----------------------------------------------------------------------------------------------- hooks for a composite material
+"""
+S6: `StarGas` as the abundance holder of another installed material (PopIIIMaterial.NetGas, hot branch). `TSOLVE[] = (ρ, e, T0, comp) -> (T, err)`
+replaces `T_of_e` (the other material's e(ρ, T)); `ZONEOK[] = k -> Bool` restricts burn!/predict_cap to the zones the stellar physics applies to.
+`nothing` (default): S5 unchanged.
+"""
+const TSOLVE = Ref{Any}(nothing); const ZONEOK = Ref{Any}(nothing)
+@inline zok(k) = ZONEOK[] === nothing || ZONEOK[](k)
+@inline t_solve(m, ρ, e, T0, comp) = TSOLVE[] === nothing ? T_of_e(ρ, e, T0, comp; pairs = m.pairs, coulomb = m.coulomb) : TSOLVE[](ρ, e, T0, comp)
+# ----------------------------------------------------------------------------------------------- T from e
+"T such that e_gas(ρ, T; comp) = e (Newton in ln T with c_V, safeguarded). Returns (T, relative error of e)."
+function T_of_e(ρ, e, T0, comp; pairs = true, coulomb = true)
+    use_fe = STAR_FREE_EOS[] && isdefined(Main, :FreeEnergyEOS)
+    T = T0; lo = 0.0; hi = Inf
+    err = Inf
+    for it in 1:40
+        if use_fe
+            FE = Main.FreeEnergyEOS
+            ev = FE.eos_full_ion(ρ, T, comp; pairs, coulomb)[1]
+            cV = ForwardDiff.derivative(t_ -> FE.eos_full_ion(ρ, t_, comp; pairs, coulomb)[1], T)
+        else
+            st = SE.eos(ρ, T; comp, pairs, coulomb)
+            ev = st.e; cV = st.cV
+        end
+        f = ev - e; err = abs(f) / max(abs(e), 1e-30)
+        err < 1e-12 && return T, err
+        f > 0 ? (hi = T) : (lo = T)
+        Tn = T - f / cV
+        Tn = Tn <= lo || Tn >= hi ? (isfinite(hi) && lo > 0 ? sqrt(lo * hi) : (isfinite(hi) ? 0.5 * hi : 2T)) : Tn
+        Tn = clamp(Tn, 0.3T, 3T)
+        T = Tn
+    end
+    ev = use_fe ? Main.FreeEnergyEOS.eos_full_ion(ρ, T, comp; pairs, coulomb)[1] : SE.eos(ρ, T; comp, pairs, coulomb).e
+    T, abs(ev - e) / max(abs(e), 1e-30)
+end
+
+# ----------------------------------------------------------------------------------------------- stage hook
+const γTR = 2 - sqrt(2.0); const ATR = 1 / (γTR * (2 - γTR))      # TR-BDF2: y_{n+1} = A y_γ − B y_n + (1−γ)/(2−γ) Δ f(y_{n+1})
+"""
+    install_stage_hook!(m)
+
+Registers `TitanDriver.STAGE_HOOK`: after every converged implicit solve (θ-step `:single`, TR-BDF2 stage 1 `:tr`, stage 2 `:bdf`,
+backward-Euler fallback `:be`) one Float64 residual evaluation books, per zone, the energy injected by the nuclear source
+(srcw·dt_stage) and the energy that left through the outer boundary (fout), weighted as the scheme combines the stages
+(y_{n+1} = A y_γ − B y_n + C₂Δ f(y_{n+1}) ⇒ weight A on stage 1, 1 on stage 2; A γ + C₂ = 1). The state T, ρ at the end of
+stage 1 is kept as the middle knot of the temperature history that `burn!` integrates.
+"""
+function install_stage_hook!(m::StarGas)
+    TD.STAGE_HOOK[] = function (kind, dt)
+        a = m.acc
+        dn, tn = TM.v(:dn), TM.v(:tn)
+        sd = TX.stage_diag(dt)
+        w = 1.0
+        if kind === :tr || kind === :single || kind === :be
+            fill!(a.Einj, 0.0); a.Fout = 0.0; a.Fin = 0.0; a.nstage = 0
+        end
+        kind === :tr && (w = ATR)
+        for k in eachindex(a.Einj); k <= length(sd.srcw) && (a.Einj[k] += w * 4π * sd.srcw[k] * dt); end
+        a.Fout += w * 4π * sd.fout; a.Fin += w * 4π * sd.fin
+        if kind === :tr; copyto!(a.Tg, tn); copyto!(a.dg, dn); end
+        a.last = kind; a.nstage += 1
+        nothing
+    end
+    nothing
+end
+
+# ----------------------------------------------------------------------------------------------- burn!
+"ln-quadratic (3 knots at s = 0, γ, 1) or ln-linear (2 knots at 0, 1) interpolation."
+@inline function pathval(s, v0, vg, v1, tr::Bool)
+    if tr
+        γ = γTR
+        return v0 * (s - γ) * (s - 1) / γ + vg * s * (s - 1) / (γ * (γ - 1)) + v1 * s * (s - γ) / (1 - γ)
+    end
+    (1 - s) * v0 + s * v1
+end
+
+"""
+    burn_zone(m, k, dt, tr, legacy) -> (Y_new, e_released [erg/g])
+
+Network integration of zone k over the step along the T/ρ history booked by the stage hook (see `burn!`). Does not change `m`.
+"""
+function burn_zone(m::StarGas, k, dt, tr::Bool, legacy::Bool)
+    dn, tn, to, do_ = TM.v(:dn), TM.v(:tn), TM.v(:to), TM.v(:do)
+    acc = m.acc; ρ = dn[k]; Y0 = m.Y[:, k]
+    dt > 0 || return Y0, 0.0                    # Δt below the resolution of t (ulp(t) = 0.125 s at 7e14 s): timen − timeo = 0, nothing burns
+    if m.burnT === :end || legacy
+        res = NN.burn(Y0, ρ, tn[k], dt; screen = m.screen); return res.Y, res.ε * dt
+    end
+    l0, l1 = log(to[k]), log(tn[k]); lg = tr ? log(acc.Tg[k]) : 0.0
+    r0, r1 = log(do_[k]), log(ρ); rg = tr ? log(acc.dg[k]) : 0.0
+    dl = max(abs(l1 - l0), tr ? abs(lg - l0) : 0.0)
+    ns = tn[k] < 2e6 ? 1 : clamp(ceil(Int, 16dl / 0.15), 1, 6)
+    Yk = Y0; eb = 0.0
+    for j in 1:ns
+        sj = (j - 0.5) / ns
+        Tj = exp(pathval(sj, l0, lg, l1, tr)); ρj = exp(pathval(sj, r0, rg, r1, tr))
+        res = NN.burn(Yk, ρj, Tj, dt / ns; screen = m.screen)
+        eb += res.ε * dt / ns; Yk = res.Y
+    end
+    if !(isfinite(eb) && all(isfinite, Yk))     # report the knots, keep the zone's composition, book no release
+        println("burn_zone: non-finite release in zone $k (tr $tr, ns $ns, dt $dt): T_o $(to[k]) T_g $(tr ? acc.Tg[k] : NaN) T_n $(tn[k]) ρ_o $(do_[k]) ρ_g $(tr ? acc.dg[k] : NaN) ρ_n $ρ Y0 finite $(all(isfinite, Y0)) eb $eb"); flush(stdout)
+        return Y0, 0.0
+    end
+    Yk, eb
+end
+
+"""
+    burn!(m::StarGas; dt = timen − timeo) -> NamedTuple
+
+After a converged step. Per zone the network is integrated over the step along the temperature/density history of the step
+(`burnT = :path`: ln T and ln ρ interpolated through the knots (t_n, T_o), [(t_γ, T_γ) for TR-BDF2], (t_{n+1}, T_n), in `nseg` equal
+segments with `nseg` ≈ 16 Δln T / 0.15, 1..6; `:end`: constant T_n, S4 behaviour). The energy booked by the stage hook as injected
+by the residual E_inj is compared with the released E_bur; their difference is added to the zone's gas energy at fixed ρ (total
+energy exactly conserved). The ratio E_bur/E_inj⁰ (E_inj⁰ = E_inj/f used, f = 1 + fslope Δ) gives the new slope fslope = (E_bur/E_inj⁰ − 1)/Δ, so the residual of the next
+step (any Δ) injects ε·(1 + fslope Δ) (`fcoupling`): the implicit T-dependence of the residual's heating is kept, its level follows the network
+(the dominant mismatch, the growth of ε through the self-produced CNO and the T history, is linear in Δ).
+"""
+function burn!(m::StarGas; dt = TF.getscalar(:timen) - TF.getscalar(:timeo), sd = nothing)
+    m.nuc || return (; Einj = 0.0, Ebur = 0.0, corr = 0.0, resid = 0.0, dXH = 0.0, dtcap = Inf)
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
+    dn, tn, egn, to, do_ = TM.v(:dn), TM.v(:tn), TM.v(:egn), TM.v(:to), TM.v(:do)
+    dvoln = TM.v(:dvoln)
+    acc = m.acc
+    m.Yprev .= m.Y
+    tr = acc.last === :bdf
+    legacy = acc.nstage == 0                      # no stage hook booked this step: S4 behaviour (E_inj from step_diag, constant T_n, f = 1)
+    if legacy
+        sd === nothing && (sd = TX.step_diag(dt))
+        fill!(acc.Einj, 0.0); for k in eachindex(sd.srcw); acc.Einj[k] = 4π * sd.srcw[k] * dt; end
+        tr = false
+    end
+    Einj = 0.0; Ebur = 0.0; Eabs = 0.0; dcorr = 0.0; resid = 0.0; dXH = 0.0; dEfrac = 0.0; dEsp = 0.0
+    fnew = ones(length(m.fscale)); slope_new = zeros(length(m.fscale))
+    for k in a:b
+        zok(k) || continue
+        ρ = dn[k]; mk = 4π * dn[k] * dvoln[k]
+        Y0 = m.Y[:, k]
+        Yk, eb = burn_zone(m, k, dt, tr, legacy)
+        ei = acc.Einj[k]                         # erg injected in the zone by the residual (stage weights included)
+        Einj += ei; Ebur += eb * mk; Eabs += abs(eb * mk)
+        dcorr += abs(eb * mk - ei)
+        # next step's level factor: network release over this step / what the residual would have injected with f = 1
+        ei0 = ei / m.fcur[k]                         # what the residual would have injected with the level factor 1
+        fnew[k] = (m.fcoupling && !legacy && ei0 > 0 && eb * mk > 1e-6 * ei0) ? clamp(eb * mk / ei0, FLIM[1], FLIM[2]) : 1.0
+        slope_new[k] = fnew[k] == 1.0 ? 0.0 : (fnew[k] - 1.0) / dt        # predictor for the next step's f (solve_step!)
+        et = egn[k] + (eb * mk - ei) / mk
+        m.Y[:, k] .= Yk
+        comp = zonecomp(m, k)
+        Tn, er = t_solve(m, ρ, et, tn[k], comp)
+        resid = max(resid, er); tn[k] = Tn
+        dXH = max(dXH, abs(NN.AA[IH] * (Yk[IH] - Y0[IH]) + NN.AA[ID] * (Yk[ID] - Y0[ID])))
+        for i in 1:NS
+            dEsp = max(dEsp, abs(Yk[i] - Y0[i]) * Qspec[i] * NA * MeV / abs(et))
+        end
+        dEfrac = max(dEfrac, abs(eb) / abs(et))
+    end
+    m.fscale .= fnew; m.fslope .= slope_new; acc.nstage = 0
+    ghosts!(m)
+    tn[a-1] = tn[a]; tn[b+1] = tn[b]; tn[b+2] = tn[b]
+    refresh!()
+    cap = Inf
+    dXH > 0 && !REGION_CAP[] && (cap = min(cap, dt * m.dXmax / dXH))
+    dE = max(dEsp, dEfrac)
+    capE = dE > 0 ? dt * m.efrac / dE : Inf
+    m.capE = capE; cap = min(cap, capE)
+    m.dtcap = cap
+    TF.setscalar!(:dtime, min(TF.getscalar(:dtime), cap))
+    corr = Ebur == 0 ? 0.0 : dcorr / abs(Ebur)
+    L = m.ledger
+    m.ledger = (Einj = L.Einj + Einj, Ebur = L.Ebur + Ebur, dabs = L.dabs + dcorr, Eabs = L.Eabs + Eabs, resid = max(L.resid, resid), nsteps = L.nsteps + 1)
+    m.last = (; Einj, Ebur, corr, resid, dXH, dtcap = cap, dEsp, dEfrac, Fout = acc.Fout, kind = acc.last)
+end
+
+"""
+    install_state_predictor!(; maxratio = 1.5)
+
+Newton's initial guess of a step (TitanCore.PEQ_HOOK): T and E_r of every zone are extrapolated in time, ln y(t_n + Δ) = ln y_n + (Δ/Δ_prev)
+(ln y_n − ln y_{n−1}) (ratio capped at `maxratio`; the grid is extrapolated by `peq!` as before). TITAN starts from the old state,
+which in a star evolving on t_KH ≫ t_dyn is off by the change of the last step in every zone; for a convective core the error of ∇ − ∇_ad
+(∼ 1e-3 against the solution's 1e-7) puts Newton on the (∇ − ∇_ad)^{3/2} law of the MLT flux far from its root, where it converges only
+linearly, by the factor 1 − 1/p = ⅓ per iteration (8–14 iterations per step, and dt limited by the iteration count).
+"""
+function install_state_predictor!(; maxratio = 1.5)
+    hist = Ref{Any}(nothing)
+    TC.PEQ_HOOK[] = function ()
+        a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
+        tn, ern = TM.v(:tn), TM.v(:ern)
+        t_old = TF.getscalar(:timeo); dt = TF.getscalar(:dtime)
+        cur = (; t = t_old, T = copy(tn), E = copy(ern))
+        h = hist[]
+        if h !== nothing && t_old > h.t
+            r = clamp(dt / (t_old - h.t), 0.0, maxratio)
+            for k in a:b
+                (h.T[k] > 0 && h.E[k] > 0 && tn[k] > 0 && ern[k] > 0) || continue
+                tn[k] *= clamp((cur.T[k] / h.T[k])^r, 0.8, 1.25); ern[k] *= clamp((cur.E[k] / h.E[k])^r, 0.5, 2.0)
+            end
+        end
+        hist[] = cur
+        nothing
+    end
+    nothing
+end
+
+"""
+    solve_step!(m, stepfn; tol = 2e-3, maxit = 4) -> (mismatch, iterations)
+
+One implicit step with a nuclear source that is consistent with the network (`stepfn()` = `TitanDriver.STEPFN[]`, which starts from
+`peq`). The residual's source is ε(ρ,T;Y_lag)·f_k with a per-zone level factor f_k = `fcur`. Starting from the predictor
+f_k = 1 + fslope_k Δ, the step is solved, the network is integrated along the step's T/ρ history (`burn_zone`, no commit) and
+f_k ← E_bur,k/E_inj⁰,k (E_inj⁰ = E_inj/f used) until Σ|E_bur − E_inj| ≤ tol Σ E_bur; between iterations the state is restored from a
+snapshot. The implicit T-dependence of the heating stays in the Jacobian, so the thermostat of the burning core is implicit, and what
+`burn!` has to correct afterwards (E_bur − E_inj) is ≲ tol of the energy released: no operator-splitting heat pulse at the end of a step.
+"""
+const VERBOSE_SPLIT = Ref(false)
+"Range of the level factor f_k on ε in the residual: zones where ³He, D or the CNO catalysts relax within a step (cool edge of the core) release far less than ε(Y_lag)·Δ."
+const FLIM = (1e-3, 1e2)
+function solve_step!(m::StarGas, stepfn; tol = 2e-3, maxit = 4, ztol = 2e-4)
+    if !(m.nuc && m.fcoupling); stepfn(); return (NaN, 1, NaN); end
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
+    dt_plan = TF.getscalar(:dtime)
+    m.fcur .= clamp.(1 .+ m.fslope .* dt_plan, FLIM[1], FLIM[2])
+    snap = TD.snapshot()
+    mism = Inf; zmis = Inf; it = 0
+    for outer it in 1:maxit
+        stepfn()
+        dt = TF.getscalar(:timen) - TF.getscalar(:timeo)
+        tn, dn, dvoln, egn = TM.v(:tn), TM.v(:dn), TM.v(:dvoln), TM.v(:egn); acc = m.acc
+        tr = acc.last === :bdf
+        sumb = 0.0; sumd = 0.0; zmis = 0.0; fnewv = copy(m.fcur)
+        for k in a:b
+            (tn[k] < 1e6 || acc.Einj[k] <= 0) && (fnewv[k] = 1.0; continue)
+            Yk, eb = burn_zone(m, k, dt, tr, false)
+            mk = 4π * dn[k] * dvoln[k]; ebk = eb * mk; sumb += ebk; sumd += abs(ebk - acc.Einj[k])
+            zmis = max(zmis, abs(ebk - acc.Einj[k]) / (mk * abs(egn[k])))      # the heat the post-step correction would add, relative to the zone's own energy
+            ei0 = acc.Einj[k] / m.fcur[k]
+            fnewv[k] = (ebk > 1e-6 * ei0) ? clamp(ebk / ei0, FLIM[1], FLIM[2]) : 1.0
+            VERBOSE_SPLIT[] && abs(ebk - acc.Einj[k]) > 1e-3 * 1e47 && println("         zone ", k - a + 1, " Ebur ", ebk, " Einj ", acc.Einj[k], " f ", m.fcur[k], " -> ", fnewv[k], " T ", tn[k])
+        end
+        mism = sumb > 0 ? sumd / sumb : 0.0
+        VERBOSE_SPLIT[] && println("      split it ", it, " mism ", round(mism; sigdigits = 3), " zone-wise ", round(zmis; sigdigits = 3))
+        (mism <= tol && zmis <= ztol || it == maxit) && break
+        TD.restore!(snap); m.fcur .= fnewv
+    end
+    (mism, it, zmis)
+end
+
+"S5: the X_H part of the time-step cap comes from `predict_cap` only (rates averaged over the mixed regions of the last `mix!`), not from the per-zone burn of `burn!`: a convective core is homogenised within the step, so the central zone's own ΔX_H (10× the region's mean) is not what the lagged composition sees."
+const REGION_CAP = Ref(false)
+const WHICH = Ref{Any}(nothing)
+"""
+    predict_cap(m) -> dt [s]
+
+Composition/energy time-step criterion on the converged state of the step just taken, from the instantaneous rates of the
+network with the current abundances (what the next hydro step will lag): per zone dt ≤ dX_max/|dX_H/dt|, dt ≤ f_e e/ε,
+dt ≤ f_e e/(max_i |dY_i/dt| Q_i N_A MeV). Called through `TC.DT_HOOKS` inside `timstp!`.
+"""
+function predict_cap(m::StarGas; verbose = false)
+    m.nuc || return Inf
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
+    dn, tn, egn = TM.v(:dn), TM.v(:tn), TM.v(:egn)
+    cap = Inf
+    fHs = zeros(b - a + 1); wts = [dn[k] * TM.v(:dvoln)[k] for k in a:b]
+    for k in a:b
+        zok(k) || continue
+        Yk = view(m.Y, :, k)
+        kr = NN.rates_k(tn[k], dn[k], NN.Plasma(dn[k], Yk), NN.ye_of(Yk); screen = m.screen)
+        f = NN.ydot(Yk, kr)
+        ε = 0.0
+        for (ir, r) in enumerate(NN.NET); ε += NA * MeV * (r.Q - r.Enu) * NN.event(r, kr[ir], Yk); end
+        fHs[k-a+1] = NN.AA[IH] * f[IH] + NN.AA[ID] * f[ID]
+        c1 = ε != 0 ? m.efrac * abs(egn[k]) / abs(ε) : Inf
+        fbs = [abs(f[i]) * Qspec[i] for i in 1:NS] .* (NA * MeV); fb = maximum(fbs)
+        c2 = fb > 0 ? m.efrac * abs(egn[k]) / fb : Inf
+        verbose && min(c1, c2) <= cap && (WHICH[] = (zone = k, eps = ε, species = NN.SP[argmax(fbs)], cap_eps = c1, cap_bind = c2, T = tn[k], rho = dn[k]))
+        cap = min(cap, c1, c2)
+    end
+    # X_H rate: averaged over the connected mixed (convective) regions of the last mix! (mixing redistributes the change)
+    D = m.Dmix; j = 1
+    while j <= length(fHs)
+        j2 = j
+        while j2 < length(fHs) && j2 + a < length(D) && D[a+j2] > 0; j2 += 1; end
+        fm = sum(fHs[j:j2] .* wts[j:j2]) / sum(wts[j:j2])
+        fm != 0 && (cap = min(cap, m.dXmax / abs(fm)))
+        j = j2 + 1
+    end
+    cap
+end
+
+"Install the composition criterion in timstp! (replaces an earlier one)."
+function install_dt_hook!(m::StarGas)
+    filter!(h -> !(hasproperty(h, :tag) && false), TC.DT_HOOKS)
+    empty!(TC.DT_HOOKS)
+    push!(TC.DT_HOOKS, () -> min(m.dtcap, predict_cap(m)))
+    nothing
+end
+
+# ----------------------------------------------------------------------------------------------- mixing
+"""
+    mix_species!(Y, D, dm, area, dt) -> Y
+
+Conservative implicit diffusion of the columns of `Y[:, 1:n]` (zones) with D[k] at the interface between zones k−1 and k (D[1] and
+D[n+1] unused), zone masses dm[k] (g), interface mass-flux area densities area[k] = 4πr_k²ρ_k (g/cm). Returns Y updated in place.
+"""
+function mix_species!(Y::AbstractMatrix, D::AbstractVector, dm::AbstractVector, area::AbstractVector, dt)
+    n = size(Y, 2)
+    c = zeros(n + 1)                       # flux coefficient at interfaces 2..n
+    for k in 2:n
+        D[k] > 0 || continue
+        c[k] = area[k]^2 * D[k] / (0.5 * (dm[k-1] + dm[k]))
+    end
+    lo = zeros(n); di = zeros(n); up = zeros(n)
+    for k in 1:n
+        di[k] = dm[k] / dt + c[k] + c[k+1]
+        k > 1 && (lo[k] = -c[k])
+        k < n && (up[k] = -c[k+1])
+    end
+    # Thomas, one factorisation for all species; solve for the change δ = Y' − Y (A δ = −L Y, flux form) and refine once,
+    # so that the round-off of the conserved sum scales with |δ|, not with |Y|
+    cp = zeros(n); w = zeros(n)
+    w[1] = di[1]; cp[1] = up[1] / di[1]
+    for k in 2:n; w[k] = di[k] - lo[k] * cp[k-1]; cp[k] = up[k] / w[k]; end
+    ns = size(Y, 1); dp = zeros(n); dp2 = zeros(n); δ = zeros(n); rr = zeros(n); F = zeros(n + 1)
+    function solve!(out, rhs)
+        dp[1] = rhs[1] / w[1]
+        for k in 2:n; dp[k] = (rhs[k] - lo[k] * dp[k-1]) / w[k]; end
+        out[n] = dp[n]
+        for k in n-1:-1:1; out[k] = dp[k] - cp[k] * out[k+1]; end
+    end
+    for i in 1:ns
+        for k in 2:n; F[k] = c[k] * (Y[i, k] - Y[i, k-1]); end          # F[1] = F[n+1] = 0 (no flux through the ends)
+        for k in 1:n; rr[k] = F[k+1] - F[k]; end                          # −(L Y)_k·(−1): dm dY/dt = F_{k+1} − F_k
+        solve!(δ, rr)
+        for rep in 1:2                                                    # iterative refinement with the exact flux-form residual
+            for k in 2:n; F[k] = c[k] * (Y[i, k] + δ[k] - Y[i, k-1] - δ[k-1]); end
+            for k in 1:n; rr[k] = F[k+1] - F[k] - dm[k] / dt * δ[k]; end
+            solve!(dp2, rr); δ .+= dp2
+        end
+        for k in 1:n; Y[i, k] += δ[k]; end
+    end
+    Y
+end
+
+"""
+    mix!(m; dt, sd = TX.step_diag(dt)) -> NamedTuple
+
+Convective mixing over the step just taken (see the module docstring): D = α_D ℓ w at the interfaces where the converged w > 0, nowhere else. Stage 7 deleted the S5 patches
+`bridge` (gap filling: it set D > 0 at interfaces where TDC has w = 0), `tmax` (partial mixing: λ ≈ 1e-3 in 94 % of the steps of the zie1 S16 overturn window, because the largest fixed-e
+T re-solve change of a zone, with and without the patches, is a median 7 %, up to a factor 2.9 (dEmax), which the 2 % limit read as a mixing-induced shift) and `capmix` (mixing limiting dt; it was already off in every caller): see docs/POPIII_PROTO.md Stage 7.
+Returns (cons = max_i |Δ(Σ dm Y_i)|/Σ dm Y_i, nconv = number of interfaces with D > 0, Dmax, t_turn = min over convective interfaces of ℓ/v, dEmax = max zone T change of the fixed-e re-solve).
+"""
+function mix!(m::StarGas; dt = TF.getscalar(:timen) - TF.getscalar(:timeo), sd = nothing, D = nothing)
+    # A step of zero duration mixes nothing. It happens when the retry loop has halved Δt below the spacing of Float64 at the
+    # current time (0.125 s at t = 7e14 s), so that timen == timeo; dm/dt in mix_species! is then infinite and the compositions
+    # of the convective zones come back NaN (same case as the dt > 0 guard of burn_zone).
+    (isfinite(dt) && dt > 0) || (println("mix!: step of zero duration (dt = $dt), no mixing"); return (; cons = 0.0, nconv = 0, Dmax = 0.0, t_turn = Inf, dEmax = 0.0))
+    sd === nothing && (sd = TX.step_diag(dt))
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
+    dn, tn, egn, rn, dvoln = TM.v(:dn), TM.v(:tn), TM.v(:egn), TM.v(:rn), TM.v(:dvoln)
+    n = b - a + 1
+    Di = zeros(n + 1)                       # Di[j] at the interface between zones a+j-2 and a+j-1 (j = 2..n)
+    for j in 2:n
+        k = a + j - 1
+        Di[j] = D === nothing ? (sd.vcv[k] > 0 ? TX.TDCP[].α_D * sd.lcv[k] * sd.vcv[k] : 0.0) : D[k]
+    end
+    m.Dmix = zeros(length(dn)); for j in 2:n; m.Dmix[a+j-1] = Di[j]; end
+    any(>(0), Di) || return (; cons = 0.0, nconv = 0, Dmax = 0.0, t_turn = Inf, dEmax = 0.0)    # (burn!'s local cap stands)
+    dm = [4π * dn[a+j-1] * dvoln[a+j-1] for j in 1:n]
+    area = zeros(n + 1); for j in 2:n; k = a + j - 1; area[j] = 4π * rn[k]^2 * 0.5 * (dn[k-1] + dn[k]); end
+    Y = m.Y[:, a:b]
+    tot0 = [sum(Y[i, j] * dm[j] for j in 1:n) for i in 1:NS]
+    mix_species!(Y, Di, dm, area, dt)
+    tot1 = [sum(Y[i, j] * dm[j] for j in 1:n) for i in 1:NS]
+    cons = maximum(abs(tot1[i] - tot0[i]) / tot0[i] for i in 1:NS if tot0[i] > 0; init = 0.0)
+    dEmax = 0.0
+    for j in 1:n
+        k = a + j - 1
+        any(Y[:, j] .!= m.Y[:, k]) || continue
+        m.Y[:, k] .= Y[:, j]
+        Tn, _ = t_solve(m, dn[k], egn[k], tn[k], zonecomp(m, k))
+        dEmax = max(dEmax, abs(Tn / tn[k] - 1)); tn[k] = Tn
+    end
+    ghosts!(m)
+    tn[a-1] = tn[a]; tn[b+1] = tn[b]; tn[b+2] = tn[b]
+    refresh!()
+    tt = Inf
+    for j in 2:n; k = a + j - 1; Di[j] > 0 && (tt = min(tt, sd.lcv[k] / sd.vcv[k])); end
+    (; cons, nconv = count(>(0), Di), Dmax = maximum(Di), t_turn = tt, dEmax)
+end
+
+# ----------------------------------------------------------------------------------------------- diagnostics
+"Total nuclear power ∫ε dm [erg/s] on the current state (total mass, 4π included)."
+function nuclear_power(m::StarGas)
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
+    dn, tn, dvoln = TM.v(:dn), TM.v(:tn), TM.v(:dvoln)
+    sum(4π * dn[k] * dvoln[k] * eps_nuc(dn[k], tn[k], view(m.Y, :, k); screen = m.screen) for k in a:b)
+end
+"Total mass Σ dm and the mass of each species (g) in the grid."
+function species_mass(m::StarGas)
+    a, b = Int(TF.getscalar(:ngrs)), Int(TF.getscalar(:ngre))
+    dn, dvoln = TM.v(:dn), TM.v(:dvoln)
+    [sum(4π * dn[k] * dvoln[k] * NN.AA[i] * m.Y[i, k] for k in a:b) for i in 1:NS]
+end
+
+end # module

@@ -1,0 +1,12 @@
+Test Summary:                                    | Pass  Total  Time
+Radiation pressure work through an interior face |   72     72  0.3s
+Test Summary:                        | Pass  Total  Time
+One-sided radiation work and tangent |   18     18  0.0s
+Test Summary:                               | Pass  Total  Time
+Total radiation energy in the thin flux row |   24     24  0.2s
+Test Summary:                              | Pass  Total  Time
+Thin energy flux in the assembled residual |    4      4  0.0s
+Test Summary:                                    | Pass  Total  Time
+Incident and outgoing hemispheres at the surface |   17     17  0.1s
+Test Summary:                                       | Pass  Total  Time
+First-order incident dipole and band-edge transport |   15     15  0.0s

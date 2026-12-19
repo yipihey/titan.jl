@@ -1,0 +1,2 @@
+step,before,after,dt_first,dt_used,mode,niters,gmres,transfers,reuses,same,wall_s,allocated_bytes
+148,03c29186adfea8f9441e3dbbfd0ac8a07d6a8b8a57ae157152693973236ad29d,abd8d64a89f932efe3dd6fc4d2574d49b0bd1a029ba8adf1ee6afaa96755939a,9.460248007072229e10,2.9563275022100716e9,trbdf2,7,606,12,6,true,438.037060875,32315573456

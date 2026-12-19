@@ -1,0 +1,20 @@
+PASS n2_lte finite, ≥ 0 on n_e 1e10…1e27 × T 1e4…1e9 × 3 neutral regimes  non-finite/negative: 0 of 1155
+PASS n2_lte ≤ n_H0 (population fraction)  violations: 0
+PASS n2_lte vs BigFloat(300 bit) reference of the old formula (ref > 1e-290): ≤ 1e-13 relative  891 states, worst 9.88e-14 at (1.0e23, 1.0e9)
+PASS n2_lte vs old formula where old is finite and nonzero (old has its own exp-quotient round-off): ≤ 1e-13  891 states compared, worst 5.51e-14 at (ne,T) = (1.0e23, 10000.0); old formula failed (NaN/0) in 264 states, new finite in all
+PASS n2_lte at the S16 core state (T 1.385e8, n_e 3.4e24): finite, = BigFloat reference (n = 2 fully dissolved: 0)  new 0 old 0
+PASS n2_lte, n_e = 5e25 (old: NaN): finite, = BigFloat reference  new 0 old NaN
+PASS n2_lte: ForwardDiff derivative vs central FD (T, N_ion, N_neu)  worst 2.05e-06 (T ne=1.0e23 T=1.0e8)
+PASS n2_lte: ForwardDiff finite at n_e = 1e26 (old: NaN)  dn2/dT = 0
+PASS means_fast / means finite, ne 1e+25 T 1e+08  fast [81.04, 81.04, 15.25]  slow [46.33, 46.33, 22.28]
+PASS means_fast ForwardDiff finite, ne 1e+25 T 1e+08  dκ_E/dT 1.346e-07
+PASS means_fast / means finite, ne 1e+26 T 1e+08  fast [667.3, 667.3, 68.12]  slow [320.2, 320.2, 138.3]
+PASS means_fast ForwardDiff finite, ne 1e+26 T 1e+08  dκ_E/dT 2.761e-06
+PASS means_fast / means finite, ne 1e+27 T 3e+08  fast [15380.0, 15380.0, 118.9]  slow [845.6, 845.6, 330.3]
+PASS means_fast ForwardDiff finite, ne 1e+27 T 3e+08  dκ_E/dT 4.854e-05
+PASS means_fast / means finite, ne 3e+24 T 1e+08  fast [35.28, 35.28, 7.939]  slow [17.47, 17.47, 9.427]
+PASS means_fast ForwardDiff finite, ne 3e+24 T 1e+08  dκ_E/dT 4.211e-08
+PASS means_fast / means finite, ne 1e+22 T 1e+06  fast [3005.0, 3005.0, 282.7]  slow [3005.0, 3005.0, 282.6]
+PASS means_fast ForwardDiff finite, ne 1e+22 T 1e+06  dκ_E/dT -0.006673
+PASS Z0.level_pops finite at n_e = 1e26  pH[1:3] = [1.0e22, 0.0, 0.0]
+ALL PASS

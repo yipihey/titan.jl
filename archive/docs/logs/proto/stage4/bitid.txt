@@ -1,0 +1,8 @@
+snapshots compared: 10 (steps 32005,32010,32015,32020,32025,32030,32035,32040,32045,32050); fields compared: 300; fields with differences: 0; extra fields in B: 
+BIT-IDENTICAL
+snapshots compared: 10 (steps 65085,65090,65095,65100,65105,65110,65115,65120,65125,65130); fields compared: 300; fields with differences: 189; extra fields in B: 
+NOT IDENTICAL
+snapshots compared: 10 (steps 65085,65090,65095,65100,65105,65110,65115,65120,65125,65130); fields compared: 300; fields with differences: 0; extra fields in B: 
+BIT-IDENTICAL
+snapshots compared: 10 (steps 65085,65090,65095,65100,65105,65110,65115,65120,65125,65130); fields compared: 300; fields with differences: 0; extra fields in B: 
+BIT-IDENTICAL

@@ -1,0 +1,15 @@
+pilot
+pair_rate max change (fraction, step) for h and shell count (2.2239720422689598e-05, 373) (0.0, 350)
+conv_rate max change (fraction, step) for h and shell count (2.2230844666474472e-05, 373) (0.7024650169184115, 345)
+gas_rate max change (fraction, step) for h and shell count (0.00015631067001990628, 376) (0.9838803284302098, 348)
+other_rate max change (fraction, step) for h and shell count (1.2296187282405468e-06, 338) (2.069878393029541e-15, 346)
+opacity
+pair_rate max change (fraction, step) for h and shell count (2.372837906223494e-05, 373) (0.0, 350)
+conv_rate max change (fraction, step) for h and shell count (2.3708863401077258e-05, 373) (0.8569649272075398, 345)
+gas_rate max change (fraction, step) for h and shell count (2.3621128335426954e-05, 373) (0.9839950935317341, 350)
+other_rate max change (fraction, step) for h and shell count (1.2292719325469076e-06, 338) (3.79477705069982e-15, 346)
+parcel
+pair_rate max change (fraction, step) for h and shell count (1.4202329739747338e-05, 373) (0.0, 350)
+conv_rate max change (fraction, step) for h and shell count (1.4202077341334306e-05, 373) (0.7024692578325277, 345)
+gas_rate max change (fraction, step) for h and shell count (0.00010949887599736849, 376) (0.9838369442408279, 348)
+other_rate max change (fraction, step) for h and shell count (1.2292097972186962e-06, 338) (1.878780241696901e-15, 348)

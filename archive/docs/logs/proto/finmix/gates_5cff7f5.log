@@ -1,0 +1,32 @@
+gates: tree /home/tabel/Projects/titan.jl/.claude/worktrees/fin-mix (fin-mix-5cff7f5) ref tree-361e47e nodes 8,9,10 gates 1,2,3,4,5 mode proto inproc=0 include-path=0 out /zpool/nvme/data/tabel_scratch/titan_popiii/proto/finmix/gates2 2026-11-29 13:25:02
+gates: node 8 queue: mgz3/T/mg s16/T/grey s8/R/grey 
+gates: node 9 queue: ic/T/grey s16/R/grey nkm/T/mg 
+gates: node 10 queue: ic/R/grey s8/T/grey nkg/T/grey 
+mkimage: building fin-mix-5cff7f5-mg (node 8, 8 threads) from /home/tabel/Projects/titan.jl/.claude/worktrees/fin-mix
+mkimage: building fin-mix-5cff7f5 (node 9, 8 threads) from /home/tabel/Projects/titan.jl/.claude/worktrees/fin-mix
+mkimage: tree-361e47e reused (0 s check; built in 431 s)
+TitanStack image built in 345.6 s
+mkimage: built fin-mix-5cff7f5 in 436 s
+TitanStack image built in 351.7 s
+mkimage: built fin-mix-5cff7f5-mg in 450 s
+gates: ic_40 (R) node 10 622 s ===== EXIT 0 wall 622.118052526 =====
+mkimage: fin-mix-5cff7f5 reused (0 s check; built in 436 s)
+gates: ic_40 (T) node 9 620 s ===== EXIT 0 wall 620.616666724 =====
+mkimage: tree-361e47e reused (1 s check; built in 431 s)
+gates: s8_50 (T) node 10 1220 s ===== EXIT 0 wall 1219.469955679 =====
+mkimage: building fin-mix-5cff7f5-dirty-4565e5e4 (node 10, 8 threads) from /home/tabel/Projects/titan.jl/.claude/worktrees/fin-mix
+gates: s16_50 (R) node 9 1096 s ===== EXIT 0 wall 1095.808959307 =====
+mkimage: building fin-mix-5cff7f5-dirty-4565e5e4-mg (node 9, 8 threads) from /home/tabel/Projects/titan.jl/.claude/worktrees/fin-mix
+TitanStack image built in 344.9 s
+mkimage: built fin-mix-5cff7f5-dirty-4565e5e4 in 435 s
+TitanStack image built in 353.4 s
+mkimage: built fin-mix-5cff7f5-dirty-4565e5e4-mg in 444 s
+gates: nkg_5 (T) node 10 550 s ===== EXIT 0 wall 550.128968583 =====
+gates: mgz3_40 (T) node 8 2540 s ===== EXIT 0 wall 2539.309723454 =====
+mkimage: fin-mix-5cff7f5-dirty-4565e5e4 reused (0 s check; built in 435 s)
+gates: nkm_5 (T) node 9 923 s ===== EXIT 0 wall 922.517543877 =====
+gates: s16_50 (T) node 8 1124 s ===== EXIT 0 wall 1124.298886508 =====
+mkimage: tree-361e47e reused (1 s check; built in 431 s)
+gates: s8_50 (R) node 8 1224 s ===== EXIT 0 wall 1224.356784026 =====
+gates: all jobs finished, wall 5339 s
+gates: total wall 5340 s, exit 1

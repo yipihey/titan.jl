@@ -1,0 +1,20 @@
+T_s16.ended_maxsteps 1
+T_s16.steps 50
+T_s16.newton_fail_rej 0
+T_s16.err_rej 0
+T_s16.etot.imb_over_thr 0.003192516530525592
+T_s16.etot.max_G 0.0049175695747
+T_s16.etot.median_G 0.0032036988652999997
+T_s16.etot.stages 100
+T_s16.etot.steps 50
+T_s16.snaps 10
+T_s16.step_first 65085
+T_s16.step_last 65130
+T_s16.t_sim_s 5821.402344
+T_s16.dt_min 67.78555405
+T_s16.dt_median 146.7419607
+T_s16.dt_last 163.392693
+ERROR: LoadError: FieldError: type NamedTuple has no field `cd`, available fields: `step`, `t`, `dt`, `a`, `b`, `r`, `u`, `m`, `ρ`, `T`, `e`, `pg`, `er`, `fr`, `chi`, `kp`, `fedd`, `qf`, `eq`, `Λext`, `spn`, `Y`, `gasq`, `hotY`, `Lnuc`, `Llines`, `nchemfb`, `kph`, `Teff`, `hd`
+Stacktrace:
+in expression starting at /home/tabel/Projects/titan.jl/.claude/worktrees/g2fix/scripts/proto/pilot_snap.jl:22
+T_s16.dterr_lines 3

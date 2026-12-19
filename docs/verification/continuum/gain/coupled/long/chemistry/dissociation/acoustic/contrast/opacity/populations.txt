@@ -1,0 +1,2 @@
+(step = 298, different = 0, entries = 6300, peak = (0.0, CartesianIndex(1, 1)), relative = (0.0, CartesianIndex(1, 1)), ulps = (0, CartesianIndex(1, 1)))
+(step = 299, different = 2, entries = 6300, peak = (4.1359030627651384e-25, CartesianIndex(11, 79)), relative = (1.7073066181368388e-16, CartesianIndex(11, 79)), ulps = (1, CartesianIndex(11, 79)))

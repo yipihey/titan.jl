@@ -1,0 +1,3 @@
+run,first_step_s,subsequent_s,newton,gmres,h2_transfers,h2_reuses,process_peak_rss_bytes,last_step_allocated_bytes
+z19-totalflux,277.573890709,290.613759876,215,406,78,26,6538248192,142561136
+z19-fast-weights,303.271955334,173.244800629,215,397,78,26,6379372544,150516288

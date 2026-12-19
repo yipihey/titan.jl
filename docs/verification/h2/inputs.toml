@@ -1,0 +1,11 @@
+julia = "1.12.6"
+manifest = "00d00cb87ef634a7a500005b76792f62019a8056eb6aaf99eff20e27114d8878"
+threads = 1
+
+[sources]
+"archive/julia/H2Levels.jl" = "d52a022b1ef9f51fcacec6a8af261b8b5b6e4fb02d4d9e8b503b5e34648929da"
+"archive/julia/H2Lines.jl" = "db41d139c13e8fa75a94f9044da81a88ed7180d955ebf2044cccca8cb5caaf6d"
+"scripts/h2_reference.jl" = "24032d5914f48f78e4a634831dcb0292faef4104ae69d7297c88c5adf0dd3d7f"
+"src/kinetics/H2Levels.jl" = "f058b49c15abf613c9a318b61eddf7ced67e785b1d106f5a067d4288f3cf5def"
+"src/kinetics/H2Lines.jl" = "291205fce01befc07790f61f3efd39deec554ebebb81e9be7e00b3f7739a3e3b"
+"test/fixtures/abn02/library.toml" = "c005109c57e85f157b8171e40a09766c199f29144d751472afcae0d2cfb79882"

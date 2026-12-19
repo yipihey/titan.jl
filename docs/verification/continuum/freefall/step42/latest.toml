@@ -1,0 +1,17 @@
+boundary = "25c9f6575a36d3cf6df38dc40313bd38ba061d4a829086eaa53b28eb47f137c2"
+config = "d702a3fee3a833dd0c121d339a15ce3d7452e97b189785eb99ca70987283b98d"
+file = "ck_000000042.h5"
+sha256 = "4644b40c052530cea2de0b8505db93926e25c6e8896ba86ad20a905bd2178ce4"
+step = 42
+
+[runtime]
+blas = "LBTConfig([ILP64] libopenblas64_.dylib)"
+blas_threads = 1
+can_inline = 1
+cpu = "apple-m1"
+fast_math = 0
+julia = "1.12.6"
+machine = "arm64-apple-darwin24.0.0"
+opt_level = 2
+opt_level_min = 0
+threads = 1
