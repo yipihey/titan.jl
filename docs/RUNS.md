@@ -18,6 +18,18 @@ bin/titan resume runs/cloud --steps 1
 bin/titan compare runs/cloud runs/control
 ```
 
+`bin/titan compare` requires both `time` and `time_lo` to match.
+At a late epoch two different endpoints can print the same leading
+time in seconds. Use the same absolute `--until` on both runs to request
+a shared endpoint. The central density difference and maximum density
+and radiation energy differences include stored remainders, even when
+the leading values agree. Missing remainders in older files count as zero.
+If either run uses the RACPPK thermodynamic spectrum, pass the original
+table root with `bin/titan compare LEFT RIGHT --h2-tables DIR`. Evaluating
+the surface radii requires the sound speed from that equation of state.
+Use `--existing-cache` to avoid waiting for a package image build in
+another checkout.
+
 A cold Julia build can take many minutes. Smoke bypasses automatic image
 generation. Setup instantiates Julia dependencies. With an installed
 environment, status and list-problems need no Julia start. The launcher

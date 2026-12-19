@@ -17,6 +17,16 @@ importlib.machinery.SourceFileLoader("titan", str(path)).exec_module(cli)
 
 
 class Supervisor(unittest.TestCase):
+    def test_comparison_forwards_optional_spectrum_path(self):
+        for tail in ([], ["--h2-tables", "molecular data", "--existing-cache"]):
+            argv = ["titan", "compare", "left", "right", *tail]
+            with patch.object(sys, "argv", argv), patch.object(cli, "julia") as launch:
+                cli.main()
+            launch.assert_called_once_with(
+                *(["--compiled-modules=existing"] if tail else []),
+                cli.ROOT / "scripts/compare.jl", Path("left"), Path("right"),
+                *([Path("molecular data")] if tail else []))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
