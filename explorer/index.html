@@ -225,6 +225,11 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     </div>
   </div>
 
+  <div class="ctl xr" id="lineagePanel" hidden>
+    <label for="lineage">Solver revision</label>
+    <select id="lineage" title="Jump to the first frame calculated with this revision"></select>
+    <button id="lineageCSV">Revision history CSV</button>
+  </div>
   <div id="abnPanel" hidden>
     <button id="abnInitial" type="button">ABN02 initial profile</button>
     <button id="abnRadius" type="button">ABN02 density and mass</button>
@@ -2012,6 +2017,7 @@ async function loadRun(e, retry=true) {
     ]);
     const decoder = new TextDecoder();
     const meta = JSON.parse(decoder.decode(index.buf));
+    if ("lineage" in meta) validateLineage(meta);
     const perfText = perfFile ? decoder.decode(perfFile.buf) : null;
     const textBytes = {};
     if (e.text_layout === "text-v1") {
@@ -4028,7 +4034,8 @@ function probe() {
   $("sample").textContent = !Number.isInteger(z) || z < 1 ? "Choose a zone from 1 to " + fr.n :
     finite(v) ? v.toPrecision(9) : "Unavailable";
   $("definition").textContent = R.desc[k];
-  const e = R.source;
+  const segment = solverSegment(R,fr.s.step);
+  const e = segment ? {...R.source,...segment} : R.source;
   $("origin").textContent = [e.label, "step " + fr.s.step, fr.n + " zones",
     finite(fr.s.time_s) ? clockLabel(fr.s) : fr.s.t_yr + " yr",
     R.meta.parcel_replay ? "Parcel replay of " + R.meta.parcel_replay.source + " · contrast SHA-256 " + R.meta.parcel_replay.contrast_sha256 : "",
@@ -4045,6 +4052,13 @@ function exportCSV(profile) {
   const rows = profile ? Array.from({length:fr.n}, (_,i) =>
     [fr.s.step, fr.s.t_yr, i+1, ...keys.map(k => fr.f[k][i])]) :
     R.frames.map(({s}) => keys.map(k => s[k]));
+  if (R.meta.lineage) {
+    header.push("solver_revision","segment_provenance_sha256");
+    rows.forEach((row,i)=>{
+      const segment = solverSegment(R,profile ? fr.s.step : R.frames[i].s.step);
+      row.push("git_"+segment.commit,"sha256_"+segment.provenance_id);
+    });
+  }
   if (!profile) for (const id of ["ir_replay_id","depth_replay_id"]) {
     if (!R.source[id]) continue;
     header.push(id);
@@ -4085,6 +4099,47 @@ function downloadCSV(R,header,rows,suffix,keys) {
   a.download = ST.run + suffix + ".csv";
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+function validateLineage(meta) {
+  const key = meta.scalars.indexOf("step"), parts = meta.lineage;
+  const digest = x=>typeof x==="string" && /^[0-9a-f]{64}$/.test(x);
+  if (!Array.isArray(parts) || !parts.length || key<0 ||
+      meta.frames.some((f,i)=>f.s[key]!==i) ||
+      parts.some((x,i)=>!x || x.first!==(i ? parts[i-1].last+1 : 0) ||
+        !Number.isSafeInteger(x.last) || x.last<x.first || !/^[0-9a-f]{40}$/.test(x.commit) ||
+        ![x.source_id,x.provenance_id,x.prefix,x.config].every(digest) ||
+        (i ? !digest(x.parent_checkpoint) : x.parent_checkpoint!==null) ||
+        typeof x.compensated_atomic_lines!=="boolean") ||
+      parts.at(-1).last!==meta.frames.length-1) throw Error("Invalid solver revision history");
+}
+function solverSegment(R,step) {
+  return R.meta.lineage?.find(x=>x.first<=step && step<=x.last);
+}
+function showLineage(R) {
+  const parts = R?.meta?.lineage, picker = $("lineage");
+  $("lineagePanel").hidden = !parts?.length || !R.frames[ST.i];
+  if ($("lineagePanel").hidden) return;
+  if (picker._parts!==parts) {
+    picker.replaceChildren(...parts.map(x=>new Option(
+      "Steps "+x.first+"–"+x.last+" · "+x.commit.slice(0,8),String(x.first))));
+    picker._parts=parts;
+  }
+  picker.value = String(solverSegment(R,R.frames[ST.i].s.step).first);
+}
+$("lineage").addEventListener("change",()=>{
+  const first=Number($("lineage").value);
+  if (ST.playing) $("play").click();
+  seek(RUNS[ST.run].frames.findIndex(f=>f.s.step===first));
+});
+$("lineageCSV").addEventListener("click",()=>{
+  const R=RUNS[ST.run];
+  const sha=x=>x ? "sha256_"+x : null;
+  downloadCSV(R,["run","source_sha256","provenance_sha256","first_step","last_step","solver_revision",
+                 "segment_source_sha256","segment_provenance_sha256","config_sha256","parent_checkpoint_sha256",
+                 "prefix_sha256","compensated_atomic_lines"],
+              R.meta.lineage.map(x=>[x.first,x.last,"git_"+x.commit,sha(x.source_id),sha(x.provenance_id),
+                                      sha(x.config),sha(x.parent_checkpoint),sha(x.prefix),Number(x.compensated_atomic_lines)]),
+              "-revisions");
+});
 $("intervalCSV").addEventListener("click",()=>{
   const span = $("intervalPanel")._span;
   if (!span || $("intervalPanel").hidden) return;
@@ -4430,6 +4485,7 @@ $("radCSV").addEventListener("click",()=>{
 });
 function drawAll() {
   const R = RUNS[ST.run];
+  showLineage(R);
   const ref = R?.meta?.abn02, first = R?.frames[0];
   $("abnPanel").hidden = !(ref && first?.s.step===0 && first.f.logm_o && first.f.logm && first.f.logT);
   if (!$("abnPanel").hidden) {

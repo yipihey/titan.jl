@@ -161,12 +161,24 @@ def pack(run, dest, *, compact=False):
     meta = run.read("frames.json",v)
     index = json.loads(meta)
     length = frame_size(index)
-    stride = fixed_stride(index)
     raw = run.read("frames.f32",v)
     if len(raw) < length:
         raise ValueError("Truncated profile data")
     # A writer may already have appended the next unpublished frame.
-    delta = frame_delta(raw[:length],stride)
+    perf = run.read("perf.csv",v) if entry["perf"] else None
+    if run.version() != v:
+        raise ValueError("Run changed while packing")
+    write_snapshot(dest,entry,meta,raw[:length],perf,compact=compact)
+
+
+def write_snapshot(dest,entry,meta,raw,perf,*,compact):
+    """Pack an immutable frame sequence and its matching optional performance table."""
+    index = json.loads(meta)
+    length = frame_size(index)
+    if len(raw)!=length or len(index["frames"])!=entry["frames"]:
+        raise ValueError("Mismatched snapshot dimensions")
+    stride = fixed_stride(index)
+    delta = frame_delta(raw,stride)
     if compact:
         import lzma
         if not stride:
@@ -179,10 +191,8 @@ def pack(run, dest, *, compact=False):
         layout, binary = DELTA if stride else LAYOUT, BINARY
         payload = gzip.compress(planes(delta),compresslevel=6,mtime=0)
     output = {"frames.json":meta, binary:payload}
-    if entry["perf"]:
-        output["perf.csv"] = run.read("perf.csv",v)
-    if run.version() != v:
-        raise ValueError("Run changed while packing")
+    if perf is not None:
+        output["perf.csv"] = perf
     snapshot = dict(layout=layout, source={k:entry[k] for k in PUBLIC if k in entry},
                     raw_sha256=hashlib.sha256(raw[:length]).hexdigest(),
                     files={k:hashlib.sha256(data).hexdigest() for k,data in output.items()})

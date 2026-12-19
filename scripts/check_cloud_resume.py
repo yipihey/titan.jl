@@ -78,6 +78,15 @@ def compare_ledgers(full, split, original, resumed):
         require(file_digest(full/name) == file_digest(split/name), "Different "+name)
 
 
+def compare_checkpoint(left, right):
+    # h5diff alone can succeed on just the common objects. Check the
+    # full schema (apart from the filename line) before the values.
+    headers = [subprocess.check_output(["h5dump","-H",path]).split(b"\n",1)[1]
+               for path in (left,right)]
+    require(headers[0] == headers[1], f"Checkpoint schema changed in {right}")
+    subprocess.run(["h5diff","-q",left,right],check=True)
+
+
 def verify(full, split):
     a, runtime, (start, stop), original = history(full, ["branch"])
     b, other, (initial, cut, final), resumed_ledgers = history(split, ["branch","resume"])
@@ -91,12 +100,7 @@ def verify(full, split):
         require(file_digest(full/name) == file_digest(split/name), "Different "+name)
     for step in range(start,stop+1):
         name = f"ck/ck_{step:09d}.h5"
-        # h5diff alone can succeed on just the common objects. Check the
-        # full schema (apart from the filename line) before the values.
-        headers = [subprocess.check_output(["h5dump","-H",run/name]).split(b"\n",1)[1]
-                   for run in (full,split)]
-        require(headers[0] == headers[1], f"Checkpoint schema changed at {step}")
-        subprocess.run(["h5diff","-q",full/name,split/name],check=True)
+        compare_checkpoint(full/name,split/name)
     for step, left, right, perf, resumed in zip(range(start+1,stop+1),
             table(full/"solver.csv"),table(split/"solver.csv"),
             table(full/"export/perf.csv"),table(split/"export/perf.csv"),strict=True):

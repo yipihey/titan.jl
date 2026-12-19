@@ -364,6 +364,20 @@ def join_steps(meta, path, names):
     return modes
 
 
+def join_ledgers(meta,files):
+    """Populate per-step columns and cumulative budgets on one ordered timeline."""
+    modes = {}
+    for filename,names in LEDGERS.items():
+        if files[filename].is_file():
+            modes.update(join_steps(meta,files[filename],names))
+    meta.pop("step_errors",None)
+    for name,join in (("h2_stages.csv",join_stages),("radiation_midpoints.csv",join_retries),
+                      ("step_errors.csv",join_estimates),("radiation_budget.csv",join_radiation)):
+        if files[name].is_file():
+            join(meta,files[name],modes)
+    return modes
+
+
 def initial_profiles(source):
     """Use only bundled Figure 2 data identified by the simulation inputs."""
     command, problem = (source["args"] + [None,None])[:2]
@@ -794,23 +808,7 @@ class Run:
             meta.pop("tracer_replay_id",None)
             meta.pop("ir_replay_id",None)
             meta.pop("depth_replay_id",None)
-            modes = {}
-            for filename, names in LEDGERS.items():
-                if self.files[filename].is_file():
-                    modes.update(join_steps(meta, self.files[filename], names))
-            stages = self.files["h2_stages.csv"]
-            if stages.is_file():
-                join_stages(meta, stages, modes)
-            midpoints = self.files["radiation_midpoints.csv"]
-            if midpoints.is_file():
-                join_retries(meta, midpoints, modes)
-            meta.pop("step_errors",None)
-            estimates = self.files["step_errors.csv"]
-            if estimates.is_file():
-                join_estimates(meta,estimates,modes)
-            radiation = self.files["radiation_budget.csv"]
-            if radiation.is_file():
-                join_radiation(meta, radiation, modes)
+            modes = join_ledgers(meta,self.files)
             central = self.files["central_h2.csv"]
             if self.tracer or central.is_file():
                 if self.tracer and tracer.file_digest(self.root/"provenance.json")!=self.tracer["provenance"]:
