@@ -27,13 +27,14 @@ function gas_rows(s,L,dt,tol,phase;call=calls[])
     ok
 end
 
-function install_checks(;response=false,refresh="")
+function install_checks(;response=false,refresh="",observe_trials=false,
+                        coupling_hash="e1fee1f7f52f0a9cf920f9f96a8f70d14a880790b666033e72b5028600eee721")
     for (path,name,arguments,hash,source,phase) in (
         ("H2Coupling","_solve_stage!","lines::H2Coupling",
-         "e1fee1f7f52f0a9cf920f9f96a8f70d14a880790b666033e72b5028600eee721","sink,L,dt,cfg.solver.newton_tol","held"),
+         coupling_hash,"sink,L,dt,cfg.solver.newton_tol","held"),
         ("ThermalClosure","_check_thermal_trial!","",
          "c76f263f433caaa444891b3e95f785dc12573d49e8ba7ceb09fabd251ce02ca6","after,L,dt,tol","trial"))
-        if (response || !isempty(refresh)) && phase=="trial"
+        if (response || !isempty(refresh) || observe_trials) && phase=="trial"
             install_response(;save=response)
             continue
         end
