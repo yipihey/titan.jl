@@ -88,11 +88,12 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                     # Smooth mass-weighting on `< 10⁻⁷ M_hs` optically thin evacuated circumstellar vacuum gap zones
                     # outside `k_opt` so `< 10⁻⁹ M_☉` cavity wisps do not throttle main-sequence nuclear burning steps,
                     # while keeping full `1.0` weight on H II shells, accretion envelopes, and all `Y_nuc` rows.
-                    m_cav_ref = 1.0e-7 * M_hs
                     @inbounds for k in (k_opt + 1):nz
                         dm_loc = max(st_1.m[k + 1] - st_1.m[k], 0.0)
                         dr_loc = max(st_1.r[k + 1] - st_1.r[k], 0.0)
-                        if dm_loc < m_cav_ref && st_1.rho[k] * dr_loc < 1.0e-1
+                        col_k  = st_1.rho[k] * dr_loc
+                        m_cav_ref = (col_k < 1.0e-2 ? 1.0e-4 : 1.0e-7) * M_hs
+                        if dm_loc < m_cav_ref && col_k < 1.0e-1
                             w_cav = clamp(sqrt(dm_loc / m_cav_ref), 1.0e-4, 1.0)
                             w_core[k] = min(w_core[k], w_cav)
                         end
@@ -102,12 +103,35 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
         end
     end
 
+    k_bleach_single = 0
+    if cfg.mesh.mode == :eulerian && ns >= 4
+        n_bl = 0
+        @inbounds for k in 2:nz
+            if st_1.x_chem[1, k - 1] > 0.99 && st_1.x_chem[1, k] > 0.999 && st_n.x_chem[1, k] < 0.999
+                if st_n.x_chem[1, k] < 0.99
+                    n_bl += 1
+                    k_bleach_single = k
+                elseif k_bleach_single == 0
+                    k_bleach_single = k
+                end
+            end
+        end
+        n_bl > 1 && (k_bleach_single = 0)
+    end
+
     @inbounds for k in 1:nz
         wc = w_core[k]
+        w_ifr = if k_bleach_single > 0 && k == k_bleach_single
+            clamp(0.8 * rtol, 0.01, 1.0)
+        elseif k_bleach_single > 0 && k == k_bleach_single + 1 && st_1.x_chem[1, k] < 0.50
+            clamp(5.0 * rtol, 0.05, 1.0)
+        else
+            1.0
+        end
         e_rho = wc * fac * abs((log(st_1.rho[k]) - log(st_g.rho[k])) * inv_1g -
                                (log(st_g.rho[k]) - log(st_n.rho[k])) * inv_g) / rtol
-        e_T   = wc * fac * abs((log(st_1.T[k])   - log(st_g.T[k]))   * inv_1g -
-                               (log(st_g.T[k])   - log(st_n.T[k]))   * inv_g) / rtol
+        e_T   = wc * w_ifr * fac * abs((log(st_1.T[k])   - log(st_g.T[k]))   * inv_1g -
+                                       (log(st_g.T[k])   - log(st_n.T[k]))   * inv_g) / rtol
         emax = max(emax, e_rho, e_T)
         if ng > 0
             Etot_1 = 0.0
@@ -141,7 +165,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 l1 = log(st_1.E[g, k] + efloor)
                 lg = log(st_g.E[g, k] + efloor)
                 ln = log(st_n.E[g, k] + efloor)
-                e_E = wc * w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
+                e_E = wc * w_ifr * w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
                 emax = max(emax, e_E)
             end
         end
@@ -151,7 +175,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 lx1 = log(st_1.x_chem[s, k] + xflr)
                 lxg = log(st_g.x_chem[s, k] + xflr)
                 lxn = log(st_n.x_chem[s, k] + xflr)
-                e_x = wc * fac * abs((lx1 - lxg) * inv_1g - (lxg - lxn) * inv_g) / rtol
+                e_x = wc * w_ifr * fac * abs((lx1 - lxg) * inv_1g - (lxg - lxn) * inv_g) / rtol
                 emax = max(emax, e_x)
             end
         end

@@ -40,28 +40,22 @@ for `δ_lin < -0.9`.
     end
 end
 
-@inline function _simplex_lin_mult(d::Float64; ratio_min::Float64 = 1.0e-2)::Float64
+@inline function _simplex_lin_mult(d::Float64; ratio_min::Float64 = 1.0e-12)::Float64
     d == 0.0 && return 1.0
-    if d >= -0.9
-        return 1.0 + d
-    else
-        span = 0.1 - ratio_min
-        return ratio_min + span * exp((d + 0.9) / span)
-    end
+    return d >= 0.0 ? (1.0 + d) : max(exp(max(d, -40.0)), ratio_min)
 end
 
 """
 Map scaled linearized 3-state simplex tangent `(α δ1_lin, α δ2_lin)` of `unpack_species_softmax`
 (`(c0, x1_0, x2_0)`) at trial step size `α ∈ (0, 1]` to `posmap` coordinates `(δ1_eff, δ2_eff)` so
-`unpack_species_softmax(x0, (δ1_eff, δ2_eff))` delivers the exact linear simplex step
-`(x1_0*(1 + d1(α)), x2_0*(1 + d2(α)), c0*(1 + d0(α)))` free of common-mode `posmap(δ1)/posmap(δ2)`
-cross-talk for `d_i(α) >= -0.9` (preserving the exact ForwardDiff Jacobian tangent as `α -> 0⁺`!),
-with `C¹` exponential draining down to `ratio_min = 1e-2` for `d_i(α) < -0.9`.
+`unpack_species_softmax(x0, (δ1_eff, δ2_eff))` delivers exact linear wake-up `1 + d_i(α)` for `d_i(α) >= 0`
+and `C¹` exponential draining `exp(d_i(α))` down to `ratio_min = 1e-12` for `d_i(α) < 0` (`f(0) = 1, f'(0) = 1`,
+preserving the exact ForwardDiff Jacobian tangent as `α -> 0⁺` without `1 / (1 + d)` draining singularity).
 """
 @inline function _remap_simplex_pair(x1_0::Float64, x2_0::Float64,
                                      δ1::Float64, δ2::Float64,
                                      fm1::Bool, fm2::Bool;
-                                     ratio_min::Float64 = 1.0e-2)::Tuple{Float64,Float64}
+                                     ratio_min::Float64 = 1.0e-12)::Tuple{Float64,Float64}
     (fm1 && fm2) && return (δ1, δ2)
     (δ1 == 0.0 && δ2 == 0.0) && return (0.0, 0.0)
     (!isfinite(δ1) || !isfinite(δ2)) && return (δ1, δ2)

@@ -613,21 +613,44 @@ end
     u_z  = rws.u_z
     @inbounds for k in 1:nz
         dm_z[k] = 0.5 * (dmdt[k] + dmdt[k + 1])
+        du_k = uθ[k + 1] - uθ[k]
+        ks_lo_k = (k > 1)  ? (let up = value(dmdt[k])     >= 0.0 ? k - 1 : k;     dmdt[k]     * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
+        ks_hi_k = (k < nz) ? (let up = value(dmdt[k + 1]) >= 0.0 ? k     : k + 1; dmdt[k + 1] * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
+        dks_k   = ks_hi_k - ks_lo_k
+        abs_dmz = value(dm_z[k]) >= 0.0 ? dm_z[k] : -dm_z[k]
+        Dk_adv  = abs_dmz * (du_k * du_k)
+        dks_pos = 0.5 * (dks_k + sqrt(dks_k * dks_k + 1.0e-200))
+        psi_max = 0.5 - (dks_pos - 0.5e-100) / (Dk_adv + 1.0e-100)
+        phi_max = 0.5 * (psi_max + sqrt(psi_max * psi_max + 1.0e-16))
         if value(dm_z[k]) >= 0.0
             if k > 1
-                gl_u = 2.0 * (uθ[k] - uθ[k - 1]) / (rθ[k] - rθ[k - 1])
-                gr_u = (uθ[k + 1] - uθ[k]) / (rcθ[k] - rθ[k])
-                su = value(gl_u) * value(gr_u) > 0.0 ? (gl_u * gr_u / (gl_u + gr_u)) : zero(gl_u)
-                u_z[k] = uθ[k] + su * (rcθ[k] - rθ[k])
+                sL = (uθ[k] - uθ[k - 1]) / (rθ[k] - rθ[k - 1])
+                sR = du_k / (rθ[k + 1] - rθ[k])
+                phi0 = if value(sL) * value(sR) > 0.0
+                    q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
+                    q2 = q * q; opq2 = 1.0 + q2
+                    (2.0 * q2) / (opq2 * opq2)
+                else
+                    zero(T)
+                end
+                phi = 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
+                u_z[k] = uθ[k] + phi * du_k
             else
                 u_z[k] = uθ[k]
             end
         else
             if k < nz
-                gl_u = (uθ[k + 1] - uθ[k]) / (rθ[k + 1] - rcθ[k])
-                gr_u = 2.0 * (uθ[k + 2] - uθ[k + 1]) / (rθ[k + 2] - rθ[k + 1])
-                su = value(gl_u) * value(gr_u) > 0.0 ? (gl_u * gr_u / (gl_u + gr_u)) : zero(gl_u)
-                u_z[k] = uθ[k + 1] - su * (rθ[k + 1] - rcθ[k])
+                sL = du_k / (rθ[k + 1] - rθ[k])
+                sR = (uθ[k + 2] - uθ[k + 1]) / (rθ[k + 2] - rθ[k + 1])
+                phi0 = if value(sL) * value(sR) > 0.0
+                    q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
+                    q2 = q * q; opq2 = 1.0 + q2
+                    (2.0 * q2) / (opq2 * opq2)
+                else
+                    zero(T)
+                end
+                phi = 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
+                u_z[k] = uθ[k + 1] - phi * du_k
             else
                 u_z[k] = uθ[k + 1]
             end

@@ -888,7 +888,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     off = (k - 1) * L.neqn
                     for g in 1:L.ng
                         idx = off + L.iE0 + 2 * g - 1
-                        if !nk.floor_mask[idx] && (L.ns == 0 || nk.δ[idx] < -0.5)
+                        if !nk.floor_mask[idx]
                             d_old = nk.δ[idx]
                             d_new = _radiation_step(d_old, g, st)
                             nk.δ[idx] = d_new
@@ -980,6 +980,22 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     α_tay = 2.0 / max_g
                     α_tay < α || break
                     α = α_tay
+                end
+                if (L.ng > 0 || has_ny_pm) && α > 0.0 && !(tried_raw_alpha1 && tr_ls == 1)
+                    inv_a = 1.0 / α
+                    @inbounds for k in 1:st.nz
+                        off = (k - 1) * L.neqn
+                        for g in 1:L.ng
+                            idx = off + L.iE0 + 2 * g - 1
+                            !nk.floor_mask[idx] && (nk.δ[idx] = _radiation_step(α * nk.gdir[idx], g, st) * inv_a)
+                        end
+                        if has_ny_pm
+                            for yi in 1:L.ny
+                                idx = off + L.iy0 + yi
+                                !nk.floor_mask[idx] && (nk.δ[idx] = _linear_to_posmap_step(α * nk.gdir[idx]) * inv_a)
+                            end
+                        end
+                    end
                 end
                 ls_thr = used_reuse ? (0.5 * merit0) : ((1.0 - 1e-4 * α) * merit0)
                 merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
@@ -1155,7 +1171,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                     off = (k - 1) * L.neqn
                                     for g in 1:L.ng
                                         idx = off + L.iE0 + 2 * g - 1
-                                        if !nk.floor_mask[idx] && (L.ns == 0 || nk.δ[idx] < -0.5)
+                                        if !nk.floor_mask[idx]
                                             d_old = nk.δ[idx]
                                             d_new = _radiation_step(d_old, g, st)
                                             nk.δ[idx] = d_new
@@ -1187,6 +1203,22 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                 tried_raw_s = false
                                 tr_s = 1
                                 while tr_s <= 12
+                                    if (L.ng > 0 || has_ny_pm) && α > 0.0 && !(tried_raw_s && tr_s == 1)
+                                        inv_a = 1.0 / α
+                                        @inbounds for k in 1:st.nz
+                                            off = (k - 1) * L.neqn
+                                            for g in 1:L.ng
+                                                idx = off + L.iE0 + 2 * g - 1
+                                                !nk.floor_mask[idx] && (nk.δ[idx] = _radiation_step(α * nk.gdir[idx], g, st) * inv_a)
+                                            end
+                                            if has_ny_pm
+                                                for yi in 1:L.ny
+                                                    idx = off + L.iy0 + yi
+                                                    !nk.floor_mask[idx] && (nk.δ[idx] = _linear_to_posmap_step(α * nk.gdir[idx]) * inv_a)
+                                                end
+                                            end
+                                        end
+                                    end
                                     ls_thr = has_crumb_shut_w ? min((1.0 - 1e-4 * α) * merit0, merit1_acc) : ((1.0 - 1e-4 * α) * merit0)
                                     merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                                            α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row;
@@ -1286,7 +1318,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 continue
             end
             if !did_bleach_lift && it >= 2 && trueres > max(10.0 * tol, 1.0e-7) &&
-               _lift_bleaching_ifront_guess!(st, nk, cfg, L, dt, θ, underflow_guard)
+               _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard)
                 did_bleach_lift = true
                 did_bleach_it   = true
                 accepted        = true
@@ -1416,7 +1448,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         if !did_crease && !did_cauchy && trueres > max(10.0 * tol, 1.0e-7) &&
            (α_acc < 3.0e-3 && prev_merit_ratio > 0.985)
             if !did_bleach_lift && it >= 2 &&
-               _lift_bleaching_ifront_guess!(st, nk, cfg, L, dt, θ, underflow_guard)
+               _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard)
                 did_bleach_lift  = true
                 force_reassemble = true
                 n_stag_cauchy    = 0

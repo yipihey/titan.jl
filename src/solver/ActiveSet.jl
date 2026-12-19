@@ -196,7 +196,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
             if (st.E[g, k] <= q_thr && d < 0.0) ||
                (has_ext && nk.R0[idx] > 0.0 && d < -2.0 && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-               (has_ext && ((nk.R0[idx] > 0.0 && w_row[idx] <= w_tr_cap && d < -50.0) || (d < -50.0 && w_row[idx] <= 1.0e-8 && nk.R0[idx] >= 0.0)) && wr <= res_cap * rm)
+               (has_ext && w_row[idx] <= 1.0e-2 && d < -50.0 && wr <= res_cap * rm)
                 fmask[idx] = true; added = true
             end
         end
@@ -340,10 +340,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
                 if (st.E[g, k] <= q_thr && (d_neg || gd <= 0.0)) ||
                    (has_ext && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext &&
-                    ((nk.R0[idx] > 0.0 && w_row[idx] <= w_tr_cap && (d_neg || gd < -50.0)) ||
-                     (nk.R0[idx] >= 0.0 && w_row[idx] <= 1.0e-8 && (d_neg || gd < -50.0))) &&
-                    wr <= res_cap * rm)
+                   (has_ext && w_row[idx] <= 1.0e-2 && (d_neg || gd < -50.0) && wr <= res_cap * rm)
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
             end
@@ -472,85 +469,167 @@ from an already-ionized interior neighbor `k - 1`, AND the physical incoming ion
 exceeds Case-B recombination + neutral-column ionization over `θ dt`) across the half-ionized opacity barrier onto
 the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `residual!` are untouched).
 """
-function _lift_bleaching_ifront_guess!(st::SimState, nk::NKWorkspace, cfg::TitanConfig,
+function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWorkspace, cfg::TitanConfig,
                                        L::EqLayout, dt::Float64, θ::Float64, underflow_guard::Float64)
     (L.ng >= 3 && L.ns >= 4 && cfg.radiation.enabled && cfg.microphysics.kinetics == :primordial_coupled) || return false
     edges = cfg.radiation.edges_ev
-    g_hi  = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 15.0) + 1, 1, L.ng)
     g_lw  = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 12.0) + 1, 1, L.ng)
+    g_hi  = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 15.0) + 1, 1, L.ng)
     g_he1 = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 30.0) + 1, 1, L.ng)
+    g_he2 = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 60.0) + 1, 1, L.ng)
     ug    = max(underflow_guard, 1.0e-300)
     sph   = is_spherical(cfg.mesh)
-    θdt   = max(θ * dt, 1.0e-30)
+    dt_s  = max(dt, 1.0e-30)
     has_nuc = L.ny == NNUC_NS && st.nnuc == NNUC_NS
     lifted = false
     @inbounds for k in 2:st.nz
-        off    = (k - 1) * L.neqn
-        eq_eh  = L.iE0 + 2 * g_hi - 1
-        d_eh   = nk.gdir[off + eq_eh]
-        d_xh   = nk.gdir[off + L.ix0 + I_HP]
-        eq_ehe = L.iE0 + 2 * g_he1 - 1
-        d_ehe  = nk.gdir[off + eq_ehe]
-        d_xhe  = nk.gdir[off + L.ix0 + I_HEP]
-        r_eh   = nk.R0[off + eq_eh]
-        r_xh   = nk.R0[off + L.ix0 + I_HP]
-        r_ehe  = nk.R0[off + eq_ehe]
-        r_xhe  = nk.R0[off + L.ix0 + I_HEP]
-        h_in_ion  = st.x_chem[I_HP, k - 1] > 0.99
-        he_in_ion = (st.x_chem[I_HEP, k - 1] + st.x_chem[I_HEPP, k - 1]) > 0.50
-        h_cand = h_in_ion && st.x_chem[I_HP, k] < 0.90 && (
-            (d_eh > 12.0 && d_xh > 12.0 && st.E[g_hi, k - 1] > 20.0 * max(st.E[g_hi, k], 1.0e-300)) ||
-            (d_eh < -8.0 && d_xh < -8.0 && st.E[g_hi, k - 1] > 200.0 * max(st.E[g_hi, k], 1.0e-300) &&
-             r_eh < 0.0 && r_xh < 0.0)
-        )
-        he_cand = he_in_ion && (st.x_chem[I_HEP, k] + st.x_chem[I_HEPP, k]) < 0.90 && (
-            (d_ehe > 12.0 && d_xhe > 12.0 && st.E[g_he1, k - 1] > 20.0 * max(st.E[g_he1, k], 1.0e-300)) ||
-            (d_ehe < -8.0 && d_xhe < -8.0 && st.E[g_he1, k - 1] > 200.0 * max(st.E[g_he1, k], 1.0e-300) &&
-             r_ehe < 0.0 && r_xhe < 0.0)
-        )
-        (h_cand || he_cand) || continue
+        off     = (k - 1) * L.neqn
+        eq_eh   = L.iE0 + 2 * g_hi  - 1
+        eq_ehe  = L.iE0 + 2 * g_he1 - 1
+        eq_ehe2 = L.iE0 + 2 * g_he2 - 1
+        d_eh    = nk.gdir[off + eq_eh]
+        d_xh    = nk.gdir[off + L.ix0 + I_HP]
+        d_ehe   = nk.gdir[off + eq_ehe]
+        d_xhe   = nk.gdir[off + L.ix0 + I_HEP]
+        d_ehe2  = nk.gdir[off + eq_ehe2]
+        d_xhe2  = nk.gdir[off + L.ix0 + I_HEPP]
+        r_eh    = nk.R0[off + eq_eh]
+        r_xh    = nk.R0[off + L.ix0 + I_HP]
+        r_ehe   = nk.R0[off + eq_ehe]
+        r_xhe   = nk.R0[off + L.ix0 + I_HEP]
+        r_ehe2  = nk.R0[off + eq_ehe2]
+        r_xhe2  = nk.R0[off + L.ix0 + I_HEPP]
 
-        # Physical incoming ionizing photon-budget gate at face k: never bleach a recombining or D-type stalled shell!
+        cH_cur   = max(1.0 - st.x_chem[I_HP, k]  - st.x_chem[I_H2, k],   0.0)
+        cHe_cur  = max(1.0 - st.x_chem[I_HEP, k] - st.x_chem[I_HEPP, k], 0.0)
+        cHe2_cur = max(1.0 - st.x_chem[I_HEPP, k], 0.0)
+
+        h_in_ion   = st.x_chem[I_HP, k - 1] > 0.99
+        he_in_ion  = (st.x_chem[I_HEP, k - 1] + st.x_chem[I_HEPP, k - 1]) > 0.90
+        he2_in_ion = st.x_chem[I_HEPP, k - 1] > 0.90
+
+        h_cand = h_in_ion && cH_cur > 1.0e-4 && st.E[g_hi, k - 1] > 10.0 * max(st.E[g_hi, k], 1.0e-300) && (
+            (d_eh > 1.0 && d_xh > 0.15) ||
+            (d_eh < -1.5 && d_xh < -0.15 && st.E[g_hi, k - 1] > 25.0 * max(st.E[g_hi, k], 1.0e-300) && r_eh < 0.0 && r_xh < 0.0)
+        )
+        he_cand = he_in_ion && cHe_cur > 1.0e-4 && st.E[g_he1, k - 1] > 10.0 * max(st.E[g_he1, k], 1.0e-300) && (
+            (d_ehe > 1.0 && d_xhe > 0.15) ||
+            (d_ehe < -1.5 && (d_xhe < -0.15 || d_xhe2 < -0.15) && st.E[g_he1, k - 1] > 25.0 * max(st.E[g_he1, k], 1.0e-300) && r_ehe < 0.0 && (r_xhe < 0.0 || r_xhe2 < 0.0))
+        )
+        he2_cand = he2_in_ion && cHe2_cur > 1.0e-4 && g_he2 > g_he1 && st.E[g_he2, k - 1] > 10.0 * max(st.E[g_he2, k], 1.0e-300) && (
+            (d_ehe2 > 1.0 && d_xhe2 > 0.15) ||
+            (d_ehe2 < -1.5 && d_xhe2 < -0.15 && st.E[g_he2, k - 1] > 25.0 * max(st.E[g_he2, k], 1.0e-300) && r_ehe2 < 0.0 && r_xhe2 < 0.0)
+        )
+        (h_cand || he_cand || he2_cand) || continue
+
+        # Physical incoming ionizing photon-budget gate across the contiguous optically thin ionized cavity
         Ak  = face_area(st.r[k], sph)
         dVk = zone_volume(st.r[k], st.r[k + 1], sph)
         Yk  = has_nuc ? view(st.Y_nuc, :, k) : nothing
         _, _, X_k, Y_k = comp_moments(cfg, Yk)
-        nH_k    = max(st.rho[k] * X_k / M_H,  1.0e-30)
-        nHe_k   = max(st.rho[k] * Y_k / M_HE, 1.0e-30)
-        ne_full = nH_k + nHe_k
-        Ndot_in_H  = 0.0
-        Ndot_in_He = 0.0
+        rho_eff = st.rho[k]
+        if sph && st.u[k + 1] > 0.0
+            Ahi = face_area(st.r[k + 1], sph)
+            dmdt_net = Ahi * st.u[k + 1] * st.rho[k] - (st.u[k] > 0.0 ? Ak * st.u[k] * st.rho[k - 1] : 0.0)
+            if dmdt_net > 0.0
+                rho_eff = max(st.rho[k] - (dmdt_net * dt_s) / max(dVk, 1.0e-30), 0.25 * st.rho[k])
+            end
+        end
+        dm_eff  = rho_eff * dVk
+        nH_k    = max(rho_eff * X_k / M_H,  1.0e-30)
+        nHe_k   = max(rho_eff * Y_k / M_HE, 1.0e-30)
+        nH_0    = max(st.rho[k] * X_k / M_H,  1.0e-30)
+        nHe_0   = max(st.rho[k] * Y_k / M_HE, 1.0e-30)
+        ne_full = nH_k + 2.0 * nHe_k
+
+        j_cav_lo = k
+        while j_cav_lo > 2 && st.x_chem[I_HP, j_cav_lo - 1] > 0.99 &&
+              st.rho[j_cav_lo - 1] * (st.r[j_cav_lo] - st.r[j_cav_lo - 1]) < 0.05
+            j_cav_lo -= 1
+        end
+        Ndot_in_H   = 0.0
+        Ndot_in_He  = 0.0
+        Ndot_in_He2 = 0.0
         for g in g_hi:L.ng
             elo_g = g == 1 ? 13.6 : max(edges[g - 1], 13.6)
             ehi_g = g == L.ng ? 2.5 * elo_g : max(edges[g], elo_g)
             hnu_g = sqrt(elo_g * ehi_g) * EV_ERG
-            f_ub  = max(st.F[g, k], 0.5 * C_LIGHT * st.E[g, k - 1])
-            f_ub > 0.0 || continue
-            nd_g = (Ak * f_ub) / hnu_g
+            L_ub  = 0.0
+            for jc in j_cav_lo:k
+                (g >= g_he2 && jc < k && st.x_chem[I_HEPP, jc] < 0.90) && continue
+                L_jc = face_area(st.r[jc], sph) * st.F[g, jc]
+                L_jc > L_ub && (L_ub = L_jc)
+            end
+            L_ub > 0.0 || continue
+            nd_g = L_ub / hnu_g
             Ndot_in_H += nd_g
-            g >= g_he1 && (Ndot_in_He += nd_g)
+            g >= g_he1 && (Ndot_in_He  += nd_g)
+            g >= g_he2 && (Ndot_in_He2 += nd_g)
         end
-        neu_H  = max(1.0 - st.x_chem[I_HP, k], 0.0)
-        neu_He = max(1.0 - st.x_chem[I_HEP, k] - st.x_chem[I_HEPP, k], 0.0)
-        Ndot_req_H  = 1.5 * (2.6e-13 * nH_k  * ne_full * dVk + nH_k  * neu_H  * dVk / θdt)
-        Ndot_req_He = 1.5 * (2.7e-13 * nHe_k * ne_full * dVk + nHe_k * neu_He * dVk / θdt)
+        dN_H_st   = max(dm_eff - old.dm[k] * old.x_chem[I_HP, k], 0.0) * (X_k / M_H) / dt_s
+        dN_He_st  = max(dm_eff - old.dm[k] * (old.x_chem[I_HEP, k] + old.x_chem[I_HEPP, k]), 0.0) * (Y_k / M_HE) / dt_s
+        dN_He2_st = max(dm_eff - old.dm[k] * old.x_chem[I_HEPP, k], 0.0) * (Y_k / M_HE) / dt_s
 
-        h_bleach  = h_cand  && (Ndot_in_H  > Ndot_req_H)
-        he_bleach = he_cand && (Ndot_in_He > Ndot_req_He)
-        (h_bleach || he_bleach) || continue
+        T_b4   = clamp(st.T[k - 1], 1.2e4, 4.5e4) / 1.0e4
+        aB_H   = 2.59e-13 * (T_b4 ^ (-0.80))
+        aB_He1 = 2.72e-13 * (T_b4 ^ (-0.78))
+        aB_He2 = 1.54e-12 * (T_b4 ^ (-0.80))
+        Ndot_req_H   = θ * (aB_H   * nH_k  * (nH_k + nHe_k) * dVk) + dN_H_st
+        Ndot_req_He  = θ * (aB_He1 * nHe_k * (nH_k + nHe_k) * dVk) + dN_He_st
+        Ndot_req_He2 = θ * (aB_He2 * nHe_k * ne_full        * dVk) + dN_He2_st
+
+        h_bleach   = h_cand   && (Ndot_in_H   > Ndot_req_H)
+        he_bleach  = he_cand  && (Ndot_in_He  > Ndot_req_He)
+        he2_bleach = he2_cand && (Ndot_in_He2 > Ndot_req_He2)
+        do_h   = h_bleach  || (h_in_ion  && (cH_cur  <= 1.0e-4 || Ndot_in_H  > Ndot_req_H))
+        do_he1 = do_h && (he_bleach  || (he_in_ion  && (cHe_cur  <= 1.0e-4 || Ndot_in_He  > Ndot_req_He)))
+        do_he2 = do_he1 && g_he2 > g_he1 && (he2_bleach || (he2_in_ion && (cHe2_cur <= 1.0e-4 || Ndot_in_He2 > Ndot_req_He2)))
+        (do_h && (h_bleach || he_bleach || he2_bleach)) || continue
 
         rk  = st.r[k]
         rk1 = max(st.r[k + 1], 1.0e-30)
         dil = rk > 0.0 ? clamp((rk / rk1)^2, 0.1, 1.0) : 0.5
-        for g in g_lw:L.ng
-            st.E[g, k] = max(st.E[g, k], dil * st.E[g, k - 1])
-            g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
+        if do_h
+            for g in g_lw:min(g_he1 - 1, L.ng)
+                st.E[g, k] = max(st.E[g, k], dil * st.E[g, k - 1])
+                g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
+            end
         end
-        rho_rat = clamp(st.rho[k] / max(st.rho[k - 1], 1.0e-300), 0.05, 20.0)
-        if h_bleach || (he_bleach && h_in_ion && Ndot_in_H > Ndot_req_H)
-            cH_km1 = max(1.0 - st.x_chem[I_HP, k - 1] - st.x_chem[I_H2, k - 1], 1.0e-8)
-            cH_cur = max(1.0 - st.x_chem[I_HP, k]     - st.x_chem[I_H2, k],     1.0e-8)
-            cH_up  = min(max(cH_km1 * rho_rat / dil, 1.0e-7), 1.0e-5, 0.25 * cH_cur)
+        if do_he1
+            g_top1 = g_he2 > g_he1 ? (g_he2 - 1) : L.ng
+            for g in g_he1:g_top1
+                st.E[g, k] = max(st.E[g, k], dil * st.E[g, k - 1])
+                g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
+            end
+        end
+        if do_he2
+            for g in g_he2:L.ng
+                st.E[g, k] = max(st.E[g, k], dil * st.E[g, k - 1])
+                g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
+            end
+        end
+
+        T_b   = clamp(0.85 * st.T[k - 1], 1.35e4, do_he2 ? 3.8e4 : 2.2e4)
+        T_b4  = T_b / 1.0e4
+        aB_bH   = 2.59e-13 * (T_b4 ^ (-0.80))
+        aB_bHe1 = 2.72e-13 * (T_b4 ^ (-0.78))
+        aB_bHe2 = 1.54e-12 * (T_b4 ^ (-0.80))
+        ne_b    = nH_0 + (do_he2 ? 2.0 : (do_he1 ? 1.0 : 0.0)) * nHe_0
+        Gam_HI  = 0.0
+        Gam_He1 = 0.0
+        Gam_He2 = 0.0
+        for g in g_hi:L.ng
+            elo_g = g == 1 ? 13.6 : max(edges[g - 1], 13.6)
+            ehi_g = g == L.ng ? 2.5 * elo_g : max(edges[g], elo_g)
+            e_ev  = sqrt(elo_g * ehi_g)
+            c_ng  = (C_LIGHT * st.E[g, k]) / (e_ev * EV_ERG)
+            Gam_HI += c_ng * 6.3e-18 * ((13.6 / max(e_ev, 13.6)) ^ 3)
+            g >= g_he1 && (Gam_He1 += c_ng * 7.4e-18 * ((24.6 / max(e_ev, 24.6)) ^ 2))
+            g >= g_he2 && (Gam_He2 += c_ng * 1.58e-18 * ((54.4 / max(e_ev, 54.4)) ^ 3))
+        end
+        if do_h
+            cH_eq = (aB_bH * ne_b) / max(Gam_HI, 1.0e-30)
+            cH_up = clamp(cH_eq, 1.0e-12, min(1.0e-4, 0.25 * max(cH_cur, 1.0e-12)))
             if cH_up < cH_cur
                 xH2_up = min(st.x_chem[I_H2, k], 1.0e-20)
                 st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - xH2_up - cH_up, xH2_up, ug)
@@ -560,16 +639,21 @@ function _lift_bleaching_ifront_guess!(st::SimState, nk::NKWorkspace, cfg::Titan
                 end
             end
         end
-        if he_bleach || (h_bleach && Ndot_in_He > Ndot_req_He && (st.x_chem[I_HEP, k - 1] + st.x_chem[I_HEPP, k - 1]) > 0.90 && abs(d_xhe) > 8.0)
-            cHe_km1 = max(1.0 - st.x_chem[I_HEP, k - 1] - st.x_chem[I_HEPP, k - 1], 1.0e-7)
-            cHe_cur = max(1.0 - st.x_chem[I_HEP, k]     - st.x_chem[I_HEPP, k],     1.0e-7)
-            cHe_up  = min(max(cHe_km1 * rho_rat / dil, 1.0e-6), 1.0e-4, 0.25 * cHe_cur)
+        if do_he2
+            cHe1_eq = (aB_bHe1 * ne_b) / max(Gam_He1, 1.0e-30)
+            cHe2_eq = (aB_bHe2 * ne_b) / max(Gam_He2, 1.0e-30)
+            xHep_up = clamp(cHe2_eq, 1.0e-11, 1.0e-3)
+            cHe_up  = clamp(cHe1_eq * xHep_up, 1.0e-14, 1.0e-5)
+            st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(xHep_up, 1.0 - xHep_up - cHe_up, ug)
+        elseif do_he1
+            cHe_eq = (aB_bHe1 * ne_b) / max(Gam_He1, 1.0e-30)
+            cHe_up = clamp(cHe_eq, 1.0e-12, min(1.0e-4, 0.25 * max(cHe_cur, 1.0e-12)))
             if cHe_up < cHe_cur
                 xHepp_cur = min(st.x_chem[I_HEPP, k], 1.0 - 2.0 * cHe_up)
                 st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(1.0 - xHepp_cur - cHe_up, xHepp_cur, ug)
             end
         end
-        st.T[k] = max(st.T[k], 0.90 * min(st.T[k - 1], 1.5e4))
+        st.T[k] = max(st.T[k], T_b)
         lifted = true
     end
     return lifted
