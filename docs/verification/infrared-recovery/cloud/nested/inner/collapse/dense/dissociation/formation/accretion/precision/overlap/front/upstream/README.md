@@ -118,7 +118,7 @@ reconstruction. The first row has no previous interval.
 
 In the live explorer select Run 104, step 2191 and zone 32. The
 **Estimated gas work by shell** chart under Structure compares
-`gravity_work_est` with `compression_est` in L☉. Either field can
+`gravity_work_est`, `compression_est` and `kinetic_adv_est` in L☉. Each field can
 be probed, tracked or exported. Appending
 `?run=run104&view=gas-work&step=2191&zone=32` to the explorer root
 opens that comparison directly. Dotted segments cool the gas.
@@ -146,6 +146,21 @@ The first term vanishes at a = 0. With radial velocity u and positive
 inward acceleration magnitude g, each adjacent shell receives a
 specific power u(g − 4πx²ρface ΔΦ/D)/2. Multiplying by shell mass and
 summing the two face contributions gives the displayed power.
+
+The kinetic estimate uses those same face fluxes. Let F be the mean
+of the inner and outer signed mass fluxes, u and v the bounding speeds
+and w the face velocity reconstructed at the shell midpoint from the
+upwind side according to F. The spatial contribution to the gas is
+
+    F (v − u) [(u + v)/2 − w] + Kᵢ − Kₒ
+
+At each face K is the signed mass flux times the squared velocity
+difference across its donor shell divided by eight. The origin has
+zero flux and velocity. The outermost zone is omitted because the
+imposed boundary flux is unavailable. The [implicit-stage analysis](stages/README.md)
+also includes the kinetic time and history terms. Use that analysis
+for integrated quantities. Select the field before choosing **Track
+zone** to export its history.
 
 A phone-sized browser test compared 1,095 gravity estimates (73 shells
 at 15 times) with an independent evaluation using checkpoint masses,

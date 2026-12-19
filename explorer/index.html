@@ -560,7 +560,8 @@ const PANELS = [
   { s: "struct", t: "Static force imbalance / |gravity|", face: true, cur: true, ref: 0,
     c: [["static_imbalance", "outward positive"]] },
   { s: "struct", t: "Estimated gas work by shell |L| (L☉)", log: true, abs: true, leg: true, cur: true,
-    c: [["gravity_work_est", "gravity correction"], ["compression_est", "gas compression"]] },
+    c: [["gravity_work_est", "gravity correction"], ["compression_est", "gas compression"],
+        ["kinetic_adv_est", "kinetic transport", false, false, "--c3"]] },
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
@@ -934,7 +935,8 @@ function pressurePrecision(f) {
 const gasWorkNote = "Instantaneous estimate in L☉ on a fixed spherical grid. Positive heats gas. Dotted segments cool. Float32 logs and reconstructed speeds can obscure cancellation. Missing inputs or uncertain velocity signs leave gaps.";
 const gasWorkNotes = {
   gravity_work_est: "Gravity correction to gas energy from the difference between binding power and momentum work. Uses van Leer mass flux, with each face shared by shell mass. Requires both faces inside the known halo core. " + gasWorkNote,
-  compression_est: "Gas pressure times inner minus outer volume flux. Uses P = 3ρcₛ²/5 with the saved Mach number and mean velocity. Excludes turbulent pressure and viscosity. " + gasWorkNote
+  compression_est: "Gas pressure times inner minus outer volume flux. Uses P = 3ρcₛ²/5 with the saved Mach number and mean velocity. Excludes turbulent pressure and viscosity. " + gasWorkNote,
+  kinetic_adv_est: "Gas power from kinetic energy advection and redistribution between staggered faces. Excludes internal energy advection, time discretization and the outer boundary shell. " + gasWorkNote
 };
 
 function shellWork(f,core) {
@@ -957,6 +959,37 @@ function shellWork(f,core) {
     const slope=l*h>0 ? 2*l*h/(l+h) : 0;
     return rho[k]+slope*(k===i ? 1 : -1)*(r[k]-inner(k));
   }
+  // Store one outward mass rate per shared face. The inner boundary
+  // has zero mass flux and speed. The imposed outer flux is unavailable.
+  const flux=mapZones(r,(x,i)=>{
+    if (i===n-1 || !(volume[i]>0 && volume[i+1]>0)) return NaN;
+    const d=faceDensity(i);
+    return d>0 ? 4*Math.PI*x*x*u[i]*d : NaN;
+  });
+  const innerU=i=>i===0 ? 0 : u[i-1];
+  function excess(i) {
+    if (i<0) return 0;
+    const donor=flux[i]>=0 ? i : i+1;
+    return flux[i]*(u[donor]-innerU(donor))**2/8;
+  }
+  const kinetic_adv_est=mapZones(r,(b,i)=>{
+    const rate=((i===0 ? 0 : flux[i-1])+flux[i])/2;
+    if (!finite(rate)) return NaN;
+    // The momentum donor is a face. Reconstruct its velocity at the
+    // shell midpoint with the same limited slope as the solver.
+    const outward=rate>=0, j=outward ? i-1 : i;
+    let carried=j<0 ? 0 : u[j];
+    if (j>=0) {
+      const left=(u[j]-innerU(j))/(r[j]-inner(j));
+      const right=(u[j+1]-u[j])/(r[j+1]-r[j]);
+      if (!finite(left) || !finite(right)) return NaN;
+      const slope=left*right>0 ? 2*left*right/(left+right) : 0;
+      carried+=(outward ? 1 : -1)*slope*(b-inner(i))/2;
+    }
+    const adv=rate*(u[i]-innerU(i))*((u[i]+innerU(i))/2-carried);
+    const power=(adv+excess(i-1)-excess(i))/solar;
+    return finite(power) ? power : NaN;
+  });
   const compression_est=mapZones(r,(b,i)=>{
     const cs=gasSoundSpeed(f,i);
     const flow=4*Math.PI*((i===0 ? 0 : r[i-1]**2*u[i-1])-b*b*u[i]);
@@ -979,13 +1012,12 @@ function shellWork(f,core) {
     const g=G_CGS*(mass/(x*x)+4*Math.PI/3*core.rho*x);
     const jump=G_CGS*((a===0 ? 0 : before*(b-a)/(2*a*b))+
       dual*(b-x)/(x*b)+Math.PI/3*core.rho*(b-a)*(b+a));
-    const density=faceDensity(i);
-    const specific=density>0 ? 0.5*u[i]*(g-4*Math.PI*x*x*density*jump/dual) : NaN;
+    const specific=0.5*(u[i]*g-flux[i]*jump/dual);
     const power=left*(specific+carry)/solar;
     carry=specific;
     return finite(power) ? power : NaN;
   });
-  return {gravity_work_est,compression_est};
+  return {gravity_work_est,compression_est,kinetic_adv_est};
 }
 // Estimate instantaneous first-face work on a fixed grid. Use ratios of
 // radii and densities to avoid multiplying large volume and power terms.

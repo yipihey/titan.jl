@@ -164,6 +164,25 @@ The first step includes compilation and starts with an empty transfer
 cache. The `tr-only` files are intermediate states for analysis. Only the
 accepted checkpoints in the managed run are continuation points.
 
+## Explorer verification
+
+The [gas-work chart](../README.md) estimates instantaneous kinetic
+transport from the saved profiles. In a phone-width browser, the
+maximum relative difference against the 45 BDF endpoint values of
+`kin_adv` in shells 31–33 was 0.00105%. The largest difference
+against the independent shell 32 reconstruction was 0.000151 L☉.
+The test includes profile and single-zone history downloads, refresh,
+homologous inflow and expansion, and unresolved face speeds.
+
+To repeat the check, serve Run 104 locally, set URL to its viewer
+root and use Node with Playwright and Chromium.
+
+```sh
+python3 -B test/gas_work_reference.py "$w/input" "$w/reference.csv" 2185 2199
+node test/explorer_gas_work.cjs "$URL" "$w/reference.csv" "$w/powers.csv" "$w/sample/gas.csv"
+node test/explorer_hover.cjs "$URL"
+```
+
 The local supplement `stages-2199.tar.xz` contains window, sample
 and results. It occupies 5,382,852 bytes with SHA-256
 `af78f1a1560a177ad1ed6ca777ee110bbeee7ad1d39208b643e5133442a12c6b`.
