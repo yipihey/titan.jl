@@ -7,7 +7,7 @@ include("held_line_rows.jl")
 include("lw_error_terms.jl")
 using LinearAlgebra: BLAS
 
-function refine_controller(lit,root,out,target="1652")
+function refine_controller(lit,root,out,target="1652";experiment=false)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
     step = parse(Int,target)
     pin = joinpath(root,"pin","prefix.sha256")
@@ -27,8 +27,10 @@ function refine_controller(lit,root,out,target="1652")
             save_checkpoint(joinpath(dir,"tr-$(b.step).h5"),mid,cfg)
             record_lines(dir,b,L,lines,res)
         end
-        advance_window(lit,root,dir,s,cfg,bc,times,_->n==1;observe_stage=record)
-        @assert n!=1 || isequal(s,stop)
+        control = !experiment && n==1
+        advance_window(lit,root,dir,s,cfg,bc,times,_->control;observe_stage=record,
+                       record_thermal=experiment)
+        @assert !control || isequal(s,stop)
         @assert _clock(s)==_clock(stop) && s.step==start.step+n && s.r==start.r
         @assert count(r->r.family===:T,history)==n
         for r in history
@@ -39,6 +41,8 @@ function refine_controller(lit,root,out,target="1652")
     end
 end
 
-observe_lines()
-install_error_trace()
-Base.invokelatest(refine_controller,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    observe_lines()
+    install_error_trace()
+    Base.invokelatest(refine_controller,ARGS...)
+end

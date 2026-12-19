@@ -19,10 +19,12 @@ function temperature_terms(path,n,a,b,cfg,shells)
     end
 end
 
-function measure_controller(lit,root,trial,out)
+function measure_controller(lit,root,trial,out;control=trial,record=nothing)
     pin = joinpath(root,"pin","prefix.sha256")
     b,cfg,bc = verified_replay_context(root,pin,1651:1652)
     a = archived_cloud_state(root,cfg,1651)
+    ref,c = load_checkpoint(joinpath(control,"n1","trial-1652.h5"))
+    @assert cfg==c && isequal(ref,b)
     replay_tables(lit,cfg)
     @assert cfg.mesh.mode==:eulerian && cfg.mesh.regular_centre && a.r[1]==0
     @assert cfg.hydro.compatible_gravity_work && cfg.radiation.compensated_exchange
@@ -33,14 +35,16 @@ function measure_controller(lit,root,trial,out)
     open(joinpath(out,"stages.csv"),"w") do io
         for n in (1,2,4)
             dir = joinpath(trial,"n$n")
-            s = series(io,trial,"cloud",n,a,cfg,bc;dir,flux,bands,shells)
-            @assert s.step==a.step+n && _clock(s)==_clock(b) && (n!=1 || isequal(s,b))
+            s = series(io,trial,"cloud",n,a,cfg,bc;dir,flux,bands,shells,record)
+            @assert s.step==a.step+n && _clock(s)==_clock(b)
             temperature_terms(joinpath(out,"eos.csv"),n,a,s,cfg,shells)
         end
     end
     verify_cloud_inputs(root,pin,1651:1652)
 end
 
-@assert Threads.nthreads()==BLAS.get_num_threads()==1
-observe_energy()
-Base.invokelatest(measure_controller,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    @assert Threads.nthreads()==BLAS.get_num_threads()==1
+    observe_energy()
+    Base.invokelatest(measure_controller,ARGS...)
+end

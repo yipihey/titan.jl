@@ -140,9 +140,10 @@ def hydrogen(state,k):
             -nuclei*state["x_chem_2"][k]*(D0_H2/2))
 
 
-def assemble(root,trial,probe):
-    accepted(root,trial/"n1/peaks.csv","accepted")
-    check(list(records(root/"pin/radiation_budget.csv"))==list(records(trial/"n1/radiation.csv")),
+def assemble(root,trial,probe,*,control=None):
+    paired = (control or trial)/"n1"
+    accepted(root,paired/"peaks.csv","accepted")
+    check(list(records(root/"pin/radiation_budget.csv"))==list(records(paired/"radiation.csv")),
           "Changed original radiation budget")
     cfg = tomllib.loads((root/"config.toml").read_text())
     halo = tomllib.loads((root/"boundary.toml").read_text())["ext_halo"]
@@ -167,7 +168,7 @@ def assemble(root,trial,probe):
         groups.extend(dict(n=n,**b) for b in band_integrals(stages,bands))
         endpoints = {int(s["k"]):s for s in stages if int(s["i"])==n and s["j"]=="2"}
         for b in energy(trial,"cloud",n,iter(stages),shells=SHELLS,folder=folder,
-                        window=root,first=START):
+                        window=root,first=START,control=paired):
             k = b["k"]
             r = next(eos)
             end = endpoints[k]
@@ -201,8 +202,8 @@ def differences(states):
             yield dict(coarse=a,fine=b,field=field,index=i+1,delta=diff[i],at24=diff[23])
 
 
-def main(root,trial,probe,out):
-    integrated,groups,scores,states = assemble(root,trial,probe)
+def main(root,trial,probe,out,*,control=None):
+    integrated,groups,scores,states = assemble(root,trial,probe,control=control)
     out.mkdir()
     save(out/"shells.csv",integrated)
     save(out/"groups.csv",groups)

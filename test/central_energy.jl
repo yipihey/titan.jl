@@ -5,8 +5,9 @@ include("observe_energy.jl")
 using Titan.Residuals: _internal_storage, _mass_storage
 
 function snapshot(io,flux,mode,n,i,j,st,old,cfg,bc,L,h,theta,weight,anchor,lines,idx;
-                  shells=(1,2,3,4,18,20,29),bands=nothing)
+                  shells=(1,2,3,4,18,20,29),bands=nothing,record=nothing)
     sink = _line_snapshot(st,old,cfg,bc,L,h,theta,nothing)
+    isnothing(record) || record(n,i,j,st,L,sink)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
     @assert w.rθ==st.r && w.uθ==w.ur && w.dmθ==sink[:dm] && !haskey(sink,:h2_loss)
     if !isempty(lines)

@@ -68,6 +68,10 @@ about 7.70 × 10³⁶ erg. The local proposals hold the H₂ loss fixed. No
 trial is propagated to another stage. This comparison alone cannot
 establish the effect on the trajectory, iteration cost or restart.
 
+The [coupled replay](coupled/README.md) advances all three schedules
+from the same initial checkpoint with an experimental implementation.
+It checks the effect on the solution and the cost of the correction.
+
 ## Reproduce
 
 Use the verification checkout and the Python environment from the

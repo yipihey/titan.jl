@@ -91,7 +91,8 @@ def integrate(mode,n,k,history,width):
                 left_reversals=sum(x*y<0 for x,y in zip(speeds,speeds[1:])),**flow)
 
 
-def audit(root, mode, n, block, *, shells=SHELLS, folder=None, window=None, first=1495):
+def audit(root, mode, n, block, *, shells=SHELLS, folder=None, window=None, first=1495,
+          control=None):
     cloud = mode=="cloud"
     folder = folder or root/mode/str(n)
     if cloud:
@@ -100,7 +101,7 @@ def audit(root, mode, n, block, *, shells=SHELLS, folder=None, window=None, firs
         stop = checkpoint(window,first+1)
         target = read(stop,precise=True)[1]
         if n==1:
-            subprocess.run(["h5diff","-q",stop,folder/f"trial-{first+1}.h5"],check=True)
+            subprocess.run(["h5diff","-q",stop,(control or folder)/f"trial-{first+1}.h5"],check=True)
         steps = list(records(folder/"sequence.csv"))
         held = iter(rows(folder/"held.csv"))
     else:
