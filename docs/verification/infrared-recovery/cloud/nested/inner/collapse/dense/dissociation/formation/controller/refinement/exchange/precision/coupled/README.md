@@ -92,10 +92,11 @@ A fresh Julia process reassembled all seven radiation budgets exactly.
 The independent check also compares the paired stage profiles with
 energy and density remainders, controller maxima, angular IR boundary,
 held H₂ losses, mechanical work and energy storage. These checks cover
-the saved segment. The test has no production option and its output
-must stay separate from the continuous track. Deployment still needs
-derivative and equilibrium tests, wider thermodynamic coverage, a fresh
-restart comparison and the workflow, solver and production gates.
+the saved segment. The trial changes methods in memory. Its checkpoints
+still describe the original solver and require the trial code to resume.
+See the [restart and solver comparison](restart/README.md) for the
+separate, opt-in implementation. All trial data stay separate from the
+continuous track.
 
 ## Reproduce
 
