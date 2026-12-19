@@ -24,7 +24,8 @@ function boundary(path,measure,st,proposal,id,L)
     @assert isequal(x,st)
 end
 
-function exchange(io,summary,mode,n,i,j,st,old,cfg,bc,L,h,θ,weight,anchor,lines,idx)
+function exchange(io,summary,mode,n,i,j,st,old,cfg,bc,L,h,θ,weight,anchor,lines,idx;
+                  pairs=boundary)
     measure(x) = _line_snapshot(x,old,cfg,bc,L,h,θ,nothing)
     base = measure(st)
     tol = cfg.solver.newton_tol
@@ -84,13 +85,13 @@ function exchange(io,summary,mode,n,i,j,st,old,cfg,bc,L,h,θ,weight,anchor,lines
             Experiment.append_row(summary,(;id...,h,weight,change,gas_error,total_error,total_shift,
                 ir=gross(1:1),optical=gross(2:2),other=gross(3:L.ng)))
             if method=="continuum" && pass==1
-                boundary(joinpath(dirname(summary),"boundary.csv"),measure,st,trial,(;n,i,j),L)
+                pairs(joinpath(dirname(summary),"boundary.csv"),measure,st,trial,(;n,i,j),L)
             end
         end
     end
 end
 
-function probe(lit,root,trial,out)
+function probe(lit,root,trial,out;pairs=boundary)
     pin = joinpath(root,"pin","prefix.sha256")
     b,cfg,bc = verified_replay_context(root,pin,1651:1652)
     a = archived_cloud_state(root,cfg,1651)
@@ -100,13 +101,15 @@ function probe(lit,root,trial,out)
     open(joinpath(out,"response.csv"),"w") do io
         for n in (1,2,4)
             dir = joinpath(trial,"n$n")
-            s = series(io,trial,"cloud",n,a,cfg,bc;dir,flux=joinpath(out,"summary.csv"),observe=exchange)
+            s = series(io,trial,"cloud",n,a,cfg,bc;dir,flux=joinpath(out,"summary.csv"),observe=exchange,pairs)
             @assert _clock(s)==_clock(b) && (n!=1 || isequal(s,b))
         end
     end
     verify_cloud_inputs(root,pin,1651:1652)
 end
 
-@assert Threads.nthreads()==BLAS.get_num_threads()==1
-observe_energy()
-Base.invokelatest(probe,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    @assert Threads.nthreads()==BLAS.get_num_threads()==1
+    observe_energy()
+    Base.invokelatest(probe,ARGS...)
+end

@@ -54,6 +54,16 @@ def boundary(edges,a,b):
                 left=r,right=s,atomic=jump,other=fsum((s,-r,-jump)))
 
 
+def integrate(n,method,p,seq):
+    def integral(key):
+        return fsum(b[key]*b["h"]*b["weight"] for b in seq)
+    ir,optical,other = map(integral,("ir","optical","other"))
+    return dict(n=n,method=method,passes=p,ir=ir,optical=optical,
+                other=other,gross=fsum((ir,optical,other)),
+                **{key:max(b[key] for b in seq)
+                   for key in ("change","gas_error","total_error","total_shift")})
+
+
 def inspect(probe,work,limits,out):
     bands = iter(rows(probe/"bands.csv"))
     summary = measured(work/"summary.csv")
@@ -98,13 +108,7 @@ def inspect(probe,work,limits,out):
                          for key in ("ir","optical","other"))
             consistent(gross,step["gross_rad_erg"],gross,2*101*6)
         for (method,p),seq in by_case.items():
-            def integral(key):
-                return fsum(b[key]*b["h"]*b["weight"] for b in seq)
-            ir,optical,other = map(integral,("ir","optical","other"))
-            totals.append(dict(n=n,method=method,passes=p,ir=ir,optical=optical,
-                               other=other,gross=fsum((ir,optical,other)),
-                               **{key:max(b[key] for b in seq)
-                                  for key in ("change","gas_error","total_error","total_shift")}))
+            totals.append(integrate(n,method,p,seq))
     check(all(next(it,None) is None for it in (table,bands,summary,response,edges)),
           "Extra measurements")
     out.mkdir()

@@ -74,6 +74,10 @@ the atomic rates and test population sensitivity and detailed balance
 before changing the coupled solver. The live runs retain their original
 source, checkpoints and tolerances.
 
+The [two-word line calculation](precision/README.md) tests that change
+on all 54 pairs and the original 14 stages. With the direct atomic
+response included, one local correction passes the gas check throughout.
+
 ## Reproduce
 
 From the verification checkout use the parent test's Python environment.
