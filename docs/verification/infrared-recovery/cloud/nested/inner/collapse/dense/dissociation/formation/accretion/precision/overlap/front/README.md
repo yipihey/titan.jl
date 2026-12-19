@@ -93,7 +93,9 @@ is −7.58 × 10⁻⁶ on the control and +1.32 × 10⁻⁶ with eight substeps.
 Both exceed the absolute change of about 4.35 × 10⁻⁸. The sign of
 the small inferred chemical contribution there is unreliable.
 In shell 28 the control residual also exceeds the net change.
-This warrants a separate check of near-equilibrium reaction accuracy.
+The [six-species conditioning test](conditioning/README.md) measures
+the local chemical response, temperature sensitivity and the source
+required by the discrete balance at all four resolutions.
 
 ## HD exchange inconsistency at the shock
 

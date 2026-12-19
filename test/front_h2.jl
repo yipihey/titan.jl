@@ -35,9 +35,9 @@ function neutral_pair(cfg,w,k,sink)
       k52=hd_k52(T),k53=hd_k53(T),k54=hd_k54(T),k55=hd_k55(T))
 end
 
-function front(lit,root,window,out,start,shells,counts)
+function visit_front_stages(visit,lit,root,window,start,counts)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
-    @assert !ispath(out) && !isempty(shells) && first(counts)>0 && all(>(0),diff(counts))
+    @assert first(counts)>0 && all(>(0),diff(counts))
     pin = joinpath(root,"pin","prefix.sha256")
     target,cfg,bc = verified_replay_context(root,pin,start:start+1)
     @assert cfg.mesh.mode===:eulerian && cfg.convection.enabled && cfg.microphysics.include_h2_ali
@@ -57,15 +57,7 @@ function front(lit,root,window,out,start,shells,counts)
             old = build_old_stage(a,cfg)
             hist = combine_bdf2_old(a,tr,cfg;bc,old_n=old)
             for (st,prev,h,theta) in ((tr,old,GAMMA*b.dt,0.5),(b,hist,C2*b.dt,1.))
-                sink = _line_snapshot(st,prev,cfg,bc,L,h,theta,nothing)
-                w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
-                for k in shells
-                    r = h2_stage_row(st,prev,L,h,theta,k,sink)
-                    pair = neutral_pair(cfg,w,k,sink)
-                    rates = sink[:h2_sources][k]
-                    Experiment.append_row(out,(;n,i,r...,eval_mass=w.dmθ[k],rates...,pair...,
-                        face_in=w.dmdt[k],face_out=w.dmdt[k+1],T_end=st.T[k]))
-                end
+                visit(n,i,st,prev,cfg,bc,L,h,theta)
             end
             a=b
         end
@@ -76,4 +68,21 @@ function front(lit,root,window,out,start,shells,counts)
     verify_cloud_inputs(root,pin,start:start+1)
 end
 
-front(ARGS[1:4]...,parse(Int,ARGS[5]),parse(Int,ARGS[6]):parse(Int,ARGS[7]),parse.(Int,ARGS[8:end]))
+function front(lit,root,window,out,start,shells,counts)
+    @assert !ispath(out) && !isempty(shells)
+    visit_front_stages(lit,root,window,start,counts) do n,i,st,prev,cfg,bc,L,h,theta
+        sink = _line_snapshot(st,prev,cfg,bc,L,h,theta,nothing)
+        w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
+        for k in shells
+            r = h2_stage_row(st,prev,L,h,theta,k,sink)
+            pair = neutral_pair(cfg,w,k,sink)
+            rates = sink[:h2_sources][k]
+            Experiment.append_row(out,(;n,i,r...,eval_mass=w.dmθ[k],rates...,pair...,
+                face_in=w.dmdt[k],face_out=w.dmdt[k+1],T_end=st.T[k]))
+        end
+    end
+end
+
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    front(ARGS[1:4]...,parse(Int,ARGS[5]),parse(Int,ARGS[6]):parse(Int,ARGS[7]),parse.(Int,ARGS[8:end]))
+end
