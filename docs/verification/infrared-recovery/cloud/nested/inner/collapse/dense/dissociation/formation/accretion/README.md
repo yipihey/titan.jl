@@ -11,6 +11,9 @@ luminosity. This is still a protostar calculation.
 [Enclosed masses](samples.csv) · [Step records](ledgers.tar.xz) ·
 [Checksums](checksums.sha256)
 
+The [atomic line precision comparison](precision/README.md) follows
+the same initial state through the first time error retries in Run 103.
+
 ## What changed at the stellar surface?
 
 The reported surface moved outward by one face on four steps.
