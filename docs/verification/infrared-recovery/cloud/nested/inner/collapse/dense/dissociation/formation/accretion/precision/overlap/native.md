@@ -1,5 +1,8 @@
 # First native curvature records on the accretion branch
 
+The [optical pulse test](optical/README.md) follows the later switch
+to optical energy in shells 57–60 and measures its spatial transport bias.
+
 Run 103 ended at its scheduled step 1862 after **70.137 simulated
 days** from the Run 102 branch point. The run crossed one surface
 face, reached 0.071276 M☉ inside the surface and 96,981 K at the
