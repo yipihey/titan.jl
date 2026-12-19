@@ -336,6 +336,14 @@ signed line sources. The final sweep at the resulting populations
 recomputes both inputs along with `Jbar`, `Lstar`, continuum absorption
 and luminosity. Read these latter quantities only after the final sweep.
 
+For each transition the total optical depth varies monotonically with
+the nonnegative profile value. When the continuum depth and the total
+depth at the sampled peak are identical in Float64, every bin has the
+same transmission weights. Both sweeps reuse the continuum weights in
+that case. The line depth itself still enters the population response,
+continuum subtraction and heating. A tiny depth can produce a measurable
+excess even when adding it to the continuum leaves the total unchanged.
+
 Along an incoming ray, a velocity bin sees only the continuum until
 it first enters a line profile. For each transition the continuum is
 flat across that velocity grid. Propagate it once and copy its current
