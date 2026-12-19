@@ -77,6 +77,16 @@ the background in both states. Imposing that lower bound on IR energy
 would leave both unchanged. A gas temperature floor would hide the
 failure and change the energy budget.
 
+The refinement stopped normally at its diagnostic step limit of 130,
+at 8.496768 × 10¹² s. The two adjacent temperatures reached 21.66
+and 216.39 K. The gas in shell 136 still loses 1.615 erg g⁻¹ s⁻¹
+by convection while gaining 1.72 × 10⁻⁷ erg g⁻¹ s⁻¹ from H₂. This
+is a failed spatial refinement check. The last checkpoint SHA-256
+is `b918000d784d7fa3d3e3684f0029e0a72da816f9e486373f89f10b8a0fcf194f`.
+Use the [live monitor command](../README.md) with last step 130
+to recover the endpoint rates. Several pauses for analysis affect
+the measured wall times of this run.
+
 ## Would heat exchange strengthen the flux?
 
 [Run 105](slopes.csv) · [Earlier refinement](prior-slopes.csv)

@@ -1,5 +1,10 @@
 # Matching two independent z = 19 starts
 
+The [graded transport comparison](graded/README.md) follows two
+101-shell starts at the same central hydrogen densities. The
+[fine-grid diagnostic](pulse/onset/transport/README.md) checks the
+cold shell and signed H₂ exchange on both solver revisions.
+
 [Shared faces](shared.csv) · [Shell integrals](shells.csv) · [Totals](totals.csv)
 · [Initial histories and provenance](start.tar.xz)
 

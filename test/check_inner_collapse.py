@@ -1,7 +1,7 @@
 """Compare nested Eulerian ABN02 runs at shared ages through the molecular transition."""
 import argparse
 from fractions import Fraction
-from math import fsum
+from math import fsum, isfinite
 from pathlib import Path
 from shutil import copyfile
 import tomllib
@@ -54,10 +54,18 @@ def milestones(root,run,states,levels,cfg):
                   "Full density does not bracket milestone")
 
 
-def evaluate(root,states,step,faces):
+def evaluate(root,states,step,faces,*,deuterium=False):
     snap=snapshot(root,step)
     check((snap.time,snap.time_lo)==clock(states[step]),"Clock mismatch")
     shells=list(endpoint(root,step,snap,integrals=True))
+    if deuterium:
+        x=snap.state
+        for i,shell in enumerate(shells):
+            # Same number convention as cloud_hd_opacity.gas.
+            d=shell["hydrogen"]*x["Y_nuc_2"][i]/x["Y_nuc_1"][i]
+            hd=d*x["x_chem_6"][i]
+            check(0<=hd<=d and d>0 and isfinite(d),"Invalid primordial deuterium")
+            shell.update(deuterium=d,hd=hd)
     check(faces[0]==0 and faces[-1]==len(shells),"Incomplete grid")
     def group(lo,hi):
         cells=shells[lo:hi]
