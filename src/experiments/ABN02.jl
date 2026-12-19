@@ -102,7 +102,9 @@ Build an ABN02 `SimState`, `TitanConfig`, and `BoundarySpec` (with static `z = 1
 `ExternalHalo`) from Figure 2. Use `epoch=:z19` for the first output, or `:red` (historical
 default) for gas nine Myr later in the same static halo. For a logarithmic
 grid, `core_cells` of the `nz` shells divide the radius from zero to the
-inner edge of the logarithmic grid into equal widths. With `spacing=:sinh`
+inner edge of the logarithmic grid into equal widths. `bisect_log=N`
+splits the first N logarithmic shells at their log midpoints.
+The extra shells count toward `nz`. With `spacing=:sinh`
 the first face after zero is at `inner_radius` and the grid grades
 continuously towards logarithmic spacing. Specify either an outer radius
 (default 22.55 pc) or a total gas mass in solar units. The latter inverts
@@ -122,6 +124,7 @@ function build_abn02_state(;
     csv_path::AbstractString = _figure(epoch),
     inner_radius::Union{Nothing,Float64} = nothing,
     core_cells::Int = 1,
+    bisect_log::Int = 0,
     spacing::Symbol = :log,
     support_msun::Union{Nothing,Real} = nothing,
     solver::Union{Nothing,SolverConfig} = nothing,
@@ -147,6 +150,10 @@ function build_abn02_state(;
     inner_radius === nothing && core_cells != 1 &&
         throw(ArgumentError("Core subdivision requires a logarithmic grid"))
     spacing in (:log,:sinh) || throw(ArgumentError("Unknown cloud spacing"))
+    0 <= bisect_log <= (nz-core_cells)÷2 ||
+        throw(ArgumentError("Not enough logarithmic shells to bisect"))
+    bisect_log > 0 && (spacing !== :log || inner_radius === nothing) &&
+        throw(ArgumentError("Logarithmic subdivision needs a logarithmic grid"))
     spacing === :sinh && (inner_radius === nothing || core_cells != 1) &&
         throw(ArgumentError("Sinh spacing needs an inner radius and a single first shell"))
     base_cfg = load_config(config_path)
@@ -274,12 +281,14 @@ function build_abn02_state(;
         _sinh_faces!(st.r,inner_radius,R_out)
     else
         0 < inner_radius < R_out || throw(ArgumentError("invalid inner radius"))
-        # Keep each outer face bit-identical when splitting just the first
-        # sphere. The log/power round trip also defines the shared face.
-        outer = nz - core_cells
+        # Evaluate every original face with the original integer index and
+        # denominator. Only the inserted log midpoints use half indices.
+        outer = nz - core_cells - bisect_log
+        radius(i) = 10.0^(log10(inner_radius) + i / outer * (log10(R_out) - log10(inner_radius)))
         for i in 0:outer
-            lr = log10(inner_radius) + i / outer * (log10(R_out) - log10(inner_radius))
-            st.r[core_cells + 1 + i] = 10.0^lr
+            j = core_cells + 1 + i + min(i,bisect_log)
+            st.r[j] = radius(i)
+            i < bisect_log && (st.r[j+1] = radius(i+0.5))
         end
         for i in 1:(core_cells - 1)
             st.r[i+1] = st.r[core_cells+1] * (i / core_cells)
@@ -424,7 +433,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, matched_ir=false, reconstruct_ir=false, ir_rings=1, h2_tables=nothing, h2_spectrum=nothing, include_convection::Bool=true, support_msun=nothing)
+                    core_cells=1, bisect_log=0, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, matched_ir=false, reconstruct_ir=false, ir_rings=1, h2_tables=nothing, h2_spectrum=nothing, include_convection::Bool=true, support_msun=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -437,7 +446,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, matched_ir, reconstruct_ir, ir_rings, mesh_mode, solver, h2_tables, h2_spectrum, core_cells, spacing, support_msun, include_dm=true, include_convection,
+    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, matched_ir, reconstruct_ir, ir_rings, mesh_mode, solver, h2_tables, h2_spectrum, core_cells, bisect_log, spacing, support_msun, include_dm=true, include_convection,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

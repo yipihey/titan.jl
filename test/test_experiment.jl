@@ -50,10 +50,17 @@ end
         @test_throws ErrorException Experiment.main([args;"--compensated-exchange"])
         @test_throws ErrorException Experiment.main([args;"--compensated-density"])
         @test_throws ErrorException Experiment.main([args;"--compensated-atomic-lines"])
+        @test_throws "Logarithmic subdivision requires a fresh run" Experiment.main([args;"--bisect-log=3"])
+    end
+    args = ["run","unused","z19","12","-1","default","0.03","0","1e6","1","1","1e15"]
+    # All four options must reach their own checks regardless of order.
+    opts = ["--bisect-log=3","--ir-rings=2","--compensated-atomic-lines","--compensated-density"]
+    for order in (opts,reverse(opts))
+        @test_throws "Compensated atomic lines require coupled H₂ tables" Experiment.main([args;order])
     end
 end
 
-@testset "Exact managed continuation ($spacing, balanced=$balanced)" for (spacing,balanced) in (("log",false),("sinh",false),("log",true))
+@testset "Exact managed continuation ($spacing, balanced=$balanced, split=$split_log)" for (spacing,balanced,split_log) in (("log",false,0),("sinh",false,0),("log",true,0),("log",false,3))
     mktempdir() do tmp
         function start(name,n)
             dir = joinpath(tmp,name)
@@ -61,6 +68,7 @@ end
             args = ["run",dir,"eulerian","12","0.02","default","0.03",string(n),"1e6","1","1","1e15"]
             spacing == "sinh" && append!(args,["","","false","","1",spacing])
             balanced && push!(args,"--balanced-isotopes")
+            split_log>0 && push!(args,"--bisect-log=$split_log")
             Experiment.main(args)
             dir
         end
@@ -74,7 +82,7 @@ end
         @test_throws ErrorException Experiment.check_runtime(meta)
         @test_throws ErrorException Experiment.check_runtime(Dict())
         # Fixed Eulerian faces must survive both stages and a fresh workspace.
-        grid = Titan.ABN02.production(:eulerian;nz=12,spacing=Symbol(spacing)).st.r
+        grid = Titan.ABN02.production(:eulerian;nz=12,spacing=Symbol(spacing),bisect_log=split_log).st.r
         @test iszero(first(grid))
         @test isequal(Experiment.restore(split_dir).st.r,grid)
         @test isequal(Experiment.restore(cont).st.r,grid)

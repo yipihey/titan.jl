@@ -444,6 +444,17 @@ alone, keep `--nz` minus `--core-cells` fixed. For instance, compare
 outer shells. Test this on fresh clouds so that line transfer is
 initialized separately on each grid. A checkpoint keeps its grid.
 
+To resolve the inner logarithmic shells on a fresh `z19` or `eulerian`
+cloud, use `--bisect-log N`. This inserts one log midpoint in each
+of the first N logarithmic shells. Keep the parent count
+`nz - core_cells - N` fixed. For example, starting from `--nz 101`,
+choose `--nz 137 --core-cells 2 --bisect-log 35` to subdivide the
+central sphere and the next 35 shells. This preserves every original
+radius, including the outer 65 shells. The shell widths change abruptly
+at the join. Inspect the velocity and fluxes there. When using
+`--support-msun`, verify that each fit ends at the same physical
+radius. A new intermediate face can cross the requested mass first.
+
 For [controlled diffusion experiments](verification/continuum/gain/coupled/quarter/diffusion/README.md),
 --alpha-t sets the nonnegative coefficient for turbulent energy diffusion
 on a fresh run. The v2 default is 1. A restart retains the stored value.

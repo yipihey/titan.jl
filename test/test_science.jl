@@ -183,6 +183,24 @@ include("test_red_cloud.jl")
                 @test_throws ErrorException Experiment.main(args)
             end
         end
+        @testset "Nested inner logarithmic shells" begin
+            for n in (1,35,99)
+                f = Titan.ABN02.production(:z19;nz=101+n,core_cells=2,bisect_log=n).st
+                shared = [1; [j+1+min(j-2,n) for j in 2:101]]
+                @test f.r[shared] == st.r
+                @test f.m[shared] == st.m
+                @test f.u[shared] == st.u
+                @test f.r[2] == st.r[2]/2
+                @test f.r[4:2:2n+2] ≈ sqrt.(st.r[2:n+1].*st.r[3:n+2])
+                @test f.T[2n+3:end] == st.T[n+2:end]
+                @test f.rho[2n+3:end] == st.rho[n+2:end]
+            end
+            @test_throws ArgumentError Titan.ABN02.production(:abn02;bisect_log=1)
+            @test_throws ArgumentError Titan.ABN02.production(:z19;spacing=:sinh,bisect_log=1)
+            for n in (-1,50)
+                @test_throws ArgumentError Titan.ABN02.production(:z19;nz=100,bisect_log=n)
+            end
+        end
         @testset "Resolve the central sphere at fixed outer faces" begin
             for n in (2,4,8)
                 fine = Titan.ABN02.production(:z19;nz=99+n,core_cells=n)

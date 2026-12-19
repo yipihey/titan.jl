@@ -190,6 +190,16 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse((self.root/"unused").exists())
 
+    def test_log_bisection_requires_space_and_a_log_grid(self):
+        out = self.root / "unused"
+        for problem,n,spacing in (("z19",-1,"log"),("z19",6,"log"),
+                                  ("abn02",1,"log"),("eulerian",2,"sinh")):
+            argv = ["titan","run",problem,"--out",str(out),"--nz","12",
+                    "--bisect-log",str(n),"--spacing",spacing]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"bisect-log"):
+                cli.main()
+        self.assertFalse(out.exists())
+
     def test_red_density_is_a_red_inflow_choice(self):
         for problem,opts in (("z19",["--cloud-msun","20000"]),("abn02",[]),("eulerian",[])):
             argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--red-density",*opts]

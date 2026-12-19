@@ -421,12 +421,19 @@ function main(args)
     exchange = "--compensated-exchange" in options
     atomic_lines = "--compensated-atomic-lines" in options
     density = "--compensated-density" in options
-    rings = filter(startswith("--ir-rings="),options)
-    has_rings = !isempty(rings)
-    ir_rings = has_rings ? parse(Int,split(only(rings),'=';limit=2)[2]) : 1
-    length(options)==balanced+exchange+density+has_rings+atomic_lines || error("Unknown or repeated experiment option")
+    function count_option(prefix,default)
+        matches = filter(startswith(prefix),options)
+        isempty(matches) && return (default,false)
+        return parse(Int,split(only(matches),'=';limit=2)[2]),true
+    end
+    ir_rings,has_rings = count_option("--ir-rings=",1)
+    bisect_log,has_splits = count_option("--bisect-log=",0)
+    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits ||
+        error("Unknown or repeated experiment option")
     exchange |= atomic_lines
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
+    has_splits && (action!="run" || bisect_log<1) &&
+        error("Logarithmic subdivision requires a fresh run and a positive count")
     (exchange || density) && !(action=="branch" || (action=="run" && source in ("eulerian","z19") &&
         mode in ("default","eulerian"))) && error("Storage changes require a new fixed cloud or branch")
     has_rings && (action!="run" || ir_rings<1) && error("IR rings require a fresh run and a positive count")
@@ -480,7 +487,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,bisect_log,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
             h2_tables=tables,h2_spectrum,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end

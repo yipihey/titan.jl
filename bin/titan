@@ -194,6 +194,10 @@ def launch(a):
         raise ValueError("--inner-rsun and --core-cells require the eulerian or z19 recipe")
     if not 1 <= a.core_cells < a.nz:
         raise ValueError("--core-cells must be positive and smaller than --nz")
+    if not 0 <= a.bisect_log <= (a.nz-a.core_cells)//2:
+        raise ValueError("--bisect-log must fit in the logarithmic part of --nz")
+    if a.bisect_log and (a.problem == "abn02" or a.spacing != "log"):
+        raise ValueError("--bisect-log requires eulerian or z19 with --spacing log")
     if a.spacing == "sinh" and (a.problem == "abn02" or a.core_cells != 1):
         raise ValueError("--spacing sinh requires eulerian or z19 with --core-cells 1")
     if min(a.steps, a.snap) < 0 or a.every < 1 or a.nz < 2:
@@ -353,6 +357,7 @@ def launch(a):
                 a.h2_spectrum or "",
                 str(a.h2_local_start).lower(),
                 *([f"--ir-rings={a.ir_rings}"] if a.ir_rings > 1 else []),
+                *([f"--bisect-log={a.bisect_log}"] if a.bisect_log else []),
                 *(["--balanced-isotopes"] if a.balanced_isotopes else []),
                 *(["--compensated-exchange"] if a.compensated_exchange else []),
                 *(["--compensated-density"] if a.compensated_density else []),
@@ -437,7 +442,7 @@ def main():
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False, reconstruct_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         cmd.set_defaults(precond_lw=False, correct_thermal_groups=False, h2_spectrum=None, h2_local_start=False)
-        cmd.set_defaults(balanced_isotopes=False, ir_rings=1)
+        cmd.set_defaults(balanced_isotopes=False, ir_rings=1, bisect_log=0)
         cmd.set_defaults(compensated_exchange=False, compensated_density=False, compensated_atomic_lines=False)
         if name in ("run", "branch"):
             cmd.add_argument("--compensated-exchange", action="store_true",
@@ -494,6 +499,8 @@ def main():
                              help="Cloud faces from zero with a logarithmic exterior (default) or smooth sinh grading")
             cmd.add_argument("--core-cells", type=int,
                              help="Number of equal radial shells inside --inner-rsun, included in --nz (default 1)")
+            cmd.add_argument("--bisect-log", type=int,
+                             help="Bisect the first N logarithmic shells, counting inserted shells in --nz")
             cmd.add_argument("--mesh", choices=["lagrangian", "adaptive", "eulerian"])
         else:
             cmd.add_argument("source", type=Path)
