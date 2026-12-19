@@ -1,5 +1,9 @@
 # Balmer transfer in a single accretion shell
 
+The [hydrogen population response](populations/README.md) extends this
+test to seven peaks. It shows why the fixed populations here can
+underestimate the resolved Balmer cooling in the hotter shells.
+
 The group-2 radiation field at the [six optical peaks](../../README.md)
 gives much larger Balmer losses in the hotter shells than an isolated
 transfer calculation with the same atomic populations. At step 2257

@@ -6,7 +6,7 @@ include("atomic_products.jl")
 using LinearAlgebra: BLAS
 using Titan.Constants: L_SUN
 
-function optical_lines(lit,root,events,out)
+function optical_lines(lit,root,events,out;observe=nothing)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
     pin=joinpath(root,"pin","prefix.sha256")
     cfg=Titan.load_config(joinpath(root,"config.toml"))
@@ -40,9 +40,12 @@ function optical_lines(lit,root,events,out)
         Experiment.append_row(joinpath(out,"summary.csv"),
             (;st.step,k,volume=w.dVθ[k],temperature=x.T,energy=E[g],tail,
               high,slope,direct,lines=w.Λ_line[g,k]*w.dVθ[k]/L_SUN))
+        isnothing(observe) || observe(out,st.step,x,E,r)
     end
     verify_cloud_inputs(root,pin,steps)
 end
 
-install_reader()
-Base.invokelatest(optical_lines,ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    install_reader()
+    Base.invokelatest(optical_lines,ARGS...)
+end
