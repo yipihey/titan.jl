@@ -1,0 +1,2 @@
+first,last,elapsed_s,growth_Msun,shift_new_Msun,shift_old_Msun,gmres,rejected_newton,rejected_error,outside_stages,max_h2_defect,h2_escape_erg,imbalance_erg,peak_step,peak,median_peak,group2_count
+1454,1828,13093920.201447459,0.04369393447832909,0.004976159782654546,0.0050211296321945285,37423,8,13,3178,2.0201594592534775e-08,2.588462173613269e+43,8.842404086235892e+36,1461,0.7015804176663191,0.1436063483584416,368
