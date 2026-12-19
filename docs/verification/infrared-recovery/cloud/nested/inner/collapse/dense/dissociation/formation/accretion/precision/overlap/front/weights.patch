@@ -1,0 +1,33 @@
+--- a/src/kinetics/H2Formal.jl
++++ b/src/kinetics/H2Formal.jl
+@@ -198,13 +198,11 @@
+             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
+             profile[b] = abs(x) < _PROFILE_WIDTHS ? exp(-x*x)/(sqrt(π)*grid.widths[k]) : 0.0
+             if profile[b] != 0
+-                if !diagnostics
+-                    peak = max(peak,profile[b])
+-                    # In the unit case q = 1 and |c*w| ≤ eps()/8, so
+-                    # q+c*w rounds to 1. Both opacity branches add
+-                    # the same term in the same order for every line.
+-                    unit_beta += grid.weights[b]*profile[b]
+-                end
++                peak = max(peak,profile[b])
++                # In the unit case q = 1 and |c*w| ≤ eps()/8, so
++                # q+c*w rounds to 1. Both opacity branches add
++                # the same term in the same order for every line.
++                unit_beta += grid.weights[b]*profile[b]
+                 lo = min(lo,b)
+                 hi = b
+             end
+@@ -222,9 +220,9 @@
+             base = Ic[i]
+             absorption = power = 0.0
+             power,absorption = _wings!(I,D,i,first(active):lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
+-            if !diagnostics && _unit_profile(α,c,maxpath)
++            if _unit_profile(α,c,maxpath)
+                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(true),unit_beta)
++                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(true),unit_beta)
+             else
+                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                     α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(false),unit_beta)

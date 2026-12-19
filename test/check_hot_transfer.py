@@ -38,20 +38,27 @@ def profile_counts(path,*,leg_lines=("152","154")):
 
 
 def coupled(root,folder,*,sample):
-    pinned_provenance(root,root/"pin/prefix.sha256",range(648,653))
-    managed=list(records(root/"pin/solver.csv"))[:4]
-    for k,(row,ref) in enumerate(zip(records(folder/"cost.csv"),managed,strict=True),649):
+    yield from profile_window(root,folder,649,652,sample=sample,leg_lines=("152","154"))
+
+
+def profile_window(root,folder,first,last,*,sample,leg_lines):
+    """Check an exact step replay including the initial cold-cache cost."""
+    check(1<=first<last,"Expected warmup followed by timed steps")
+    pinned_provenance(root,root/"pin/prefix.sha256",range(first-1,last+1))
+    managed=list(records(root/"pin/solver.csv"))[:last-first+1]
+    check(len(managed)==last-first+1,"Missing solver steps")
+    for k,(row,ref) in enumerate(zip(records(folder/"cost.csv"),managed,strict=True),first):
         check(int(row["step"])==int(ref["step"])==k and
-              row["warmup"]==str(k==649).lower(),"Unexpected step")
+              row["warmup"]==str(k==first).lower(),"Unexpected step")
         for key in ("dt_s","gmres","newton","rejected_newton","rejected_error"):
             check(row[key]==ref[key],"Changed solver decisions")
-        check(int(row["transfers"])==int(ref["h2_transfers"])+int(k==649) and
-              int(row["reuses"])==int(ref["h2_reuses"])-int(k==649),"Unexpected cache reuse")
-        if k==649:
+        check(int(row["transfers"])==int(ref["h2_transfers"])+int(k==first) and
+              int(row["reuses"])==int(ref["h2_reuses"])-int(k==first),"Unexpected cache reuse")
+        if k==first:
             continue
         check(0<float(row["wall_s"])<float("inf") and
               0<=float(row["compile_s"])<float(row["wall_s"]),"Invalid timing")
-        counts=profile_counts(folder/f"{k}-flat.txt") if sample else {}
+        counts=profile_counts(folder/f"{k}-flat.txt",leg_lines=leg_lines) if sample else {}
         yield dict(**row,**{key+"_samples":n for key,n in counts.items()})
 
 

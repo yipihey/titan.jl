@@ -40,17 +40,22 @@ def history(a,b):
     assert b["previous_fraction"]==(q+B*(q-q0))/extrapolated
 
 
+def stage_weights(a,b):
+    # TR product rule: d(mx) - xbar dm = mbar dx.
+    # BDF history: ms (x1-x0) = (1+B) mg (xg-x0) + RHS - x1 dm.
+    m0,mg,ms=a["previous_mass"],a["mass"],b["previous_mass"]
+    factor=(1+B)*mg/(ms*((m0+mg)/2))
+    return factor, factor*a["dt"], b["dt"]/ms
+
+
 def contribution(a,b,x0,x1):
     # Subtract the mass equation at the SAME abundance as the flux
     # reconstruction. A changing, spatially uniform abundance then has
     # exactly zero advective source even when the cell gains mass.
     assert a["previous_fraction"]==x0
-    m0,mg,ms=a["previous_mass"],a["mass"],b["previous_mass"]
+    ms=b["previous_mass"]
     xtr=(x0+a["fraction"])/2
-    # TR product rule: d(mx) - xbar dm = mbar dx.
-    # BDF history: ms (x1-x0) = (1+B) mg (xg-x0) + RHS - x1 dm.
-    factor=(1+B)*mg/(ms*((m0+mg)/2))
-    wa,wb=factor*a["dt"],b["dt"]/ms
+    factor,wa,wb=stage_weights(a,b)
     def total(name):
         return math.fsum((wa*a[name],wb*b[name]))
     chemical=total("chemistry")

@@ -11,6 +11,11 @@ include("../scripts/replay_tables.jl")
 
 function evaluate(st,old,cfg,bc,L,dt,theta,k)
     sink = _line_snapshot(st,old,cfg,bc,L,dt,theta,nothing)
+    h2_stage_row(st,old,L,dt,theta,k,sink)
+end
+
+# Read before any other residual evaluation reuses the same workspace.
+function h2_stage_row(st,old,L,dt,theta,k,sink)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
     s = I_H2
     x = view(w.xθ,s,:)
@@ -57,4 +62,6 @@ function audit(lit,root,pin,trace,out,k,steps)
     verify_cloud_inputs(root,pin,inputs)
 end
 
-audit(ARGS[1:5]...,parse(Int,ARGS[6]),parse.(Int,ARGS[7:end]))
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    audit(ARGS[1:5]...,parse(Int,ARGS[6]),parse.(Int,ARGS[7:end]))
+end
