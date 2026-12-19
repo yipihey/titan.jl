@@ -13,28 +13,8 @@ import sys
 import tomllib
 
 from check_radiation_trace import GAMMA, C2, rows
-from cloud_prefix import pinned_provenance
+from cloud_prefix import curvature as estimate, pinned_provenance
 from compare_cloud_states import read
-
-
-def estimate(row):
-    family = row["family"]
-    values = [float(row[k]) for k in ("before","mid","after")]
-    scale,weight,rtol = (float(row[k]) for k in ("scale","weight","rtol"))
-    assert 0<=weight<=1 and scale>=0 and rtol>0
-    linear = family in ("u","w")
-    if not linear:
-        values = [math.log(x+scale) for x in values]
-    a,b,c = values
-    left,right = 1/GAMMA,1/(1-GAMMA)
-    multiplier = weight*((1-GAMMA)/3)
-    denominator = rtol*scale if linear else rtol
-    value = multiplier*abs((c-b)*right-(b-a)*left)/denominator
-    # Allow two ulps per log for the two math libraries, propagated
-    # through the divided differences, plus the final arithmetic.
-    uncertainty = 0 if linear else 2*multiplier/denominator*(
-        left*math.ulp(a)+(left+right)*math.ulp(b)+right*math.ulp(c))
-    assert abs(value-float(row["value"]))<=uncertainty+8*math.ulp(value)
 
 
 def coordinate(r,state):
@@ -156,17 +136,29 @@ def check(root,prefix,trial):
             yield dict(attempt=i,accepted=int(accepted),**winner,**extra)
 
 
+def peak_record(row):
+    """Format a verified offline winner like a managed curvature check."""
+    fields = ("family","k","component","value","weight","scale","before","mid","after")
+    return dict(step=row["step"],check=row["attempt"],dt_s=row["dt"],rtol=row["rtol"],
+                limit=row["limit"],accepted=str(bool(int(row["accepted"]))).lower(),
+                **{k:row[k] for k in fields})
+
+
 if __name__=="__main__":
     if not __debug__:
         raise RuntimeError("Enable assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("root","prefix","trial"):
         parser.add_argument(name,type=Path)
-    parser.add_argument("--split",action="store_true")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--split",action="store_true")
+    output.add_argument("--ledger",action="store_true",help="Write step_errors.csv rows for a separate replay")
     args = parser.parse_args()
     winners = list(check(args.root,args.prefix,args.trial))
     if args.split:
         winners = [split_winner(row) for row in winners]
+    elif args.ledger:
+        winners = [peak_record(row) for row in winners]
     fields = dict.fromkeys(key for row in winners for key in row)
     writer = csv.DictWriter(sys.stdout,fieldnames=fields,lineterminator="\n")
     writer.writeheader()

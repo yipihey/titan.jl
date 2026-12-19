@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 PAGE = Path(__file__).resolve().parents[2] / "explorer/index.html"
 sys.path.insert(0, str(PAGE.parents[1]/"scripts"))
 import central_h2_budget as tracer
+from cloud_prefix import check_estimates
 import explorer_profiles as profiles
 import clock_profiles
 import stream_progress
@@ -171,6 +172,38 @@ def join_retries(meta, path, modes):
                         and r["retry"] == str(fraction > limit).lower()):
                     raise ValueError("Invalid radiation midpoint check")
             values[-2:] = [times[0], sum(r["retry"] == "true" for r in rows)]
+
+
+def join_estimates(meta,path,modes):
+    """Show only complete TR-BDF2 checks paired with the saved solver step."""
+    if not modes or "dt_s" not in meta["scalars"]:
+        return
+    frames = extend_frames(meta,())
+    columns = {k:meta["scalars"].index(k) for k in ("dt_s","error_estimate","rejected_error")}
+    checks = {}
+    previous = -1
+    with path.open() as file:
+        groups = csv.DictReader(line for line in file if line.endswith("\n"))
+        for step,group in groupby(groups,lambda row:int(row["step"])):
+            if step<=previous:
+                raise ValueError("Unordered time error checks")
+            previous = step
+            if step not in frames or modes.get(step)!="trbdf2":
+                continue
+            rows = list(group)
+            if rows[-1]["accepted"]!="true":
+                continue
+            frame = frames[step]
+            solver = {k:frame["s"][j] for k,j in columns.items()}
+            check_estimates(rows,dict(mode=modes[step],**solver))
+            if any(int(r["k"])>frame["n"] for r in rows):
+                raise ValueError("Invalid curvature location")
+            checks[step] = [dict(family=r["family"],accepted=int(r["accepted"]=="true"),
+                                 **{k:int(r[k]) for k in ("check","k","component")},
+                                 **{k:float(r[k]) for k in ("dt_s","rtol","limit","value","weight",
+                                                           "scale","before","mid","after")}) for r in rows]
+    if checks:
+        meta["step_errors"] = checks
 
 
 def join_stages(meta, path, modes):
@@ -539,7 +572,7 @@ class Run:
         self.files = {k: export / k for k in ("frames.json", "frames.f32", "perf.csv")}
         if self.managed or self.julia_output:
             self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv",
-                                                          "radiation_midpoints.csv","central_h2.csv")})
+                                                          "radiation_midpoints.csv","step_errors.csv","central_h2.csv")})
         self.snapshot = None
         self.compact = False
         if export == self.root and (export / profiles.INDEX).exists():
@@ -771,6 +804,10 @@ class Run:
             midpoints = self.files["radiation_midpoints.csv"]
             if midpoints.is_file():
                 join_retries(meta, midpoints, modes)
+            meta.pop("step_errors",None)
+            estimates = self.files["step_errors.csv"]
+            if estimates.is_file():
+                join_estimates(meta,estimates,modes)
             radiation = self.files["radiation_budget.csv"]
             if radiation.is_file():
                 join_radiation(meta, radiation, modes)

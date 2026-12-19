@@ -466,7 +466,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     </div>
   </section>
 
-  <section id="sec_perf"><div class="sechead"><h2 id="perfh">Run cost</h2><div class="key leg" id="perfkey"></div><label>Inspect step <input type="number" id="costStep" step="1" inputmode="numeric"></label><button id="stepsCSV" disabled>Step CSV</button></div>
+  <section id="sec_perf"><div class="sechead"><h2 id="perfh">Run cost</h2><div class="key leg" id="perfkey"></div><label>Inspect step <input type="number" id="costStep" step="1" inputmode="numeric"></label><button id="stepsCSV" disabled>Step CSV</button><button id="curvatureCSV" hidden>Curvature CSV</button></div>
     <div class="chips" id="perfchips" aria-live="polite"></div>
     <div id="intervalPanel" hidden>
       <div class="sechead"><h3 id="intervalTitle"></h3><button id="intervalCSV" disabled>Interval CSV</button></div>
@@ -496,6 +496,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     </div>
     <p class="note" id="attemptNote" hidden>On the Δt plot, <span style="color:var(--c5)">diamonds</span> mark the first rejected proposal. The line shows the accepted duration. Select a step to see how many retries came from time curvature and how many came from the radiation midpoint test. This breakdown requires a saved profile and a complete sequence of midpoint checks with no stage failures.</p>
     <p class="note" id="retryNote">Stage failures count timestep retries triggered by Newton, the equation of state, or other stage checks such as H₂ convergence and infrared positivity. The counter alone cannot identify which check failed. Accuracy retries include the time error estimate and the radiation midpoint test.</p>
+    <p class="note" id="curvatureNote" hidden>The curvature panel identifies the field with the largest accepted estimate. Curvature CSV includes earlier rejected estimates for the same saved steps. Shells and faces count from one, including the inner face. For velocities u and w, scale is a speed in cm/s. Other fields use a log offset. The three samples are the start, TR stage and proposed endpoint.</p>
     <p class="note" id="solveNote" hidden>TR and end show accepted stages. Backward Euler has only an endpoint. A failed energy check can repeat a gas solve with the H₂ field held fixed. The lower bound adds guaranteed initial field requests to gas solves and subtracts all transfers and cache hits. A predicted endpoint can skip its initial request. Discarded attempts can lower the bound to zero. Both iteration averages use accepted stages only. “Other” includes extra work such as an endpoint retry. GMRES outside accepted stages also includes rejected attempts. Missing counts leave gaps.</p>
     <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. A failed TR-BDF2 solve followed by backward Euler at the same duration adds no extra retry. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
     <p class="note">Δt is the duration used by the solver. The clock increment subtracts consecutive stored times and can differ because of rounding. Step CSV gives both and their signed difference (clock minus Δt). Use Track → recent time to inspect short intervals.</p>
@@ -2413,7 +2414,7 @@ async function loadRun(e, retry=true) {
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
       ? clockDifference(s,first) / 31557600 : s.t_yr - first.t_yr;
     const fin = new Set(); for (const k of Object.keys(desc)) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
-    const perf = perfText === null ? [] : parsePerf(perfText,frames);
+    const perf = perfText === null ? [] : parsePerf(perfText,frames,meta.step_errors);
     recentOffsets(frames,perf);
     let source = e;
     if (meta.parcel_replay) {
@@ -2474,7 +2475,7 @@ function validAdvance(a,b,dt) {
   const [left,e] = timeSum(end,-t);
   return next === end && (tail === rem || (tail === 0 && left+(e-lo) === dt));
 }
-function parsePerf(txt, frames = []) {
+function parsePerf(txt, frames = [], checks = {}) {
   const lines = txt.split("\n"), hd = lines.shift().trim().split(",");
   lines.pop(); // Ignore a trailing row still being appended.
   const rows = lines.map(l => l.trim().split(",")).filter(v => v.length === hd.length).map(v =>
@@ -2492,6 +2493,9 @@ function parsePerf(txt, frames = []) {
     // An endpoint Jacobian retry can add Newton work to the numerator
     // without contributing a second accepted endpoint to the stage ledger.
     const tr = o.mode==="trbdf2", be = o.mode==="be" || o.mode==="be_fallback";
+    const terms = checks[o.step], peak = terms?.at(-1);
+    if (tr && matched && peak?.accepted===1 && peak.dt_s===o.dt_s && peak.value===o.err_est)
+      o.checks = terms;
     const cut = tr && matched && o.rej_newton===0 && s.rejected_newton===0 &&
       Number.isSafeInteger(o.rej_err) && o.rej_err>0 && o.rej_err===s.rejected_error &&
       finite(s.tr_first_dt_s) && s.tr_first_dt_s>o.dt_s &&
@@ -3807,7 +3811,15 @@ function drawInterval(R) {
 }
 function controllerReadout(o) {
   // Three significant digits can round an overshoot back to the target.
-  if (o.mode === "trbdf2") return finite(o.err_est) ? String(o.err_est) : "–";
+  if (o.mode === "trbdf2") {
+    const peak = o.checks?.at(-1);
+    if (!peak) return finite(o.err_est) ? String(o.err_est) : "–";
+    const names = {T:"T",rho:"ρ",u:"u",w:"w",x:"chemistry",y:"nuclide",E:"radiation"};
+    const field = peak.family==="x" && peak.component===2 ? "H₂" :
+      names[peak.family]+(peak.component ? " "+peak.component : "");
+    const where = ["u","w"].includes(peak.family) ? "face" : "shell";
+    return String(o.err_est)+" · "+field+" · "+where+" "+peak.k;
+  }
   if (o.mode === "be") return "BE · max |Δln| " + fmt(o.err_est);
   if (o.mode === "be_fallback") return "BE fallback · no estimate";
   return "no curvature estimate";
@@ -3856,6 +3868,8 @@ function drawPerf() {
   drawPerf.layout = layout;
   $("perfh").textContent = "Accepted steps and run cost (" + ST.run + ")";
   $("stepsCSV").disabled = !P.length;
+  $("curvatureCSV").hidden = !P.some(o=>o.checks);
+  $("curvatureNote").hidden = $("curvatureCSV").hidden;
   if (!P.length) return;
   $("costStep").min = P[0].step;
   $("costStep").max = P.at(-1).step;
@@ -4067,6 +4081,13 @@ $("intervalCSV").addEventListener("click",()=>{
   if (!span || $("intervalPanel").hidden) return;
   downloadCSV(RUNS[ST.run],["run","source_sha256","provenance_sha256",...Object.keys(span)],
               [Object.values(span)],"-interval-"+span.from_step+"-"+span.to_step);
+});
+$("curvatureCSV").addEventListener("click",()=>{
+  const R = RUNS[ST.run];
+  const keys = ["check","dt_s","accepted","family","component","k","value","rtol","limit",
+                "weight","scale","before","mid","after"];
+  const rows = R.perf.flatMap(o=>(o.checks||[]).map(c=>[o.step,...keys.map(k=>c[k])]));
+  if (rows.length) downloadCSV(R,["run","source_sha256","provenance_sha256","step",...keys],rows,"-curvature");
 });
 $("stepsCSV").addEventListener("click",()=>{
   const R = RUNS[ST.run];

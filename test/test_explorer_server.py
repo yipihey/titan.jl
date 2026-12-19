@@ -61,6 +61,33 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_curvature_checks_match_exact_step(self):
+        from cloud_prefix import error_history
+        estimates = self.run_dir/"step_errors.csv"
+        # At fixed endpoints the two velocity slopes have opposite signs.
+        g = 2-math.sqrt(2.)
+        value = ((1-g)/3)*(1/g+1/(1-g))
+        table = ("step,check,dt_s,rtol,limit,accepted,family,k,component,value,weight,scale,before,mid,after\n"
+                 f"2,1,6,1,1.2,false,u,2,0,{4*value},1,1,0,4,0\n"
+                 f"2,2,3,1,1.2,true,u,2,0,{value},1,1,0,1,0\n")
+        names = ["step","dt_s","error_estimate","rejected_error"]
+        values = [2,3,value,1]
+        def parse(data):
+            estimates.write_text(data)
+            meta = {"scalars":names.copy(),"frames":[{"s":values.copy(),"n":3}]}
+            viewer["join_estimates"](meta,estimates,{2:"trbdf2"})
+            return meta.get("step_errors",{}).get(2)
+        self.assertIsNone(parse(table[:-1]))
+        rows = parse(table+"3,1,6")
+        self.assertEqual([r["accepted"] for r in rows],[0,1])
+        self.assertEqual([r["mid"] for r in rows],[4,1])
+        solver = dict(zip(names,values),mode="trbdf2")
+        self.assertEqual(error_history(estimates,{2:solver}),table.encode())
+        for bad in (table.replace("u,2","u,4"),table.replace("0,4,0","0,5,0"),
+                    table.replace("2,2,3","2,2,4"),table.replace("false","true")):
+            with self.assertRaises(ValueError):
+                parse(bad)
+
     def test_retry_breakdown_requires_all_attempts(self):
         history = self.run_dir / "radiation_midpoints.csv"
         table = ("step,check,dt_s,fraction,limit,retry\n"

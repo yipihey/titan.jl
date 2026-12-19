@@ -53,6 +53,10 @@ this ratio nor global energy closure establishes temporal accuracy.
 
 ## Physical comparison
 
+The [stage replay](curvature/README.md) identifies the H₂ term that
+triggered both retries and measures the contributions of chemistry,
+advection and mixing to the abundance change in that shell.
+
 Only the first advance ended at the same exact clock in both histories.
 At step 1774 the two clocks already differed by about 7.5 microseconds.
 Use both clock words to bracket each subsequent baseline time. Estimate
