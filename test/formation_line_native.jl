@@ -53,4 +53,6 @@ function native_checks(lit,root,source,out)
     end
 end
 
-native_checks(ARGS...)
+if abspath(PROGRAM_FILE)==@__FILE__
+    native_checks(ARGS...)
+end

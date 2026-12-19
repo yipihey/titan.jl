@@ -10,6 +10,9 @@ original continuation. They include other activity on the machine.
 [Infall and composition](motion.csv) · [Inputs](source.tar.xz) ·
 [Replays](traces.tar.xz) · [Checksums](checksums.sha256)
 
+The [precision trial](precision/README.md) repeats the four proposals
+with compensated atomic lines and compares states at equal times.
+
 ## Timestep decisions
 
 Both stages converged on each rejected attempt. All eight radiation

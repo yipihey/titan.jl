@@ -142,6 +142,13 @@ def stages(pin, folder, step, settings):
     check(previous == int(event["gmres"]), "Unattributed GMRES work")
 
 
+def check_retry(dt, score, retry):
+    # Match the error controller. Julia's inverse square root and Python's
+    # power can round differently before the final multiplication.
+    reduced = dt * min(0.7, max(0.2, 0.8 * score ** -0.5))
+    check(abs(reduced - retry) <= 2 * ulp(reduced), "Changed error retry")
+
+
 def attempts(folder, data):
     peaks = list(records(folder / "peaks.csv"))
     for i in (0, 1):
@@ -149,9 +156,7 @@ def attempts(folder, data):
         block = {r["family"]: r for r in peaks if float(r["dt"]) == a["dt_s"]}
         top = max(block.values(), key=lambda r: float(r["value"]))
         if not i:
-            shrink = min(0.7, max(0.2, 0.8 * float(top["value"]) ** -0.5))
-            reduced = a["dt_s"] * shrink
-            check(abs(reduced - data[2]["dt_s"]) <= 2 * ulp(reduced), "Changed error retry")
+            check_retry(a["dt_s"], float(top["value"]), data[2]["dt_s"])
         yield dict(step=a["step"], accepted=i, dt_s=a["dt_s"], field=top["family"],
                    index=top["k"], component=top["component"], error=top["value"],
                    before=top["before"], mid=top["mid"], after=top["after"],

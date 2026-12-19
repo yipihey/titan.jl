@@ -13,6 +13,7 @@ With --momentum only radiation.flux_tie_hi may change from positive to zero.
 With --transient-ir only radiation.transient_ir may be enabled. Compare shared fields.
 With --matched-ir only radiation.matched_ir may be enabled on transient runs.
 With --precond-lw only solver.precond_lw may be enabled.
+With --compensated-atomic-lines only solver.compensated_atomic_lines may be enabled.
 With --no-convection only convection.enabled may change from true to false.
 With --split-core the trial subdivides the original central sphere.
 Only positive faces and shells outside the sphere are compared in that mode.
@@ -213,11 +214,13 @@ def verify_same_start(ref, trial, **flags):
 
 def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False,
             no_convection=False, transient_ir=False, matched_ir=False, precond_lw=False,
-            refine_lines=False, reconstruct_ir=False, midpoint_secant=False, compensated_exchange=False, compensated_density=False):
+            refine_lines=False, reconstruct_ir=False, midpoint_secant=False, compensated_exchange=False,
+            compensated_density=False, compensated_atomic_lines=False):
     cfg, clock, a = read(ref,precise=True)
     other, stop, b = read(trial,precise=True)
     if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,matched_ir,
-            precond_lw,refine_lines,reconstruct_ir,midpoint_secant,compensated_exchange,compensated_density))>1:
+            precond_lw,refine_lines,reconstruct_ir,midpoint_secant,compensated_exchange,compensated_density,
+            compensated_atomic_lines))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion or momentum or refine_lines:
         check_control(checkpoint_config(cfg), checkpoint_config(other),
@@ -232,8 +235,9 @@ def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=Fal
         if not transient_ir and any(c["radiation"].get("transient_ir") is not True for c in (base,control)):
             raise ValueError(f"{key} requires two transient IR runs")
         check_enabled(base,control,"radiation",key)
-    elif precond_lw:
-        check_enabled(checkpoint_config(cfg),checkpoint_config(other),"solver","precond_lw")
+    elif precond_lw or compensated_atomic_lines:
+        key = "precond_lw" if precond_lw else "compensated_atomic_lines"
+        check_enabled(checkpoint_config(cfg),checkpoint_config(other),"solver",key)
     elif midpoint_secant:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
         if base["solver"].get("h2_iteration")!="secant":
@@ -304,7 +308,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     control = parser.add_mutually_exclusive_group()
     for name in ("refine-time","refine-lines","vary-diffusion","transient-ir","matched-ir","compensated-exchange","compensated-density",
-                 "reconstruct-ir","precond-lw","momentum","split-core","no-convection","midpoint-secant"):
+                 "reconstruct-ir","precond-lw","momentum","split-core","no-convection","midpoint-secant",
+                 "compensated-atomic-lines"):
         control.add_argument("--"+name, action="store_true")
     parser.add_argument("reference", type=Path)
     parser.add_argument("trial", type=Path)
