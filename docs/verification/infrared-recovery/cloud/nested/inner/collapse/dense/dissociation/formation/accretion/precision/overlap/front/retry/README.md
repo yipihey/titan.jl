@@ -99,6 +99,10 @@ bounds alone cannot guarantee joint conservation. These are endpoint
 tests, with no claim that the trapezoidal intermediate states or an
 evolved solution follow the same history.
 
+The [chemistry replay](graded/README.md) tests the same four clocks
+and their subdivisions. The [material scan](material/README.md)
+extends the reconstruction check to density, EOS energy and isotopes.
+
 ## Reproduction
 
 The compact archive retains SHA-256 for every scanned checkpoint, the
