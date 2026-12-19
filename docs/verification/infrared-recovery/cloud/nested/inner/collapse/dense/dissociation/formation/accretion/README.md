@@ -63,6 +63,8 @@ fluxes or emitted energies. The [precision experiment](../controller/retries/pre
 improved this diagnostic in four individual replays. This longer
 interval uses the original arithmetic and still needs a continuous
 accuracy comparison.
+The [managed restart check](restart/README.md) tests the precision
+option on a four-step branch from step 1772.
 
 ## Reproduction
 
