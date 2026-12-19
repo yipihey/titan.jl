@@ -104,6 +104,11 @@ has opposite signs there. Direct exchange in shell 19 changes sign
 under refinement. Do not infer a reliable local heating or cooling
 rate there from the direct exchange.
 
+The [single-group rounding test](exchange/README.md) isolates a jump
+in the atomic source when the leading radiation energy changes by one
+spacing. Two local corrections can reduce the integrated residual
+while making the gas equation fail its own acceptance test.
+
 The largest ratio of summed absolute gas residuals to the absolute
 reference-adjusted energy change among shells 19–26 rose from
 1.52 × 10⁻⁴ to 9.11 × 10⁻⁴. In contrast, every time-integrated combined

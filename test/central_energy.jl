@@ -56,7 +56,8 @@ function snapshot(io,flux,mode,n,i,j,st,old,cfg,bc,L,h,theta,weight,anchor,lines
     end
 end
 
-function series(io,root,mode,n,initial,cfg,bc;flux=nothing,dir=joinpath(root,mode,string(n)),options...)
+function series(io,root,mode,n,initial,cfg,bc;flux=nothing,dir=joinpath(root,mode,string(n)),
+                observe=snapshot,options...)
     cloud = mode=="cloud"
     lines = Dict{NTuple{3,Int},Tuple{Float64,Float64}}()
     if cloud
@@ -78,8 +79,8 @@ function series(io,root,mode,n,initial,cfg,bc;flux=nothing,dir=joinpath(root,mod
         @assert _clock(b)==Titan.State.clock_after(_clock(a)...,b.dt)
         old = build_old_stage(a,cfg)
         hist = combine_bdf2_old(a,mid,cfg;bc,old_n=old)
-        snapshot(io,flux,mode,n,i,1,mid,old,cfg,bc,L,GAMMA*b.dt,0.5,1+B_BDF,anchor,lines,idx;options...)
-        snapshot(io,flux,mode,n,i,2,b,hist,cfg,bc,L,C2*b.dt,1.,1.,anchor,lines,idx;options...)
+        observe(io,flux,mode,n,i,1,mid,old,cfg,bc,L,GAMMA*b.dt,0.5,1+B_BDF,anchor,lines,idx;options...)
+        observe(io,flux,mode,n,i,2,b,hist,cfg,bc,L,C2*b.dt,1.,1.,anchor,lines,idx;options...)
         a=b
     end
     a
