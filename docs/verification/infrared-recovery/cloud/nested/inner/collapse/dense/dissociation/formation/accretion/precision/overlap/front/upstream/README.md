@@ -84,7 +84,10 @@ hydrogen abundance. The summed endpoint rates integrated by trapezoids
 give a change of +1.3432 × 10⁻⁴ versus the measured +1.7428 × 10⁻⁴.
 The 23% difference relative to this small net change warrants checking
 the actual implicit stages. Endpoint quadrature alone cannot separate
-time sampling from a solver residual.
+time sampling from a solver residual. The [stage replay](stages/README.md)
+attributes 99.995% of that gap to sampling and reconciles the energy
+and H₂ equations. A [comparison on nested grids](nested/README.md)
+tests the gravity correction at an earlier epoch.
 
 ## Independent checks and precision
 
