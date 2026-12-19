@@ -115,3 +115,28 @@ xz -dc "$g/profile53.csv.xz" |cmp - "$w/profile53.csv"
 python3 -B test/check_pulse_drive.py "$w/pin53" "$w/first53.csv" 136 52 53
 cmp "$g/first53.csv" "$w/first53.csv"
 ```
+
+## Explorer check
+
+Open Convection and select **Buoyancy criterion at the outer face**.
+The curves show the reconstructed numerator and the constant-composition
+ideal gas estimate. Select a zone to probe its outer face. The latter
+curve has a gap where rounding alone could reverse its sign. The
+former needs nonzero turbulent speed and resolved shell widths.
+Both are derived from the existing frames without extra simulation output.
+
+With the two scratch directories above, set old to the extracted
+review/matched202 directory. Using Node with Playwright and Chrome,
+check the mobile readout and profiles against the sample tables.
+These tests route requests to local files.
+
+```bash
+PYTHONPATH=test:scripts python3 -B - "$old" "$w/history.csv" <<'PY'
+import sys
+from pathlib import Path
+from check_nested_pulse import history,save
+save(Path(sys.argv[2]),history(Path(sys.argv[1]),133,136,core=168))
+PY
+node test/explorer_buoyancy.cjs "$old" "$g/pressure.csv" "$w/history.csv" 94
+node test/explorer_buoyancy.cjs "$w/pin53" "$g/first53.csv" "$w/profile53.csv" 53
+```

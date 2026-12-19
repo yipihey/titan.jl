@@ -636,6 +636,9 @@ const PANELS = [
   { s: "cv", t: "Convective flux fraction F_conv / (F_rad + F_conv)", c: [["cv_Fconv_Ftot", "as used", false, false, "--run-a"]], ref: 0, cur: true },
   { s: "cv", face:true, t: "Turbulent speed at the outer face (cm s⁻¹)", c: [["parcel_speed","w"]], ref:0, cur:true },
   { s: "cv", face:true, t: "Buoyancy at the outer face (cm s⁻²)", c: [["parcel_buoyancy","before drag and transport"]], ref:0, cur:true },
+  { s: "cv", face:true, t: "Buoyancy criterion at the outer face", ref:0, cur:true, leg:true,
+    c: [["parcel_n","Titan",false,false,"--run-a"], ["parcel_gas_n","ideal gas",false,false,"--run-b"]],
+    need: ["parcel_n","parcel_gas_n"] },
   { s: "cv", t: "Turbulent speed averaged over both faces (km s⁻¹)", c: [["cv_w", "mean w", false, false, "--run-a"]], log: true, cur: true, none: "w = 0 everywhere in the range shown." },
   { s: "cv", t: "Turbulent pressure P_turb / p_gas", c: [["cv_PtP", "P_t/P", false, false, "--run-a"]], log: true, cur: true, none: "P_t/P = 0 everywhere in the range shown." },
   { s: "cv", t: "Mixing diffusivity D_mix (cm² s⁻¹)", c: [["cv_Dmix"]], log: true, cur: true, none: "D_mix = 0 everywhere in the range shown." },
@@ -751,6 +754,25 @@ function radialStress(f,n,i) {
   return finite(pressure) ? pressure : NaN;
 }
 const lineNote = "Net H₂ line heating [erg g⁻¹ s⁻¹] at the snapshot, derived as −h2_line_net / ρ. Negative values cool the gas.";
+const buoyancyNotes = {
+  parcel_n: "N = Δln ρ − Δln P / Γ₁ across adjacent shells, outer minus inner. Positive values drive buoyancy before eddy losses. Inferred from drive × centre spacing × renewal rate / speed. Zero speed leaves a gap. Float32 log radii limit accuracy for narrow shells.",
+  parcel_gas_n: "For comparison, N = (2 Δln ρ − 3 Δln T) / 5 for monatomic ideal gas at fixed composition without radiation pressure. A gap means the sign is unresolved by Float32 rounding or inputs are missing. This estimate does not enter the solver."
+};
+function buoyancyCriteria(f) {
+  const parcel_n = mapZones(f.parcel_drive,(drive,i)=>{
+    const speed=f.parcel_speed[i], rate=f.parcel_renewal[i];
+    const distance=(f.dr_cm[i]+f.dr_cm[i+1])/2;
+    const value=drive*distance*rate/speed;
+    return finite(speed) && speed>0 && rate>0 && distance>0 && finite(value) ? value : NaN;
+  });
+  const parcel_gas_n = mapZones(f.logrho,(x,i)=>{
+    const y=f.logrho[i+1], u=f.logT[i], v=f.logT[i+1];
+    const signal=2*(y-x)-3*(v-u);
+    const bound=2*(halfSpacing(x)+halfSpacing(y))+3*(halfSpacing(u)+halfSpacing(v));
+    return finite(signal) && Math.abs(signal)>bound ? Math.LN10/5*signal : NaN;
+  });
+  return {parcel_n,parcel_gas_n};
+}
 const parcelResponseNotes = {
   parcel_cp: "Inferred face cₚ [erg g⁻¹ K⁻¹] from Fconv / (ρ T w θ), with unit transport coefficient, θ = ΔT/T and separate two-shell means of density and temperature. Includes the model’s equilibrium radiation response. Zero speed, zero contrast or missing samples leave a gap. Uses Float32 profiles.",
   parcel_delta: "Expansion coefficient δ inferred from the linear parcel density deficit divided by θ = ΔT/T at the outer face. Unity is the ideal gas value at fixed composition. Zero contrast or missing samples leave a gap. Uses Float32 profiles."
@@ -2265,6 +2287,10 @@ async function loadRun(e, retry=true) {
     const deriveParcels = desc.parcel_speed?.includes("[cm/s]") && desc.parcel_flux?.includes("[erg cm⁻² s⁻¹]") &&
       desc.logT?.includes("[K]") && desc.logrho?.includes("[g cm^-3]") && Object.keys(parcelNotes).every(k=>!(k in desc));
     if (deriveParcels) Object.assign(desc,parcelNotes);
+    const deriveBuoyancy = e.regular_sphere===true && deriveWidths && deriveParcels &&
+      desc.parcel_drive?.includes("Driving contribution") && desc.parcel_renewal?.includes("2w/ℓ [s⁻¹]") &&
+      Object.keys(buoyancyNotes).every(k=>!(k in desc));
+    if (deriveBuoyancy) Object.assign(desc,buoyancyNotes);
     const deriveResponse = deriveParcels && desc.parcel_theta?.includes("Linear parcel temperature excess") &&
       desc.parcel_deficit?.includes("Linear density deficit") && Object.keys(parcelResponseNotes).every(k=>!(k in desc));
     if (deriveResponse) Object.assign(desc,parcelResponseNotes);
@@ -2407,6 +2433,7 @@ async function loadRun(e, retry=true) {
       }
       if (deriveLineHeat) f.line_heating = mapZones(f.h2_line_net,(loss,j)=>specificPower(-loss,f.logrho[j]));
       if (deriveParcels) Object.assign(f,parcelScales(f));
+      if (deriveBuoyancy) Object.assign(f,buoyancyCriteria(f));
       if (deriveResponse) Object.assign(f,parcelResponse(f));
       if (deriveTravel) f.parcel_crossings = turbulentTravel(frames.at(-1),s,f);
       if (deriveAccel) Object.assign(f,parcelAccelerations(f));
