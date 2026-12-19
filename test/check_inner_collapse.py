@@ -122,7 +122,7 @@ def at_density(first,last,t0,t1,target):
     return t0+(t1-t0)*Fraction(weight),weight,[value(a,b) for a,b in zip(first,last,strict=True)]
 
 
-def compare(data,out,*,runs=None,after=None,through=12,density_match=False):
+def compare(data,out,*,runs=None,after=None,through=12,density_match=False,graded=False):
     levels=range(7 if after is None else after+1,through+1)
     check(len(levels)>0,"Expected an increasing density interval")
     roots=[data/name for name in ("cloud101","cloud137")]
@@ -131,7 +131,7 @@ def compare(data,out,*,runs=None,after=None,through=12,density_match=False):
         data.mkdir()
         for run,root,stop in zip(runs,roots,stops,strict=True):
             capture(run,root,stop)
-    verify_inputs(*roots)
+    labels=verify_inputs(*roots,graded=graded)
     both=[history(root/"pin") for root in roots]
     states,fine=(h[0] for h in both)
     cfg=tomllib.loads((roots[0]/"config.toml").read_text())
@@ -193,7 +193,7 @@ def compare(data,out,*,runs=None,after=None,through=12,density_match=False):
     def start(rows):
         return 0 if after is None else density_crossing(rows,cfg,after)
     save(out/"work.csv",(work(str(run),"first-crossing",s,c,start(s),density_crossing(s,cfg,through))
-                         for run,(s,c) in enumerate(both,100)))
+                         for run,(s,c) in zip(labels,both,strict=True)))
 
 
 if __name__=="__main__":
@@ -202,7 +202,8 @@ if __name__=="__main__":
                         help="Also compare at equal mean density inside the original first face")
     parser.add_argument("data",type=Path)
     parser.add_argument("out",type=Path)
-    parser.add_argument("runs",type=Path,nargs="*",help="Original Run 100 and 101 directories for capture")
+    parser.add_argument("runs",type=Path,nargs="*",help="Original 101-shell and 137-shell runs for capture")
+    parser.add_argument("--graded",action="store_true",help="Require the 471c4992 and c345dfc6 pair")
     parser.add_argument("--after",type=int,help="Start work at this log10 n_H crossing and report subsequent decades")
     parser.add_argument("--through",type=int,default=12,help="Last log10 n_H crossing (cm^-3)")
     args=parser.parse_args()
