@@ -58,7 +58,8 @@ function snapshot(io,flux,mode,n,i,j,st,old,cfg,bc,L,h,theta,weight,anchor,lines
 end
 
 function series(io,root,mode,n,initial,cfg,bc;flux=nothing,dir=joinpath(root,mode,string(n)),
-                observe=snapshot,options...)
+                observe=snapshot,stage_prefix="tr-",end_prefix=mode=="cloud" ? "trial-" : "end-",
+                options...)
     cloud = mode=="cloud"
     lines = Dict{NTuple{3,Int},Tuple{Float64,Float64}}()
     if cloud
@@ -70,12 +71,12 @@ function series(io,root,mode,n,initial,cfg,bc;flux=nothing,dir=joinpath(root,mod
     a = initial
     L = Experiment.check_layout(a,cfg)
     anchor = build_old_stage(a,cfg)
-    count_steps = count(startswith(cloud ? "trial-" : "end-"),readdir(dir))
+    count_steps = count(startswith(end_prefix),readdir(dir))
     @assert count_steps>0 && (!cloud || length(lines)==2*a.nz*count_steps)
     for i in 1:count_steps
         idx = cloud ? initial.step+i : i
-        mid,c = load_checkpoint(joinpath(dir,"tr-$idx.h5"))
-        b,d = load_checkpoint(joinpath(dir,cloud ? "trial-$idx.h5" : "end-$idx.h5"))
+        mid,c = load_checkpoint(joinpath(dir,"$stage_prefix$idx.h5"))
+        b,d = load_checkpoint(joinpath(dir,"$end_prefix$idx.h5"))
         @assert cfg==c==d && b.step==a.step+1 && a.r==mid.r==b.r
         @assert _clock(b)==Titan.State.clock_after(_clock(a)...,b.dt)
         old = build_old_stage(a,cfg)

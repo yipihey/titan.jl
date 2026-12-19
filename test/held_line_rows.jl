@@ -5,7 +5,8 @@ const losses = Dict{Float64,Vector{Float64}}()
 function observe_lines(;before_refresh="")
     file,src = pinned_method(joinpath(pkgdir(Titan),"src/solver/H2Coupling.jl"),"_solve_stage!";
         arguments="lines::H2Coupling",
-        supported=("e1fee1f7f52f0a9cf920f9f96a8f70d14a880790b666033e72b5028600eee721",))
+        supported=("e1fee1f7f52f0a9cf920f9f96a8f70d14a880790b666033e72b5028600eee721",
+                   "ee5b4f13866ec676b6312505081ace0dd093a1442cf64f1c78df9bd9da0996c7"))
     anchor="status.converged || return status\n            if θ == 1"
     @assert count(anchor,src)==1
     replacement="""status.converged || return status

@@ -44,9 +44,10 @@ the saved diagnostics. During the 18 samples with face 27 selected
 The ratios quantify a concern about applying a local linear parcel
 response across a broad, rapidly advecting shock. They do not establish
 a cutoff. The transport equation includes advection and diffusion of w.
-A comparison of times alone does not give the parcel history. A spatial
-refinement check and the accepted stage energy and transport budgets are
-needed before interpreting this as efficient turbulent heat transport.
+A comparison of times alone does not give the parcel history. The
+[stage balances and time refinement](transport/README.md) show that
+diffusion sustains the growth of w at face 27 during step 1948.
+Spatial refinement remains necessary to interpret this transport.
 No closure, state, gravity, opacity or time controls were changed.
 
 [Face samples](faces.csv.xz) give the outer shell number k, radii,
