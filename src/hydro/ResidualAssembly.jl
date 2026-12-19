@@ -1344,7 +1344,10 @@ end
             xf_row[1] = xs_row[1]
             fm_row[1] = zero(T)
             @inbounds for j in 2:nz
-                xf_row[j] = cfg.mesh.mode == :lagrangian ? zero(T) : vanleer_face(xs_row, rθ, rcθ, ur[j], j, nz)
+                # The inward donor on a graded cloud grid can be wider than
+                # its neighbour. Keep each transported fraction between the
+                # two cell means even when one is almost fully molecular.
+                xf_row[j] = cfg.mesh.mode == :lagrangian ? zero(T) : graded_face(xs_row, rθ, rcθ, ur[j], j, nz)
                 fm_row[j] = ltdc ? (-C_mix[j] * (xs_row[j] - xs_row[j - 1])) : zero(T)
             end
             xf_row[nb] = (bc.outer_kind == :inflow && value(ur[nb]) < 0.0 && bc.x_outer !== nothing && s <= length(bc.x_outer)) ?

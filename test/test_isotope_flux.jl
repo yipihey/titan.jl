@@ -49,6 +49,19 @@ using Titan.NewtonKrylov: NKWorkspace, _row_weights, _apply_active_floor_project
     @test graded_face(reverse(q),-reverse(r),-reverse(rc),1.,3,3)==graded_face(q,r,rc,-1.,2,3)
 end
 
+@testset "Infall across the molecular maximum in Run 104" begin
+    # Shells 32:34 of the last admissible state before step 2333.
+    r = [3746756476434.5151,4851390489500.2031,6281697203873.3154,8133692772526.1338]
+    rc = (r[1:end-1]+r[2:end])/2
+    x = [0.99997397260092191,0.998013503168107,0.96298053094598002]
+    @test vanleer_face(x,r,rc,-1.,2,3)>1
+    face(q) = graded_face(q,r,rc,-1.,2,3)
+    @test x[2]<face(x)<x[1]
+    @test face(1 .- x) ≈ 1-face(x) atol=eps()
+    @test face(x) == graded_face(reverse(x),-reverse(r),-reverse(rc),1.,3,3)
+    @test all(isfinite,ForwardDiff.gradient(face,x))
+end
+
 @testset "Mass in the multicomponent isotope flux" begin
     r = [0.,1.,2.,4.,8.,16.]
     rc = (r[1:end-1].+r[2:end])./2
