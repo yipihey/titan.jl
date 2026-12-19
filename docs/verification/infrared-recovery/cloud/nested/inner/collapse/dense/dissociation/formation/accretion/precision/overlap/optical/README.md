@@ -69,10 +69,10 @@ An independent inversion of the product by partial fractions using
 Blank probability entries on subdivided grids indicate that only
 the delay moments were evaluated.
 
-The next numerical test should resolve a time-dependent incoming
-luminosity on this mesh against retarded transport. It should check
-the energy before first arrival as well as the integrated luminosity.
-A smaller timestep alone cannot remove the spatial bias shown here.
+The [time-dependent comparison](travel/README.md) follows a measured
+rise and fall through this region and checks the integrated luminosity.
+Its incident signal is already positive, so the impulse above remains
+the test for energy before first arrival.
 
 ## Reproduction
 
