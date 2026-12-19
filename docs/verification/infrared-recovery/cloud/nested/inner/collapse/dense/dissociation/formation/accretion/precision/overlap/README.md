@@ -8,6 +8,8 @@ See the [input and retry checks](../README.md) for the configurations
 and the [shell budget](../curvature/README.md) for the H₂ constraint.
 The [Run 103 endpoint and Run 104 handoff](native.md) include the
 first curvature measurements recorded directly by the solver.
+The [step 1822 refinement](refinement/README.md) tests the largest
+optical residual and identifies a separate IR flux convergence issue.
 
 ## Solver work and radiation balance
 

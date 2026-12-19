@@ -71,6 +71,14 @@ def check_stage(directory, part, dt, tol):
 
 def budget(stages, field):
     (mid, h1, _, _), (end, h2, _, state) = stages
+    return integrated_budget(state, [(h1*m[field],h2*e[field])
+                                     for m,e in zip(mid,end,strict=True)])
+
+
+def integrated_budget(state, pairs):
+    """Sum signed TR and BDF contributions (erg) in solver shell/group order."""
+    if len(pairs)!=len(state["E"]) or len(pairs)!=NG*(len(state["r"])-1):
+        raise ValueError("Inconsistent group count")
     signed = absolute = 0.
     peak = None
     for k, (ri, ro) in enumerate(zip(state["r"][:-1], state["r"][1:], strict=True)):
@@ -78,7 +86,7 @@ def budget(stages, field):
         for g in range(NG):
             i = k*NG + g
             energy += state["E"][i]
-            a, b = h1*mid[i][field], h2*end[i][field]
+            a, b = pairs[i]
             if i == 0:
                 centre = a+b
             signed += a+b

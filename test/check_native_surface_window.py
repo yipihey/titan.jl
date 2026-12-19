@@ -103,7 +103,10 @@ def verify_window(root,trial,start,stop,count,refs,surface_faces,*,control,final
     with contextlib.redirect_stdout(io.StringIO()):
         check(trial,trial/"diagnostics.csv")
     samples=list(rows(trial/"surface.csv"))
-    require(samples[0]["step"]==start and (not control or samples[0]["edge"]==0),
+    # A control can start after formation. Match its pinned surface, including
+    # the zero sentinel on pre-formation slices.
+    require(samples[0]["step"]==start and
+            (not control or samples[0]["edge"]==surface_faces.get(start,0)),
             "Unexpected initial state")
     faces=iter(rows(trial/"faces.csv"))
     fixed=next(surface_faces[i] for i in anchors if surface_faces[i])

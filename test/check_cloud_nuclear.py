@@ -14,8 +14,9 @@ POWER = ("L_nuc", "L_pp", "L_D", "L_He3", "L_CNO", "L_3a", "L_heavy")
 
 def check(root, record):
     first, last = recorded_span(record, 1)
-    assert first == 0
-    steps = range(last + 1)
+    # A branch starts with the parent's checkpoint at an absolute step.
+    # Only the binary frame array uses local ordinals.
+    steps = range(first, last + 1)
     pinned_provenance(root, record/"prefix.sha256", steps)
     expected = [(step, None) for step in steps]
     _, diagnostics = history(record/"diagnostics.csv", expected)
@@ -25,9 +26,10 @@ def check(root, record):
     for step, replay, diag, output, (i, clock, fields) in zip(
             steps, rows(record/"nuclear.csv"), diagnostics, track, frames, strict=True):
         assert step == i == int(replay["step"])
-        scalars = dict(zip(meta["scalars"], meta["frames"][i]["s"], strict=True))
+        scalars = dict(zip(meta["scalars"], meta["frames"][i-first]["s"], strict=True))
         assert scalars["step"] == i
-        assert clock == (float(diag["time_s"]), float(diag["time_lo_s"]))
+        for source in (diag, output, scalars):
+            assert clock == (float(source["time_s"]), float(source["time_lo_s"]))
         for key in ("T_c", *POWER):
             value = float(replay[key])
             assert math.isfinite(value) and value == float(diag[key]) == float(output[key]) == scalars[key], (i, key)

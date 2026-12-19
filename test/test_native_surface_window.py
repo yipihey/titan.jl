@@ -1,6 +1,24 @@
 """Unit checks of target handling for rapid collapse on a large absolute clock."""
 import unittest
 from check_native_surface_window import bracket, clock_after, schedule
+from check_radiation_trace import NG, budget, integrated_budget
+from compare_cloud_states import shell_volume
+
+
+class RadiationTest(unittest.TestCase):
+    def test_stage_cancellation_and_group_index(self):
+        state = dict(r=[0.,1.,2.],E=[1.]*(2*NG))
+        pairs = [(0.,0.)]*(2*NG)
+        pairs[0] = (1.,-2.)
+        pairs[NG+1] = (-20.,20.)
+        row = integrated_budget(state,pairs)
+        self.assertEqual((row["signed_erg"],row["absolute_erg"]),(-1.,43.))
+        self.assertEqual((row["shell"],row["group"],row["gross_erg"]),(2,2,40.))
+        self.assertEqual(row["relative"],40./(NG*shell_volume(1.,2.)))
+        stages = [([{"value":p[i]/h} for p in pairs],h,None,state)
+                  for i,h in enumerate((2.,4.))]
+        self.assertEqual(row,budget(stages,"value"))
+        self.assertRaises(ValueError,integrated_budget,state,pairs[:-1])
 
 
 class ClockTest(unittest.TestCase):
