@@ -120,11 +120,13 @@ def retarded(incoming,shells,end):
     return t,fsum([*power,gain*incoming(t)]),fsum([*energy,incoming.integral(t)])
 
 
-def implicit(incoming,shells,*,parts=1,split=1,radial=False):
+def implicit(incoming,shells,*,parts=1,split=1,radial=False,observe=None):
     """Solve the conservative triangular donor equations with TR-BDF2.
 
     Each subcell inherits its parent's speed. Divide the initial energy
     and all material rates by volume. Report the power leaving each parent.
+    An observer receives the parent interval, substep and subcell index,
+    then the stored energies at entry, TR endpoint and BDF endpoint.
     """
     validate(incoming,shells)
     if min(parts,split)<1:
@@ -156,6 +158,7 @@ def implicit(incoming,shells,*,parts=1,split=1,radial=False):
                 speed = cell.speed(tr)/dx
                 mean = (u[i]+GAMMA*dt/2*(left+fraction*cell.source(tr)))/(1+GAMMA*dt/2*speed)
                 left = speed*mean
+                initial = u[i]
                 mid = 2*mean-u[i]
                 history = mid+B*(mid-u[i])
                 speed = cell.speed(end)/dx
@@ -163,4 +166,6 @@ def implicit(incoming,shells,*,parts=1,split=1,radial=False):
                 right = speed*u[i]
                 if min(mean,mid,u[i])<0 or not isfinite(right):
                     raise ValueError("Invalid implicit radiation state")
+                if observe is not None:
+                    observe(k,sub,i,initial,mid,u[i])
         yield output(k)

@@ -1,5 +1,9 @@
 # Optical pulse timing on the Run 104 mesh
 
+The [controller comparison](curvature/README.md) extends the measured
+history through step 2035 and checks how the transport error affects
+the choice of timestep.
+
 The optical group controlled all ten accepted steps from 1903 to 1912,
 including the rejected proposal at 1910. The controlling cells were
 shells 57–60. This prompted a separate test of the **spatial** transfer
