@@ -1,4 +1,4 @@
-"""Verify a managed coupled cloud branch against a split restart of that branch.
+"""Verify a managed coupled cloud against a split restart from the same origin.
 
 Both runs must retain every checkpoint, snapshot and per-step ledger. Compare
 the solver's two-part clock, stored HDF5 datasets and explorer exports. A cold
@@ -28,6 +28,18 @@ def table(path):
         yield from csv.DictReader(stream)
 
 
+def initial_recipe(args):
+    """Keep all initial options except the two that differ in a split run."""
+    require(args[:1]==["run"],"Expected fresh cloud")
+    recipe = args.copy()
+    for key in ("--steps","--out"):
+        require(recipe.count(key)==1, "Missing or repeated "+key)
+        i = recipe.index(key)
+        require(i+1<len(recipe) and not recipe[i+1].startswith("--"),"Missing value for "+key)
+        del recipe[i:i+2]
+    return recipe
+
+
 def history(root, actions):
     require(not (root/".writer").exists() and not (root/"failure.json").exists(), "Incomplete run")
     info = json.loads((root/"provenance.json").read_text())
@@ -36,10 +48,15 @@ def history(root, actions):
     events = [json.loads(line) for line in (root/"events.jsonl").read_text().splitlines()]
     require([e["args"][0] for e in events] == actions and info["args"] == events[0]["args"]
             and all(e["git"] == info["git"] for e in events), "Unexpected branch or resume history")
-    start = info["parent"]["step"]
+    if actions[0]=="run":
+        require(not ({"parent","parent_provenance_sha256"} & info.keys())
+                and not (root/"parent").exists(),"Fresh run has a parent")
+        start = 0
+    else:
+        start = info["parent"]["step"]
+        require(file_digest(root/"parent"/"ck"/f"ck_{start:09d}.h5") == info["parent"]["sha256"],
+                "Parent checkpoint changed")
     stop = latest["step"]
-    require(file_digest(root/"parent"/"ck"/f"ck_{start:09d}.h5") == info["parent"]["sha256"],
-            "Parent checkpoint changed")
     require(status["state"] == "step_budget" and status["step"] == status["snapshot_step"] == stop
             and latest["file"] == f"ck_{stop:09d}.h5", "Wrong final step")
     ends = []
@@ -137,12 +154,19 @@ def compare_prefix(reference,full,branch,start,stop,ledgers):
         compare_checkpoint(reference/name,full/name)
 
 
-def verify(full, split, *, reference=None):
-    a, runtime, (start, stop), original = history(full, ["branch"])
-    b, other, (initial, cut, final), resumed_ledgers = history(split, ["branch","resume"])
+def verify(full, split, *, reference=None, fresh=False):
+    require(not (fresh and reference is not None),"Reference comparison requires a branch")
+    action = "run" if fresh else "branch"
+    a, runtime, (start, stop), original = history(full, [action])
+    b, other, (initial, cut, final), resumed_ledgers = history(split, [action,"resume"])
     require((start,stop) == (initial,final) and start < cut < stop, "Different restart interval")
     require(runtime == other, "Different Julia runtimes")
-    for key in ("parent", "parent_provenance_sha256", "git", "files", "patch_sha256", "threads", "julia"):
+    if fresh:
+        require(initial_recipe(a["args"])==initial_recipe(b["args"]),"Different initial recipes")
+    else:
+        for key in ("parent","parent_provenance_sha256"):
+            require(a[key]==b[key], "Different provenance "+key)
+    for key in ("git", "files", "patch_sha256", "threads", "julia"):
         require(a[key] == b[key], "Different provenance "+key)
     compare_ledgers(full, split, original, resumed_ledgers)
     if reference is not None:
@@ -180,10 +204,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("full", type=Path)
     parser.add_argument("split", type=Path)
-    parser.add_argument("--reference",type=Path,
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--fresh",action="store_true",
+                        help="Check two fresh runs from step zero instead of branches.")
+    source.add_argument("--reference",type=Path,
                         help="Also match the direct branch against another revision from the same parent.")
     args = parser.parse_args()
-    rows = list(verify(args.full, args.split, reference=args.reference))
+    rows = list(verify(args.full, args.split, reference=args.reference, fresh=args.fresh))
     print("step,dt_s,newton,gmres,extra_transfers")
     for row in rows:
         print(*row, sep=",")

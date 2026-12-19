@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from check_cloud_resume import compare_ledgers, compare_work, table
+from check_cloud_resume import compare_ledgers, compare_work, initial_recipe, table, verify
 from cloud_prefix import curvature
 
 
@@ -22,6 +22,20 @@ class LedgerTest(unittest.TestCase):
 
     def compare(self,a,b):
         compare_ledgers(self.full,self.split,a,b)
+
+    def test_fresh_recipe(self):
+        args = ["run","z19","--nz","101","--out","a","--steps","4","--cia"]
+        recipe = initial_recipe(args)
+        self.assertEqual(recipe, ["run","z19","--nz","101","--cia"])
+        split = args[:5]+["b","--steps","2","--cia"]
+        self.assertEqual(recipe, initial_recipe(split))
+        for different in (split[:-1],split+["--compensated-exchange"],split[:3]+["202"]+split[4:]):
+            self.assertNotEqual(recipe, initial_recipe(different))
+        for bad in (args+["--steps","1"],args[:-2],args[:4]+args[6:],["branch"]+args[1:]):
+            with self.assertRaises(ValueError):
+                initial_recipe(bad)
+        with self.assertRaisesRegex(ValueError,"requires a branch"):
+            list(verify(self.full,self.split,reference=self.full,fresh=True))
 
     def test_location_matters_even_with_identical_score(self):
         for root,k in ((self.full,58),(self.split,59)):
