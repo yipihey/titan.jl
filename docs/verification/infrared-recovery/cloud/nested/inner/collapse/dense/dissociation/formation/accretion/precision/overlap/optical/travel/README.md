@@ -85,6 +85,8 @@ motion contribution stays below 0.000226 L☉. All terms are retained.
 The sources and angular factors are prescribed from the coupled run.
 They cannot respond to a changed field in this experiment. There is
 no reconstruction of the solver's intermediate angular stages.
+The [absorption check](absorption/README.md) restores the dependence
+of continuum losses on the transported energy and measures the impulse.
 
 For p = 4πr²E the reference solves
 

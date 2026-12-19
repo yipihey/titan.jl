@@ -35,6 +35,8 @@ function optical_budget(out,s,cfg,bc,L,w,sink,inner,outer)
         Experiment.append_row(joinpath(out,"budget.csv"),
             (;s.step,k,continuum=-q*w.dmθ[k],line=w.Λ_line[g,k]*w.dVθ[k],
               work=-force,motion=previous-current,absorption_s=C_LIGHT*κ*s.rho[k],
+              emitted=w.emiss[g,k]*w.dmθ[k],momentum_opacity=w.chi_mom[g,k+1],
+              dm=w.dmθ[k],u=s.u[k+1],inner_u=s.u[k],inner_opacity=w.chi_mom[g,k],
               residual=sink[:residual][(k-1)*L.neqn+idx_E(L,g)]))
         previous=current
     end

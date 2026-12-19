@@ -72,7 +72,7 @@ def medium(rows,*,stride=1,vacuum=False):
     return incoming,shells
 
 
-def signals(samples):
+def snapshots(samples):
     blocks = []
     for step,group in groupby(records(samples),lambda r:int(r["step"])):
         rows = [{k:float(v) for k,v in r.items()} for r in group]
@@ -83,6 +83,11 @@ def signals(samples):
               all(a["r"]==b["r"] for a,b in zip(blocks[0],rows))),"Changing snapshot order or radii")
         blocks.append(rows)
     check(len(blocks)>19 and blocks[0][0]["t"]==0.,"Missing comparison interval")
+    return blocks
+
+
+def signals(samples):
+    blocks = snapshots(samples)
     full = medium(blocks)
     coarse = medium(blocks,stride=2)
     vacuum = medium(blocks,vacuum=True)
