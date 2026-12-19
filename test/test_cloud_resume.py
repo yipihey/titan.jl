@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from check_cloud_resume import compare_ledgers, compare_work, initial_recipe, table, verify
+from check_cloud_resume import compare_ledgers, compare_work, initial_recipe, reference_origin, table
 from cloud_prefix import curvature
 
 
@@ -34,8 +34,19 @@ class LedgerTest(unittest.TestCase):
         for bad in (args+["--steps","1"],args[:-2],args[:4]+args[6:],["branch"]+args[1:]):
             with self.assertRaises(ValueError):
                 initial_recipe(bad)
-        with self.assertRaisesRegex(ValueError,"requires a branch"):
-            list(verify(self.full,self.split,reference=self.full,fresh=True))
+
+    def test_reference_origin(self):
+        direct=dict(args=["run","z19","--wall","100"],git="v1",files={},patch_sha256="x",
+                    threads=1,julia="1.12")
+        reference_origin(direct,dict(direct,args=["run","z19","--wall","200"]))
+        for edit in (dict(git="v2"),dict(parent={}),dict(args=["branch","z19"]),
+                     dict(args=["run","eulerian"]),dict(threads=2),dict(files={"a":"z"})):
+            with self.subTest(edit=edit),self.assertRaises(ValueError):
+                reference_origin(direct,dict(direct,**edit))
+        branch=dict(direct,args=["branch","path"],parent={"step":12},parent_provenance_sha256="y")
+        reference_origin(branch,dict(branch,git="v2"))
+        with self.assertRaises(ValueError):
+            reference_origin(branch,dict(branch,parent={"step":13}))
 
     def test_location_matters_even_with_identical_score(self):
         for root,k in ((self.full,58),(self.split,59)):

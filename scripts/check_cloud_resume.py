@@ -120,15 +120,35 @@ def compare_work(source,trial,steps):
     require(next(candidate,None) is None,f"Extra work record in {trial.name}")
 
 
-def compare_prefix(reference,full,branch,start,stop,ledgers):
-    """Also require exact agreement across revisions from a common managed parent.
+def reference_origin(direct,other):
+    """Branch replays can compare revisions. Fresh starts require the same solver."""
+    if direct["args"][0]=="run":
+        require(other["args"][:2]==direct["args"][:2] and
+                not {"parent","parent_provenance_sha256"}.intersection(other),
+                "Reference must start from the same fresh problem")
+        keys=("git","files","patch_sha256")
+    else:
+        keys=("parent","parent_provenance_sha256")
+    for key in (*keys,"threads","julia"):
+        require(key in other and other[key]==direct[key],"Different reference "+key)
+
+
+def compare_prefix(reference,full,direct,start,stop,ledgers):
+    """Require exact agreement from a shared parent or a fresh initial state.
 
     The reference can keep advancing. Read only the committed interval covered
-    by the finished direct branch. The restart check handles the cold cache.
+    by the finished direct run. The restart check handles the cold cache.
+    For fresh runs compare actual configuration and step zero so that command
+    line option order, wall limit and output location can differ.
     """
     other=json.loads((reference/"provenance.json").read_text())
-    for key in ("parent","parent_provenance_sha256","threads","julia"):
-        require(other[key]==branch[key],"Different reference "+key)
+    reference_origin(direct,other)
+    if direct["args"][0]=="run":
+        require(file_digest(reference/"changes.patch")==other["patch_sha256"],
+                "Changed reference patch")
+        require(tomllib.loads((full/"latest.toml").read_text())["runtime"]==
+                tomllib.loads((reference/"latest.toml").read_text())["runtime"],
+                "Different reference runtime")
     for name in ("config.toml","boundary.toml","Manifest.toml"):
         require(file_digest(full/name)==file_digest(reference/name),"Different reference "+name)
     saved=collect(reference,stop,start=start)
@@ -155,7 +175,6 @@ def compare_prefix(reference,full,branch,start,stop,ledgers):
 
 
 def verify(full, split, *, reference=None, fresh=False):
-    require(not (fresh and reference is not None),"Reference comparison requires a branch")
     action = "run" if fresh else "branch"
     a, runtime, (start, stop), original = history(full, [action])
     b, other, (initial, cut, final), resumed_ledgers = history(split, [action,"resume"])
@@ -204,11 +223,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("full", type=Path)
     parser.add_argument("split", type=Path)
-    source = parser.add_mutually_exclusive_group()
-    source.add_argument("--fresh",action="store_true",
+    parser.add_argument("--fresh",action="store_true",
                         help="Check two fresh runs from step zero instead of branches.")
-    source.add_argument("--reference",type=Path,
-                        help="Also match the direct branch against another revision from the same parent.")
+    parser.add_argument("--reference",type=Path,
+                        help="Check a live prefix from the same parent or the same fresh solver and problem.")
     args = parser.parse_args()
     rows = list(verify(args.full, args.split, reference=args.reference, fresh=args.fresh))
     print("step,dt_s,newton,gmres,extra_transfers")

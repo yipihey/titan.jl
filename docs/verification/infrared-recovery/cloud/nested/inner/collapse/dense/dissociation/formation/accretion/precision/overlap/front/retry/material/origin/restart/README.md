@@ -110,3 +110,36 @@ cmp "$w/managed/work.csv" "$d/work.csv"
 cmp "$w/pair/budget.csv" "$d/budget.csv"
 for f in fields forces; do xz -dc "$d/$f.csv.xz" |cmp - "$w/pair/$f.csv"; done
 ```
+
+## Live calculation from the same cloud
+
+Run 106 starts independently at step zero with revision 471c4992.
+Its initial state and all twelve subsequent checkpoints match the
+direct trial. The check includes every HDF5 object, both time words,
+the adaptive work history, conservation and radiation ledgers and
+the Explorer frames and track. Wall time is excluded from the work
+comparison. The three-way check can run while later steps are written.
+This validates the start only. In particular the [inner mass-flow
+test](../../replay/mass.md) identifies a spatial uncertainty near the
+later accretion shock.
+
+With the same thread settings, project and tables as above, run
+
+```bash
+"$F/bin/titan" run z19 --cloud-msun 20000 --nz 101 --core-cells 1 \
+  --inner-rsun 0.02316917068133499 --rtol 0.0003125 --compatible-gravity-work \
+  --cia --matched-ir --support-msun 72.48364088190752 --h2-iteration secant \
+  --precond-lw --correct-thermal-groups --existing-cache --h2-tables "$LIT" \
+  --out "$w/cloud101" --every 1 --snap 1 --steps 2500 --wall 21600 --until 3.15576e14 \
+  --h2-spectrum racppk --reconstruct-ir --compensated-density \
+  --compensated-exchange --compensated-atomic-lines
+```
+
+Once step 12 is committed, use the verification checkout with
+`PYTHONPATH=test:scripts` to check all three runs.
+
+```bash
+python3 -B scripts/check_cloud_resume.py "$w/managed/direct" "$w/managed/split" \
+  --fresh --reference "$w/cloud101" > "$w/first12.csv"
+cmp "$d/work.csv" "$w/first12.csv"
+```
