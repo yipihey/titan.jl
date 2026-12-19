@@ -211,15 +211,15 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                          ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
             rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
             wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
-            can_hold = !(isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0)
+            can_wake = !dead_trace && xs <= 0.99 && isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 && wr > res_tol * rm
             if (xs <= q_thr && d < 0.0) ||
                (at_ceil && d > 0.0) ||
-               (has_ext && can_hold && nk.R0[idx] > 0.0 && d < -2.0 && old.x_chem[s, k] <= 0.0 && wr <= res_tol * rm) ||
-               (has_ext && can_hold &&
-                ((xs < 0.5 && nk.R0[idx] > 0.0 && w_row[idx] <= w_tr_cap && d < -50.0) ||
-                 (xs < 0.5 && w_row[idx] <= 1.0e-8 && d < -50.0) ||
-                 (xs > 0.99 && w_row[idx] <= w_tr_cap && abs(d) > 50.0) ||
-                 (dead_trace && w_row[idx] <= w_tr_cap && abs(d) > 50.0)) &&
+               (has_ext && !can_wake && nk.R0[idx] > 0.0 && d < -2.0 && old.x_chem[s, k] <= 0.0 && wr <= res_tol * rm) ||
+               (has_ext && !can_wake &&
+                ((w_row[idx] <= 1.0e-2 && d < -50.0) ||
+                 (xs > 0.99 && w_row[idx] <= 1.0e-2 && abs(d) > 50.0) ||
+                 (dead_trace && w_row[idx] <= 1.0e-2 && abs(d) > 50.0) ||
+                 (w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_tol * rm)) &&
                 wr <= res_cap * rm)
                 fmask[idx] = true; added = true
             end
@@ -231,11 +231,12 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                 d = nk.δ[idx]
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
+                can_wake_y = isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 && wr > res_tol * rm
                 if (st.Y_nuc[i, k] <= q_thr && d < 0.0) ||
-                   (has_ext && extended_isotopes && nk.R0[idx] > 0.0 && d < -2.0 && old.Y_nuc[i, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext && extended_isotopes &&
-                    ((nk.R0[idx] > 0.0 && w_row[idx] <= w_tr_cap && d < -50.0) ||
-                     (st.Y_nuc[i, k] <= 1.0e-100 && w_row[idx] <= 1.0e-8 && d < -50.0)) &&
+                   (has_ext && extended_isotopes && !can_wake_y && nk.R0[idx] > 0.0 && d < -2.0 && old.Y_nuc[i, k] <= 0.0 && wr <= res_tol * rm) ||
+                   (has_ext && extended_isotopes && !can_wake_y &&
+                    ((w_row[idx] <= 1.0e-2 && d < -50.0) ||
+                     (w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_tol * rm)) &&
                     wr <= res_cap * rm)
                     fmask[idx] = true; added = true
                 end
@@ -358,15 +359,15 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                              ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
-                can_hold = !(isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0)
+                can_wake = !dead_trace && xs <= 0.99 && isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 && wr > res_tol * rm
                 if (xs <= q_thr && (d_neg || gd <= 0.0)) ||
                    (at_ceil && (d_pos || gd >= 0.0)) ||
-                   (has_ext && can_hold && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.x_chem[s, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext && can_hold &&
-                    ((xs < 0.5 && nk.R0[idx] > 0.0 && w_row[idx] <= w_tr_cap && (d_neg || gd < -50.0)) ||
-                     (xs < 0.5 && w_row[idx] <= 1.0e-8 && (d_neg || gd < -50.0)) ||
-                     (xs > 0.99 && w_row[idx] <= w_tr_cap && (d_bad || abs(gd) > 50.0)) ||
-                     (dead_trace && w_row[idx] <= w_tr_cap && (d_bad || abs(gd) > 50.0))) &&
+                   (has_ext && !can_wake && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.x_chem[s, k] <= 0.0 && wr <= res_tol * rm) ||
+                   (has_ext && !can_wake &&
+                    ((w_row[idx] <= 1.0e-2 && (d_neg || gd < -50.0)) ||
+                     (xs > 0.99 && w_row[idx] <= 1.0e-2 && (d_bad || abs(gd) > 50.0)) ||
+                     (dead_trace && w_row[idx] <= 1.0e-2 && (d_bad || abs(gd) > 50.0)) ||
+                     (w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_tol * rm)) &&
                     wr <= res_cap * rm)
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
@@ -380,11 +381,12 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                     d_neg = (d_bad && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
                     rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                     wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
+                    can_wake_y = isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 && wr > res_tol * rm
                     if (st.Y_nuc[i, k] <= q_thr && (d_neg || gd <= 0.0)) ||
-                       (has_ext && extended_isotopes && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.Y_nuc[i, k] <= 0.0 && wr <= res_tol * rm) ||
-                       (has_ext && extended_isotopes &&
-                        ((nk.R0[idx] > 0.0 && w_row[idx] <= w_tr_cap && (d_neg || gd < -50.0)) ||
-                         (st.Y_nuc[i, k] <= 1.0e-100 && w_row[idx] <= 1.0e-8 && (d_bad || gd < -50.0))) &&
+                       (has_ext && extended_isotopes && !can_wake_y && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.Y_nuc[i, k] <= 0.0 && wr <= res_tol * rm) ||
+                       (has_ext && extended_isotopes && !can_wake_y &&
+                        ((w_row[idx] <= 1.0e-2 && (d_neg || gd < -50.0)) ||
+                         (w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_tol * rm)) &&
                         wr <= res_cap * rm)
                         fmask[idx] = true; n_proj += 1; n_added += 1
                     end
