@@ -14,6 +14,9 @@ See the [Run 102 timestep replay](controller/README.md) for the
 temperature and radiation error terms later in the collapse.
 The [Run 102 accretion budget](accretion/README.md) separates fixed-radius
 mass gains from the four outward changes of selected face.
+The [nested-grid accretion comparison](apertures/README.md) follows
+the first reversal of inner gas motion through common spheres and
+measures its sensitivity to the artificial viscosity length.
 
 ## Three relevant samples
 

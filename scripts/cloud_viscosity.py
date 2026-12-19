@@ -16,6 +16,19 @@ from cloud_boundary_work import records
 from cloud_prefix import pinned_provenance
 
 
+def tensor_stress(h,inner,r,speed,u,rho,cs):
+    """Spherical tensor stress and heat for shells with a free momentum row."""
+    # At the regular centre the two u/r limits coincide.
+    rc,dr = (r+inner)/2,r-inner
+    strain = rc*(u/r-speed/inner)/dr if inner else 0.
+    divergence = 3*(r*r*u-inner*inner*speed)/(r**3-inner**3)
+    length = h["av_zone"]*dr
+    rate = min(0.,divergence) if strain<0 else 0.
+    stress = -h["cqvis"]*rho*length*(h["cq1"]*cs-h["cq2"]*length*rate)*strain
+    heat = -4*math.pi*rc**2*dr*strain*stress
+    return stress,heat
+
+
 def check_shells(rows,h):
     """Return the worst absolute stress and heat discrepancies in units of their peaks."""
     inner = speed = 0.
@@ -25,16 +38,9 @@ def check_shells(rows,h):
         if (s["zone"]!=i or not all(map(math.isfinite,s.values())) or
                 r<=inner or min(s["rho"],s["mass"],s["cs"])<=0):
             raise ValueError(f"Invalid input at zone {i}")
-        # The centre has uniform u/r by regularity. At other radii
-        # the slope below is algebraically equivalent to Titan's strain.
-        rc,dr = (r+inner)/2,r-inner
-        strain = rc*(u/r-speed/inner)/dr if inner else 0.
-        divergence = 3*(r*r*u-inner*inner*speed)/(r**3-inner**3)
-        length = h["av_zone"]*dr
-        rate = min(0.,divergence) if strain<0 else 0.
-        stress = -h["cqvis"]*s["rho"]*length*(h["cq1"]*s["cs"]-h["cq2"]*length*rate)*strain
-        heat = -4*math.pi*rc**2*dr*strain*stress
+        stress,heat = tensor_stress(h,inner,r,speed,u,s["rho"],s["cs"])
         if i==len(rows):
+            rc = (r+inner)/2
             # Prescribed inflow uses actual boundary area in the last
             # shell's work instead of the interior tensor lever arm.
             heat -= 4*math.pi*stress*(r**2-rc**3/r)*u
