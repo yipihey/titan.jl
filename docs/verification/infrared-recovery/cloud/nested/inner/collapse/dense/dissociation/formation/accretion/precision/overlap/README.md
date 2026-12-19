@@ -6,6 +6,8 @@ first output beyond that clock was step 1823, 3666.2 s later. This
 is a numerical comparison between two separate accretion trajectories.
 See the [input and retry checks](../README.md) for the configurations
 and the [shell budget](../curvature/README.md) for the H₂ constraint.
+The [Run 103 endpoint and Run 104 handoff](native.md) include the
+first curvature measurements recorded directly by the solver.
 
 ## Solver work and radiation balance
 
