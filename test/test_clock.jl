@@ -3,6 +3,30 @@ using Test, Titan, HDF5
 using Titan.State: clock_after, step_clock, remaining_time, before_target, target_cap
 using Titan.IO: save_checkpoint, load_checkpoint
 
+@testset "Lossless checkpoint matrices ($nz shells)" for nz in (12, 101)
+    _,cfg,_ = Titan.ABN02.production(:z19; nz, transient_ir=true)
+    st = Titan.State.SimState(nz,cfg; nnuc=19, nh2lev=63)
+    st.ir_history[1] = -0.0
+    st.ir_history[end] = -eps()
+    st.h2_pops[end] = nextfloat(0.0)
+    mktempdir() do dir
+        path = joinpath(dir,"state.h5")
+        save_checkpoint(path,st,cfg)
+        restored,settings = load_checkpoint(path)
+        @test settings == cfg
+        @test isequal(restored,st)
+        h5open(path) do f
+            for name in ("Y_nuc","h2_pops","ir_history")
+                ds = f["state/$name"]
+                @test HDF5.ischunked(ds) == (nz == 101)
+                if nz == 101
+                    @test HDF5.API.h5d_get_storage_size(ds) < sizeof(getproperty(st,Symbol(name)))
+                end
+            end
+        end
+    end
+end
+
 @testset "Avoid a final interval below the solver minimum" begin
     # Run 36, fourth requested bin of the step 137 retry experiment.
     t, target = 4.324827962819013e10, 4.324827962819045e10

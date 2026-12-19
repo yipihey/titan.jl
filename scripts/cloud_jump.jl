@@ -6,7 +6,7 @@ include("verified_cloud.jl")
 using Titan
 using Titan.Constants: G_NEWTON
 using Titan.Gravity: potential_jump, add_gravity_work!, grav_accel
-using Titan.MeshMotion: zone_volume, face_area, vanleer_face
+using Titan.MeshMotion: zone_volume, face_area, graded_face
 
 function face_inputs(st,cfg,h)
     r,m,u,d = st.r,st.m,st.u,st.rho
@@ -18,7 +18,7 @@ function face_inputs(st,cfg,h)
     rc = [(r[k]+r[k+1])/2 for k in 1:n]
     flux = zeros(n+1)
     for j in 2:n
-        flux[j] = face_area(r[j],true)*u[j]*vanleer_face(d,r,rc,u[j],j,n)
+        flux[j] = face_area(r[j],true)*u[j]*graded_face(d,r,rc,u[j],j,n)
     end
     (;r,m,u,n,dm,flux)
 end

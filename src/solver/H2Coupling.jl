@@ -356,15 +356,22 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         sink = _line_snapshot(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)
         # Count the solve against the existing budget. Retry with this
         # same field before spending another transfer or updating secants.
-        if !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
-            check = nk.step_check
-            check === nothing && continue
+        required = !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
+        check = nk.step_check
+        required && check === nothing && continue
+        # Even a closed gas row can hide a large individual line error.
+        # Try one further reduction within the same Newton budget. Only
+        # a failed mandatory correction requires another Newton solve.
+        extra = cfg.solver.compensated_atomic_lines && check !== nothing
+        for _ in 1:(required+extra)
             lines.thermal_trials += 1
             corrected = _correct_thermal_groups!(st,coupled,nk,cfg,bc,L,dt,θ,sink,status,check)
-            corrected === nothing && continue
+            corrected === nothing && break
             sink,status = corrected
             lines.thermal_accepted += 1
+            required = false
         end
+        required && continue
         # A predicted iteration cannot close the endpoint. Keep every
         # potential checkpoint on the ordinary, reproducible LTE start.
         guess = cfg.solver.h2_local_start && (θ == 0.5 || predicted) ? field : nothing

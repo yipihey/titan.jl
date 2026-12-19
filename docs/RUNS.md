@@ -18,6 +18,18 @@ bin/titan resume runs/cloud --steps 1
 bin/titan compare runs/cloud runs/control
 ```
 
+`bin/titan compare` requires both `time` and `time_lo` to match.
+At a late epoch two different endpoints can print the same leading
+time in seconds. Use the same absolute `--until` on both runs to request
+a shared endpoint. The central density difference and maximum density
+and radiation energy differences include stored remainders, even when
+the leading values agree. Missing remainders in older files count as zero.
+If either run uses the RACPPK thermodynamic spectrum, pass the original
+table root with `bin/titan compare LEFT RIGHT --h2-tables DIR`. Evaluating
+the surface radii requires the sound speed from that equation of state.
+Use `--existing-cache` to avoid waiting for a package image build in
+another checkout.
+
 A cold Julia build can take many minutes. Smoke bypasses automatic image
 generation. Setup instantiates Julia dependencies. With an installed
 environment, status and list-problems need no Julia start. The launcher
@@ -36,9 +48,14 @@ records the option in its event log. All source and restart checks apply.
 
 **For exact reproduction, preserve the package image environment.** The
 same flag can use a prebuilt image in one process and compile locally
-in another. The checkpoint runtime signature does not identify the
-loaded image. Compare the continued state against an uninterrupted
-control before relying on bitwise identity.
+in another. The checkpoint records how the worker loaded Titan in
+`runtime.titan_load_mode`. An exact resume checks this before advancing.
+The modes distinguish loading from source, a package image, a module
+cache with native images disabled, and a system image. This checks
+the loading mode only. It cannot prove identical machine code or
+dependency images. Compare the continued state against an uninterrupted
+control before relying on bitwise identity. Use the original checkout
+to resume an older run. Use `branch` to record a changed runtime.
 
 For the two-step, 12-zone Eulerian check above, one Julia 1.12.6
 thread on Apple silicon advanced 5,000,000 s in each trial. Measurements
@@ -319,6 +336,14 @@ signed line sources. The final sweep at the resulting populations
 recomputes both inputs along with `Jbar`, `Lstar`, continuum absorption
 and luminosity. Read these latter quantities only after the final sweep.
 
+For each transition the total optical depth varies monotonically with
+the nonnegative profile value. When the continuum depth and the total
+depth at the sampled peak are identical in Float64, every bin has the
+same transmission weights. Both sweeps reuse the continuum weights in
+that case. The line depth itself still enters the population response,
+continuum subtraction and heating. A tiny depth can produce a measurable
+excess even when adding it to the continuum leaves the total unchanged.
+
 Along an incoming ray, a velocity bin sees only the continuum until
 it first enters a line profile. For each transition the continuum is
 flat across that velocity grid. Propagate it once and copy its current
@@ -419,6 +444,17 @@ alone, keep `--nz` minus `--core-cells` fixed. For instance, compare
 outer shells. Test this on fresh clouds so that line transfer is
 initialized separately on each grid. A checkpoint keeps its grid.
 
+To resolve the inner logarithmic shells on a fresh `z19` or `eulerian`
+cloud, use `--bisect-log N`. This inserts one log midpoint in each
+of the first N logarithmic shells. Keep the parent count
+`nz - core_cells - N` fixed. For example, starting from `--nz 101`,
+choose `--nz 137 --core-cells 2 --bisect-log 35` to subdivide the
+central sphere and the next 35 shells. This preserves every original
+radius, including the outer 65 shells. The shell widths change abruptly
+at the join. Inspect the velocity and fluxes there. When using
+`--support-msun`, verify that each fit ends at the same physical
+radius. A new intermediate face can cross the requested mass first.
+
 For [controlled diffusion experiments](verification/continuum/gain/coupled/quarter/diffusion/README.md),
 --alpha-t sets the nonnegative coefficient for turbulent energy diffusion
 on a fresh run. The v2 default is 1. A restart retains the stored value.
@@ -437,6 +473,37 @@ is a diagnostic candidate. It does not establish equilibrium or halt a run.
 The scratch driver's feedback stop and state repairs are intentionally
 excluded. The legacy scripts/run_production.jl keeps the old absolute step
 budget and wall hours, and accepts managed resumes only.
+
+### Checkpoint size
+
+Titan writes the angular IR history, H₂ level populations and nuclear
+abundances with the standard HDF5 byte shuffle and lossless DEFLATE
+level 1. Shuffle groups the corresponding bytes of nearby Float64
+values. Level 1 prioritizes write speed. Matrices below 12,000 bytes
+stay contiguous to avoid paying several KiB per chunk index on small
+grids. Both layouts use the same reader, units and precision. No
+additional plugin or change to checkpoint cadence is needed.
+
+For example, rewriting copies of the 101-shell z19 step 1384 and
+137-shell step 438 checkpoints with this writer reduced them from
+267,426 to 208,791 bytes and from 438,162 to 319,813 bytes respectively.
+Sizes depend on the state and HDF5 library. To check a saved file,
+write to a fresh scratch path and compare the complete decoded state
+and configuration. In Julia with the matching Titan project loaded,
+
+```julia
+using Titan
+state, cfg = load_checkpoint(source)
+mktempdir() do dir
+    dest = joinpath(dir, "copy.h5")
+    save_checkpoint(dest, state, cfg)
+    @assert isequal(load_checkpoint(dest), (state, cfg))
+    @show filesize(source) filesize(dest)
+end
+```
+
+Leave published checkpoints in place. A storage layout change alters
+the file SHA-256 used by the run manifest even when every value agrees.
 
 ## Inspect runs locally
 
@@ -893,6 +960,7 @@ resuming. Avoid sharing writable runs across hosts.
 | latest.toml, ck/ | Authoritative checkpoint pointer, worker runtime and HDF5 files |
 | status.toml, summary.md, events.jsonl | Atomic status, final summary, launch history |
 | solver.csv | Accepted dt, next-step limiter, Newton iterations on accepted stages, all GMRES iterations including retries, rejection counts |
+| step_errors.csv | Largest normalized curvature at each completed TR-BDF2 error check, including discarded proposals |
 | conservation.csv | Changes in total energy, work, sources and imbalance in erg, relative imbalance normalized by the energy scale |
 | radiation_budget.csv | Coupled spectral runs only. Raw continuum radiation equation errors for each accepted step, in erg and relative to local radiation energy. |
 | radiation_midpoints.csv | Multigroup transient IR trials. Peak local energy defect for each converged, angularly admissible TR proposal, including retries. |
@@ -1014,6 +1082,26 @@ fails and changed IR, Titan retries from the original state with
 groups 2 and above. Runs without transient IR use only this latter
 proposal. Failed proposals leave the Newton state intact.
 H₂ transfer, stage acceptance and time error checks still apply.
+
+Use `--compensated-atomic-lines` to test higher precision in the IR
+and optical atomic powers. This experimental option requires the
+default six primordial groups and verified H₂ tables. It enables
+compensated exchange and thermal group correction. A fresh fixed
+cloud starts with transient IR. A branch needs the existing transient
+IR history. Resume inherits the saved choice. The solver field
+`compensated_atomic_lines` defaults to false and is omitted when false.
+
+Direct emission and absorption can nearly cancel, so the calculation
+retains the radiation occupation and their difference in two words
+before rounding each line power. The populations still use the rounded
+stage energy. After the cache lookup the fixed-population derivative
+accounts for the energy remainder. The reverse two-photon term omits
+the square of that remainder. No molecule or atomic transition is
+added to any group. A successful gas check can still hide a large
+individual radiation residual. When an ordinary Newton step leaves
+room for a correction, the solver therefore tries one further
+reduction with the same acceptance conditions. Both mandatory and
+optional attempts count toward the thermal counters.
 
 In `status.toml`, `thermal_trials_this_process` counts attempted
 corrections and `thermal_accepted_this_process` counts those applied.
@@ -1708,6 +1796,27 @@ Bisect the timestep and cap growth on the first acceptance after a
 retry. This counts toward `rejected_error` and never by itself
 triggers backward Euler fallback. At the minimum timestep the solver
 returns `radiation_floor` without advancing. Nonfinite defects fail.
+
+The `step_errors.csv` ledger records a check only after both TR-BDF2
+stages converge. `check` counts those evaluations within each attempted
+`step`. Failed stage solves, rejected radiation midpoints and backward
+Euler advances have no curvature estimate. Resume trims any rows past
+the committed checkpoint. `dt_s` is the proposal in seconds. `accepted`
+records whether `value` met the controller's `limit` in units of
+`rtol`. The first maximum in solver traversal order wins a tie.
+
+The entries `before`, `mid` and `after` are the actual stage values
+in solver units. With γ = 2 − √2, form the absolute difference of the
+two slopes over fractional step lengths γ and 1 − γ, then multiply
+by `weight` × (1 − γ) / (3 × `rtol`). For velocities `u` and `w`
+use the values directly and divide by the speed `scale` in cm/s.
+Their `k` counts faces starting at one on the inner boundary. For
+`rho`, `T`, `E`, `x` and `y`, first take the natural logarithm of
+each value plus `scale`. Here `k` counts shells from one. The
+`component` is the one-based radiation group, chemistry species or
+network nuclide respectively for `E`, `x`, `y`, and zero otherwise.
+The estimate measures curvature in these coordinates. It cannot
+establish the physical error of a particular observable.
 
 In `radiation_midpoints.csv`, `step` is the attempted step and
 `check` orders its evaluated midpoints. `dt_s` and `tr_dt` are

@@ -17,6 +17,16 @@ importlib.machinery.SourceFileLoader("titan", str(path)).exec_module(cli)
 
 
 class Supervisor(unittest.TestCase):
+    def test_comparison_forwards_optional_spectrum_path(self):
+        for tail in ([], ["--h2-tables", "molecular data", "--existing-cache"]):
+            argv = ["titan", "compare", "left", "right", *tail]
+            with patch.object(sys, "argv", argv), patch.object(cli, "julia") as launch:
+                cli.main()
+            launch.assert_called_once_with(
+                *(["--compiled-modules=existing"] if tail else []),
+                cli.ROOT / "scripts/compare.jl", Path("left"), Path("right"),
+                *([Path("molecular data")] if tail else []))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -120,13 +130,14 @@ class Supervisor(unittest.TestCase):
 
     def test_thermal_correction_requires_fixed_cloud_and_tables(self):
         out = self.root / "cloud"
-        argv = ["titan","run","z19","--correct-thermal-groups","--out",str(out)]
-        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"h2-tables"):
-            cli.main()
-        argv[2] = "abn02"
-        argv.extend(["--h2-tables",str(self.root)])
-        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"fixed"):
-            cli.main()
+        for option in ("--correct-thermal-groups", "--compensated-atomic-lines"):
+            argv = ["titan","run","z19",option,"--out",str(out)]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"h2-tables"):
+                cli.main()
+            argv[2] = "abn02"
+            argv.extend(["--h2-tables",str(self.root)])
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"fixed"):
+                cli.main()
         self.assertFalse(out.exists())
 
     def test_spectrum_requires_fresh_verified_tables(self):
@@ -178,6 +189,16 @@ class Supervisor(unittest.TestCase):
             with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"core-cells"):
                 cli.main()
         self.assertFalse((self.root/"unused").exists())
+
+    def test_log_bisection_requires_space_and_a_log_grid(self):
+        out = self.root / "unused"
+        for problem,n,spacing in (("z19",-1,"log"),("z19",6,"log"),
+                                  ("abn02",1,"log"),("eulerian",2,"sinh")):
+            argv = ["titan","run",problem,"--out",str(out),"--nz","12",
+                    "--bisect-log",str(n),"--spacing",spacing]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"bisect-log"):
+                cli.main()
+        self.assertFalse(out.exists())
 
     def test_red_density_is_a_red_inflow_choice(self):
         for problem,opts in (("z19",["--cloud-msun","20000"]),("abn02",[]),("eulerian",[])):

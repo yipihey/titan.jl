@@ -560,8 +560,13 @@ end
 """
     h2_lw_shield(N_H2, T) -> f_shield ∈ (0, 1]
 
-H₂ Lyman–Werner self-shielding factor (Wolcott-Green, Haiman & Bryan 2011, MNRAS 418, 838, eq. 10).
-- Validity range: `N_H2 ≥ 0` [cm⁻²], `10 K ≤ T ≤ 10⁴ K` (`T > 0` by construction; AD-safe).
+H₂ Lyman–Werner self-shielding factor for incident radiation
+([Wolcott-Green, Haiman & Bryan 2011](https://arxiv.org/abs/1106.3523), eq. 10).
+Supply `N_H2 ≥ 0` in cm⁻² and positive `T` in K. Titan's nominal temperature
+range is 10–10⁴ K. The function does not clamp the temperature or column.
+The paper reports factor-of-two agreement in its static slab comparison for
+500 < T < 5000 K and N_H₂ ≤ 10²⁰ cm⁻². Applying the fit to a dense core's
+locally generated thermal field is an extrapolation even within that T range.
 """
 @inline function h2_lw_shield(N_H2, T)
     pval(N_H2) <= 0.0 && return one(N_H2 + T)

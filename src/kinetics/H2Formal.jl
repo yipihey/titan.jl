@@ -108,17 +108,25 @@ end
     maxpath isa Float64 && abs(c) <= _UNIT_ROUNDING &&
     abs(α*maxpath+c) <= _UNIT_ROUNDING
 
+# The Gaussian and path length are nonnegative. For either sign of α,
+# rounded total depths are monotone between c and α*maxpath+c. If
+# both endpoints round to c, the continuum weights already apply in
+# every bin. Keep the signed line depth for the source and excess.
+@inline _continuum_profile(α,c,maxpath) = c isa Float64 && α isa Float64 &&
+    maxpath isa Float64 && isfinite(c) && α*maxpath+c == c
+
 # Only J_eff and β_eff enter the population solve. Compute the other
 # two moments with the final populations on the diagnostic pass.
 @inline function _bins!(I,D,i,lo,hi,profile,weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,
-                        ::Val{diagnostics},::Val{unit},unit_beta) where {diagnostics,unit}
+                        ::Val{diagnostics},::Val{mode},unit_beta) where {diagnostics,mode}
+    unit = mode === :unit
     J = L = beta = Je = 0.0
     @inbounds for b in lo:hi
         ϕ = profile[b]
         Δv = weights[b]
         a = α*(ϕ*ds)
         j = η*(ϕ*ds)
-        e,q,w = unit ? (1.0,1.0,0.5) : _weights(a+c)
+        e,q,w = mode === :variable ? _weights(a+c) : (ec,qc,wc)
         incident = I[b,i]
         I[b,i] = incident*e + (j+S)*q
         external = incident*q + S*w
@@ -198,8 +206,8 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
             profile[b] = abs(x) < _PROFILE_WIDTHS ? exp(-x*x)/(sqrt(π)*grid.widths[k]) : 0.0
             if profile[b] != 0
+                peak = max(peak,profile[b])
                 if !diagnostics
-                    peak = max(peak,profile[b])
                     # In the unit case q = 1 and |c*w| ≤ eps()/8, so
                     # q+c*w rounds to 1. Both opacity branches add
                     # the same term in the same order for every line.
@@ -224,10 +232,13 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             power,absorption = _wings!(I,D,i,first(active):lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             if !diagnostics && _unit_profile(α,c,maxpath)
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(true),unit_beta)
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(:unit),unit_beta)
+            elseif _continuum_profile(α,c,maxpath)
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:continuum),unit_beta)
             else
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(false),unit_beta)
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:variable),unit_beta)
             end
             power,absorption = _wings!(I,D,i,hi+1:last(active),grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.β_eff[i,k] += fraction*beta

@@ -18,8 +18,8 @@ using Titan
 using Titan.EnergyLedger: check_trbdf2_energy
 using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode, _line_snapshot,
                     combine_bdf2_old, GAMMA, B_BDF, C2
-using Titan.Residuals: build_old_stage, _resid_ws
-using Titan.MeshMotion: face_area, vanleer_face
+using Titan.Residuals: build_old_stage, _resid_ws, graded_face
+using Titan.MeshMotion: face_area
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.PrimordialNet: I_H2
 using Printf: @sprintf
@@ -43,7 +43,7 @@ function convection_stage(st,old,cfg,bc,L,dt,θ;shells=false,momentum_face=1)
     ws.dmθ == sink[:dm] && ws.D_if == sink[:D_if] && ws.xθ == sink[:h2_x] ||
         error("Residual workspace does not match the accepted stage")
     x = view(ws.xθ,I_H2,:)
-    face_x = vanleer_face(x,ws.rθ,ws.rcθ,ws.ur[j],j,st.nz)
+    face_x = graded_face(x,ws.rθ,ws.rcθ,ws.ur[j],j,st.nz)
     mass_in = -ws.dmdt[j]
     mix = ws.C_mix[j]*(x[j]-x[j-1])
     chem = ws.dmθ[1]*sink[:dxH2_dt][1]

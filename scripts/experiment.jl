@@ -40,6 +40,19 @@ function read_boundary(path)
     BoundarySpec(;kw...)
 end
 
+# --compiled-modules=existing can choose either path on successive launches.
+# Read the loader's record for this process. A cache can appear on disk
+# while this worker is running. Julia 1.10–1.12 keep this under require_lock.
+function titan_load_mode()
+    id = Base.PkgId(Titan)
+    Base.in_sysimage(id) && return "sysimage"
+    path = lock(Base.require_lock) do
+        Base.pkgorigins[id].cachepath
+    end
+    isnothing(path) && return "source"
+    Base.JLOptions().use_pkgimages == 0 ? "module_cache" : "package_image"
+end
+
 # Capture the actual numerical worker. Julia launchers and wrappers can
 # supply different optimization levels under the same version and PATH.
 function runtime_signature()
@@ -48,7 +61,7 @@ function runtime_signature()
         "threads"=>Threads.nthreads(), "blas_threads"=>BLAS.get_num_threads(),
         "blas"=>string(BLAS.get_config()), "opt_level"=>Int(opts.opt_level),
         "opt_level_min"=>Int(opts.opt_level_min), "fast_math"=>Int(opts.fast_math),
-        "can_inline"=>Int(opts.can_inline))
+        "can_inline"=>Int(opts.can_inline), "titan_load_mode"=>titan_load_mode())
 end
 
 function check_runtime(record)
@@ -227,7 +240,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
     L = check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     ck = checkpoint(dir,st,cfg)
-    for name in ("solver","diagnostics","conservation","h2_stages","radiation_budget","radiation_midpoints")
+    for name in ("solver","diagnostics","conservation","h2_stages","radiation_budget","radiation_midpoints","step_errors")
         trim_csv(joinpath(dir,name*".csv"),st.step)
     end
     # A crash may leave frames and milestone records ahead of the durable step.
@@ -296,12 +309,16 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             transfers,reuses = lines.transfers,lines.reuses
         end
         midpoint_log = NamedTuple[]
-        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap,target,st_g_out=stage,midpoint_log)
+        error_log = NamedTuple[]
+        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap,target,st_g_out=stage,midpoint_log,error_log)
         res = timing.value
         for (i,check) in enumerate(midpoint_log)
             append_row(joinpath(dir,"radiation_midpoints.csv"),(;step=prev.step+1,check=i,check...))
         end
         status["rejected_radiation"] = count(c->c.retry,midpoint_log)
+        for (i,check) in enumerate(error_log)
+            append_row(joinpath(dir,"step_errors.csv"),(;step=prev.step+1,check=i,check...))
+        end
         elapsed = timing.time
         status["step_allocated_bytes"] = timing.bytes
         status["step_gc_s"] = timing.gctime
@@ -367,11 +384,16 @@ end
 
 # Only widen the numerical representation of a fresh state or an independent
 # branch. The saved IR low word is part of the physical energy. Never clear it.
-function widen_storage(prob,exchange,density)
+function widen_storage(prob,exchange,density;atomic_lines=false)
     (;st,cfg) = prob
     Titan.State.check_ir_storage(st,cfg)
     Titan.State.check_density_storage(st,cfg)
     d = Titan.Config.config_to_dict(cfg)
+    if atomic_lines
+        exchange = true
+        d["solver"]["correct_thermal_groups"] = true
+        d["solver"]["compensated_atomic_lines"] = true
+    end
     exchange && (d["radiation"]["compensated_exchange"] = true)
     density && (d["hydro"]["compensated_density"] = true)
     settings = Titan.Config.config_from_dict(d)
@@ -397,12 +419,21 @@ function main(args)
     end
     balanced = "--balanced-isotopes" in options
     exchange = "--compensated-exchange" in options
+    atomic_lines = "--compensated-atomic-lines" in options
     density = "--compensated-density" in options
-    rings = filter(startswith("--ir-rings="),options)
-    has_rings = !isempty(rings)
-    ir_rings = has_rings ? parse(Int,split(only(rings),'=';limit=2)[2]) : 1
-    length(options)==balanced+exchange+density+has_rings || error("Unknown or repeated experiment option")
+    function count_option(prefix,default)
+        matches = filter(startswith(prefix),options)
+        isempty(matches) && return (default,false)
+        return parse(Int,split(only(matches),'=';limit=2)[2]),true
+    end
+    ir_rings,has_rings = count_option("--ir-rings=",1)
+    bisect_log,has_splits = count_option("--bisect-log=",0)
+    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits ||
+        error("Unknown or repeated experiment option")
+    exchange |= atomic_lines
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
+    has_splits && (action!="run" || bisect_log<1) &&
+        error("Logarithmic subdivision requires a fresh run and a positive count")
     (exchange || density) && !(action=="branch" || (action=="run" && source in ("eulerian","z19") &&
         mode in ("default","eulerian"))) && error("Storage changes require a new fixed cloud or branch")
     has_rings && (action!="run" || ir_rings<1) && error("IR rings require a fresh run and a positive count")
@@ -413,6 +444,7 @@ function main(args)
     isnothing(h2_spectrum) || (action=="run" && !isempty(args[13])) ||
         error("H₂ spectrum selection requires a fresh cloud and H₂ tables")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
+    atomic_lines && isempty(path) && error("Compensated atomic lines require coupled H₂ tables")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
     spacing = length(args) >= 18 ? Symbol(args[18]) : :log
@@ -455,7 +487,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,bisect_log,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
             h2_tables=tables,h2_spectrum,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
@@ -478,7 +510,7 @@ function main(args)
         prob = (;prob...,cfg=Titan.Config.config_from_dict(d))
     end
     if exchange || density
-        prob = widen_storage(prob,exchange,density)
+        prob = widen_storage(prob,exchange,density;atomic_lines)
     end
     CIAInputs.prepare(path,prob.cfg,tables)
     if action == "run" && lines !== nothing

@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compression and heating · Titan</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1100px;padding:16px;background:#0e1117;color:#e0e6ef;font:15px/1.45 system-ui}
+a{color:#7bdbc9}h1{font-size:clamp(23px,4vw,32px);margin:9px 0 3px}h2{font-size:16px;margin:0 0 8px}
+section,details{padding:14px;background:#171c25;border:1px solid #303844;border-radius:12px;margin:12px 0;min-width:0}
+p,small,#status{color:#a9b5c8}p{margin:5px 0 10px}button,select{color:inherit;font:inherit;border:1px solid #485568;background:#222b38;border-radius:6px;padding:6px;max-width:100%;min-height:38px}
+select{width:100%}button:hover,button:focus-visible{background:#304056}input{accent-color:#63cbb6;vertical-align:middle}input[type=range]{width:100%;margin:2px 0;height:28px}
+label{display:block;font-size:14px}summary{cursor:pointer}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pair{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))}
+.pair section{margin:0}canvas{display:block;width:100%;height:260px;touch-action:pan-y}
+output,td,#status{font-variant-numeric:tabular-nums}output{color:#85e8d2;font-weight:600}
+table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}td,th{text-align:right;padding:6px 2px;border-bottom:1px solid #303844;white-space:nowrap}td:first-child,th:first-child{text-align:left}th{color:#b3c1d4;font-size:12px}
+#status{font-size:13px;min-height:40px}#hashes{white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace}
+#phase td{white-space:pre-line;font-variant-numeric:tabular-nums;height:4.1em}#phase th{white-space:normal;vertical-align:bottom}
+#densityRef{min-height:3em;font-size:13px}#phase button{margin-top:8px}
+#inside th{white-space:normal;vertical-align:bottom}#inside td{font-variant-numeric:tabular-nums}
+#inside th:first-child{width:24%}#inside td:last-child{font-size:.94em}
+#cells .start td{border-top:2px solid #475064}
+#cellNote{min-height:4.4em;font-size:14px}#inside select{width:auto}
+#range .row select{width:auto}#range th{white-space:normal;vertical-align:bottom}
+#rangeNote{min-height:4.4em;font-size:14px}
+#motion th{white-space:normal;vertical-align:bottom}
+#motion input{background:#0e1117;color:inherit;border:1px solid #485568;border-radius:5px;padding:6px;width:9em;font:inherit}
+#motion p{font-size:14px}
+main[data-study="front"] #status{min-height:3.1em}
+main[data-study="front"] #units{display:block;min-height:3em}
+@media(max-width:550px){body{padding:10px}section,details{padding:10px}table{font-size:12px}canvas{height:224px}}
+</style>
+<main>
+<a href="./?run=run69">← Run 69</a>
+<h1>Compression and heating</h1>
+<p>Three experiments starting at step 260. The gas determines each timestep. Smaller limits resolve smaller changes in each shell.</p>
+<div id="status" role="status">Loading verified steps…</div>
+<section>
+<div class="row"><button id="play">Play</button><button id="prev" aria-label="Previous time">−</button><button id="next" aria-label="Next time">+</button>
+<label><input type="checkbox" id="follow" checked>Latest common time</label></div>
+<label>Hours from start &nbsp;<output id="time"></output><input id="clock" type="range" min="0" max="0" value="0"></label>
+<label>Mass shell &nbsp;<output id="zone"></output><input id="shell" type="range" min="1" max="100" value="21"></label>
+<div class="pair">
+<label>Profile and shell history<select id="quantity"></select></label>
+<label>Radial coordinate<select id="axis"><option value="local">Shells 12–30</option><option value="all">All shells</option><option value="mass">Enclosed mass · log₁₀ g</option><option value="r">Outer radius · log₁₀ cm</option></select></label>
+</div>
+<table><thead><tr><th>Limit</th><th>Step</th><th>Hours</th><th>Δt (s)</th><th>Value</th></tr></thead><tbody id="readout"></tbody></table>
+<small id="units"></small>
+</section>
+<div class="pair">
+<section><h2 id="radialTitle">Radial profile</h2><canvas id="profile" aria-label="Radial profiles"></canvas><small>Drag to select a shell. Radial curves use the latest sample at or before the selected time.</small></section>
+<section><h2 id="historyTitle">Shell history</h2><canvas id="history" aria-label="Selected shell histories"></canvas><small>Hours since step 260. Drag to change time. No extrapolation beyond each verified interval.</small></section>
+</div>
+<section id="motion" hidden>
+<h2 id="motionTitle">Motion at fixed enclosed mass</h2>
+<div class="row">
+<label>Through <input id="cutoff" type="number" value="80000" min="0" step="any" inputmode="decimal"> s</label>
+<button id="commonEnd">Latest common time</button>
+</div>
+<table><thead><tr><th>Grid</th><th>Min<br>m/s</th><th>Max<br>m/s</th><th>Peak at<br>s</th><th>Outward<br>samples</th></tr></thead><tbody id="extrema"></tbody></table>
+<p>Each row follows the outer face of the original shell from the first accepted step through this cutoff, independent of playback. Peak time refers to the largest signed velocity. A dash means the window is unavailable.</p>
+<button id="exportMotion" disabled>Export face histories</button>
+</section>
+<section><h2>Evolution and numerical checks</h2>
+<select id="diagnostic" aria-label="Time history quantity"></select>
+<canvas id="tracking" aria-label="Physical clock and solver histories"></canvas>
+<table><thead><tr><th>Limit</th><th>Change</th><th>Shell</th><th>Control</th><th>Value</th></tr></thead><tbody id="checks"></tbody></table>
+<small id="diagnosticNote"></small>
+</section>
+<section id="inside" hidden>
+<h2>Inside the original shell</h2>
+<div class="row"><label>Shell <select id="parentPick"></select></label>
+<button id="pairEnd" disabled>2× endpoint</button><button id="exportCells" disabled>Export cells</button></div>
+<p><small>Each grid runs from the inner to the outer cell. Mass is the share of this shell. H₂ counts hydrogen nuclei in molecules. Heat sums artificial viscosity since the start.</small></p>
+<table><thead><tr><th>Grid · cell</th><th>Mass<br>%</th><th>T<br>K</th><th>H₂<br>%</th><th>Heat<br>erg/g</th></tr></thead><tbody id="cells"></tbody></table>
+<p id="cellTimes"></p>
+<p id="cellNote"></p>
+<small id="breakdown">The breakdown uses 2× flat minus 2× T at identical times. It separates differences in cell mass shares from differences in H₂ within each cell. The two inner cells may enclose different masses.</small>
+</section>
+<section id="range" hidden>
+<h2>Gas energy across a mass range</h2>
+<div class="row">
+<label>From shell <select id="loShell"></select></label>
+<label>Through <select id="hiShell"></select></label>
+<button id="oneShell">Use selected shell</button>
+</div>
+<p id="rangeMass"></p>
+<select id="component" aria-label="Accumulated energy term"></select>
+<canvas id="rangePlot" aria-label="Mass-averaged energy changes over time"></canvas>
+<small>Hours from step 260. Each curve follows the same original mass interval. Positive terms add gas energy. Drag to inspect a time.</small>
+<table><thead><tr><th>Grid</th><th>Hours</th><th>Pressure work</th><th>Viscous heat</th><th>Gas Δe</th></tr></thead><tbody id="rangeRows"></tbody></table>
+<p><small>All values in erg/g, averaged by mass and accumulated from the start. Gas Δe includes H₂ line exchange and all six continuum groups. The residual is Δe minus the signed contributions.</small></p>
+<p id="rangeNote"></p>
+<button id="saveRange">Export range history</button>
+</section>
+<section id="phase" hidden>
+<h2>When does the gas reach the same density?</h2>
+<p id="densityRef"></p>
+<table><thead><tr><th>Grid</th><th>At time<br>ΔP (%)</th><th>Lead<br>(s)</th><th>At ρ<br>ΔP (%)</th><th>At ρ<br>Δu (km/s)</th></tr></thead><tbody id="arrivals"></tbody></table>
+<small>Each comparison covers the same original shell. Pressure is volume averaged. Density is mass divided by volume. Velocity is at the outer face. Differences are relative to <span id="referenceName">4× T</span>, with velocity shown as a signed subtraction.</small>
+<p><small>At time uses the first sample at or after the reference sample. The last three columns give both samples bracketing a rise through the reference density up to that point. A positive lead means earlier compression. A dash marks an unavailable comparison. Multiple crossings are reported separately by count.</small></p>
+<button id="exportPhase" disabled>Export density comparison</button>
+</section>
+<div class="row"><button id="export">Export selected shell</button><button id="snapshot">Export shown profiles</button><button id="refresh">Refresh</button></div>
+<details><summary>Definitions, provenance and limits</summary>
+<p>Gas shells move with fixed masses. Each run starts independently from the same 100-shell Run 69 profile with zero H⁻ and H₂⁺. The origin is fixed. The imposed outer velocity and static halo are retained. These component trials include chemistry, H₂ line transfer and six continuum groups. They omit convection and turbulence.</p>
+<p>The step limit applies to the largest of absolute log changes in pressure, temperature and density, and the sum of absolute pressure work and viscous heating divided by initial pressure times volume. It does not bound the physical solution error. The solver's equation tolerance remains 10⁻⁸. Ionization, compression and shock timing can be sensitive to both time and mesh resolution.</p>
+<p>All plotted samples passed the independent reconstruction through the displayed interval. Each table gives the actual sample at that resolution. A dash indicates missing data. Lines connect samples for readability. Time selection uses seconds rounded to Float64. Exports include the low part of the clock. A stopped feed alone cannot establish a physical endpoint.</p>
+<p>CSV uses seconds, g, cm, cm/s, K, g/cm³ and dyn/cm². Energy columns stored, compression, viscosity, line, group1–6 and error are per-step increments in erg/g. Positive terms heat the gas. The signed error is storage minus contributions. H₂ and H₂⁺ count fractions of hydrogen nuclei. Forward is the gross LW destruction increment. The luminosity L is in erg/s. Work counts accepted Newton corrections. Attempt counts include retries.</p>
+<p>SHA-256 of each input and solver contract</p><div id="hashes"></div>
+</details>
+</main>
+<script>
+"use strict"
+const $=id=>document.getElementById(id)
+const colors=["#ffc266","#75dccc","#c2a1ff","#ff8c96"]
+const study=document.querySelector("main").dataset.study||"clock",front=study==="front",mesh=front||study==="mesh"
+const route="./data/"+study+"/"
+const grids=front?["8× T","8× G","4× H₂","8× H₂"]:["1×","2× flat","2× T","4× T"]
+const counts=front?[205,209,145,205]:[100,115,115,145]
+if(mesh){
+ $("phase").hidden=false
+ $("inside").hidden=false
+ $("range").hidden=false
+ for(const id of ["parentPick","loShell","hiShell"])for(let j=1;j<=100;j++)$(id).add(new Option(j,j))
+ $("loShell").value=21;$("hiShell").value=22
+ document.title="Grid refinement · Titan"
+ document.querySelector("h1").textContent="Resolving the compression front"
+ document.querySelector("main > p").textContent="Run 69 from step 260 · Same 0.10 change limit on four grids. Select a mass on the finest grid to compare the shells containing it."
+ $("shell").max=counts.at(-1);$("shell").value=52
+ $("axis").options[0].text="Original shells 12–30"
+ $("axis").options[1].text="Original shell coordinate"
+ for(const id of ["readout","checks"])$(id).parentElement.querySelector("th").textContent=id==="readout"?"Grid · k":"Grid"
+ const note=document.createElement("p")
+ note.textContent="Each original shell from 11 to 25 is split in two or four. Flat starts with uniform density and specific gas energy within each parent. T uses limited density and temperature slopes with the same parent gas energy. Fractional shell coordinates mark the new outer faces. k is the native shell containing the selected mass. Face quantities use that shell’s outer edge. Each grid chooses its own steps. The comparisons include differences in time sampling and initial kinetic energy quadrature."
+ document.querySelector("details p").after(note)
+ if(front){
+   document.title="Inner motion · Titan"
+   document.querySelector("h1").textContent="Inner motion and H₂ reconstruction"
+   document.querySelector("main > p").textContent="Run 69 from step 260 · T uses minmod. G adds a graded inner grid. Both H₂ runs reconstruct density, temperature and neutral H₂ together. Positive velocity means outward motion."
+   note.textContent="The multiplier is the number of cells per original shell from 11 to 25. G also splits shell 9 in two and shell 10 in four. Both H₂ starts conserve each shell’s species inventories and gas energy. All runs use the same 0.10 mechanical change limit and choose independent timesteps. The shell slider follows the 8× H₂ grid. At original boundaries velocity and radius use the same outer face on every grid. Other probes select the cell containing the reference mass midpoint. Fractional coordinates mark subdivided outer faces."
+   $("shell").value=1
+   $("loShell").value=1;$("hiShell").value=10
+   $("axis").add(new Option("Original shells 1–10","inner"))
+   $("axis").value="inner"
+   $("referenceName").textContent=grids.at(-1)
+   $("motion").hidden=false
+   $("pairEnd").hidden=true
+   $("breakdown").textContent="Gas cells are listed by enclosed mass. H₂ means count hydrogen nuclei and include all children of the selected original shell."
+ }
+}
+const shellFields=[
+ ["T","Gas temperature","K"],["rho","Log₁₀ density","g/cm³",Math.log10],
+ ["pressure","Log₁₀ pressure","dyn/cm²",Math.log10],["u","Outer face velocity","km/s",x=>x/1e5],
+ ["r","Log₁₀ outer radius","cm",Math.log10],["h2","H₂ abundance","H nuclei fraction"],
+ ["mp","H₂⁺ abundance","H nuclei fraction"],["viscosity","Viscous heating","erg/g/s","rate"],
+ ["compression","Pressure work","erg/g/s","rate"],["line","H₂ line heating","erg/g/s","rate"],
+ ["group3","LW group heating","erg/g/s","rate"],["group1","IR group heating","erg/g/s","rate"],
+ ["stored","Gas energy change","erg/g/s","rate"],["forward","Direct LW destruction","H fraction/s","rate"],
+ ["viscosity","Integrated viscous heating","erg/g","sum"],["compression","Integrated pressure work","erg/g","sum"],
+ ["stored","Accumulated gas energy change","erg/g","sum"],["forward","Accumulated LW destruction","H fraction","sum"]
+]
+const traces=[
+ ["dt","Accepted timestep","s"],["change","Largest change","dimensionless"],
+ ["work","Newton corrections in accepted step","count"],["attempt","Attempts including acceptance","count"],
+ ["passes","H₂ coupling passes","count"],["mass_velocity","Speed at 3.36027 × 10²⁷ g","m/s",x=>x/100],
+ ["mass_radius","Radius at 3.36027 × 10²⁷ g","km",x=>x/1e5],["L","H₂ excess luminosity","erg/s"],
+ ["energy","Largest gas energy residual","scaled"],["group","Largest radiation residual","scaled"],
+ ["momentum","Largest momentum residual","scaled"],["closure","H₂ energy closure","relative"]]
+if(front)traces.push(
+ ["lw_largest","LW energy largest · accepted attempt","count"],
+ ["lw_alone","Only LW energy failed · accepted attempt","count"],
+ ["retry_above","Above tolerance · rejected attempts","count"],
+ ["retry_lw_alone","Only LW energy failed · rejected attempts","count"])
+let meta,series=[],times=[],selection=0,timer=null,busy=false
+const fmt=x=>x==null?"—":x===0?"0":Math.abs(x)<.001||Math.abs(x)>=1e4?x.toExponential(2):String(+x.toPrecision(4))
+function choices(node,list){list.forEach((f,i)=>node.add(new Option(f[1]+" · "+f[2],i)))}
+choices($("quantity"),shellFields)
+if(front)$("quantity").selectedIndex=shellFields.findIndex(f=>f[0]==="u")
+choices($("diagnostic"),traces)
+const components=[["stored","Gas energy change"],["compression","Pressure work"],["viscosity","Viscous heat"],
+                  ["line","H₂ line exchange"],["continuum","Continuum exchange"],["error","Gas energy residual"]]
+choices($("component"),components.map(([id,label])=>[id,label,"erg/g"]))
+async function fetchSeries(m,i,old){
+ const headers={}
+ if(old?.digest)headers["X-Titan-Prefix"]=old.bytes.byteLength+":"+old.digest
+ const res=await fetch(route+(i+1)+".bin",{headers,cache:"no-store"})
+ const count=mesh?m.zones[i]:m.zones
+ const stride=m.history.length+count*m.shell.length
+ if(!res.ok||res.headers.get("X-Titan-Layout")!==m.layout||Number(res.headers.get("X-Titan-Stride"))!==8*stride)throw Error("Profile unavailable")
+ const offset=Number(res.headers.get("X-Titan-Offset"))
+ if(offset!==0&&offset!==old?.bytes.byteLength)throw Error("Profile changed")
+ const incoming=new Uint8Array(await res.arrayBuffer())
+ if(offset&&!incoming.length)return old
+ const bytes=new Uint8Array(offset+incoming.length)
+ if(offset)bytes.set(old.bytes)
+ bytes.set(incoming,offset)
+ if(!bytes.length||bytes.length%(8*stride))throw Error("Incomplete profile")
+ const raw=new DataView(bytes.buffer)
+ // The server verified the digest of the complete prior records. Decode
+ // only the appended frames, preserving their cumulative energy history.
+ const frames=offset?old.frames.slice():[]
+ let pos=offset
+ function read(keys){
+   const row={}
+   for(const k of keys){
+     const x=raw.getFloat64(pos,true);pos+=8
+     if(!Number.isFinite(x))throw Error("Invalid numeric record")
+     row[k]=x
+   }
+   return row
+ }
+ while(pos<bytes.length){
+   const h=read(m.history)
+   if(h.step!==frames.length+1||h.time<=(frames.at(-1)?.time??0))throw Error("Invalid time order")
+   let previous=0
+   const zones=Array.from({length:count},(_,j)=>{
+     const row=read(m.shell)
+     if(!(row.mass>previous)||frames.length&&row.mass!==frames[0].zones[j].mass)throw Error("Invalid mass grid")
+     previous=row.mass
+     for(const [k,,,op] of shellFields)if(op==="sum")row[k+"Sum"]=row[k]+(frames.at(-1)?.zones[j][k+"Sum"]??0)
+     return row
+   })
+   frames.push({...h,zones})
+ }
+ const digest=crypto.subtle?Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),x=>x.toString(16).padStart(2,"0")).join(""):null
+ const parts=front?[8,8,4,8][i]:mesh?[1,2,2,4][i]:1
+ const spans=[],coordinates=[]
+ for(let k=1;k<=100;k++){
+   const count=k>=11&&k<=25?parts:front&&i===1&&k===9?2:front&&i===1&&k===10?4:1
+   spans.push({start:coordinates.length,count})
+   for(let j=1;j<=count;j++)coordinates.push(k-1+j/count)
+ }
+ if(coordinates.length!==count)throw Error("Inconsistent shell map")
+ return {bytes,digest,frames,limit:m.limits[i],label:mesh?grids[i]:m.limits[i],contract:m.contracts[i],spans,coordinates}
+}
+async function refresh(){
+ if(busy)return
+ busy=true
+ try{
+   const response=await fetch(route+"meta.json",{cache:"no-store"})
+   const m=await response.json()
+   const valid=mesh?JSON.stringify(m.zones)===JSON.stringify(counts)&&m.limits.length===grids.length&&m.limits.every(x=>x===.1):m.zones===100&&m.limits.length===3
+   if(m.layout!=="cloud-f64-v1"||!valid||m.contracts.length!==m.limits.length)throw Error("Unsupported profile")
+   const data=await Promise.all(m.limits.map((_,i)=>fetchSeries(m,i,meta?.contracts[i]===m.contracts[i]?series[i]:null)))
+   if(front)for(let k=1;k<=100;k++){
+     const masses=data.map(s=>{
+       const {start,count}=parentSpan(s,k)
+       return s.frames[0].zones[start+count-1].mass
+     })
+     // Same mass agreement required by the independent mesh audit.
+     if(masses.some(m=>Math.abs(m-masses[0])>64*Number.EPSILON*Math.max(m,masses[0])))throw Error("Inconsistent enclosed mass")
+   }
+   const last=data.map(s=>s.frames.at(-1).time)
+   meta=m;series=data
+   times=[...new Set(series.flatMap(s=>s.frames.map(h=>h.time)))].sort((x,y)=>x-y)
+   $("clock").max=times.length-1
+   $("hashes").textContent=data.map(s=>s.label+" · "+s.contract).join("\n")
+   $("status").textContent="Verified through "+last.map(x=>(x/3600).toFixed(2)).join(" / ")+" h of "+(m.target/3600).toFixed(2)+" h · "+(last.every(x=>x===m.target)?"complete interval":"checking every 45 s")
+   choose($("follow").checked?Math.min(...last):selection)
+ }catch(e){$("status").textContent="Update unavailable. "+(series.length?"Retaining last verified data. ":"")+e.message}
+ finally{busy=false}
+}
+function choose(t){
+ if(!times.length)return
+ let j=times.findIndex(v=>v>=t)
+ if(j<0)j=times.length-1
+ if(j>0&&t-times[j-1]<times[j]-t)j--
+ selection=times[j];$("clock").value=j;draw()
+}
+function snapshot(s){return selection>s.frames.at(-1).time?null:s.frames.findLast(h=>h.time<=selection)}
+function midpoint(s,j){
+ const cells=s.frames[0].zones
+ return ((cells[j-1]?.mass??0)+cells[j].mass)/2
+}
+function indexAt(s,mass){return s.frames[0].zones.findIndex(z=>z.mass>=mass)}
+function boundaryProbe(k){
+ return front&&["u","r"].includes(shellFields[$("quantity").selectedIndex][0])&&Number.isInteger(coordinate(series.at(-1),k+1))
+}
+function probeMass(k){
+ const ref=series.at(-1)
+ return boundaryProbe(k)?ref.frames[0].zones[k].mass:midpoint(ref,k)
+}
+function probe(s,k){
+ if(!mesh)return k
+ if(!boundaryProbe(k))return indexAt(s,probeMass(k))
+ const {start,count}=parentSpan(s,coordinate(series.at(-1),k+1))
+ return start+count-1
+}
+function coordinate(s,k){return s.coordinates[k-1]}
+function parentSpan(s,k){return s.spans[k-1]}
+function parentSample(s,h,k){
+ const {start,count}=parentSpan(s,k)
+ const outer=h.zones[start+count-1]
+ let mass=0,volume=0,pressure=0,temperature=0,h2=0
+ for(let j=start;j<start+count;j++){
+   const z=h.zones[j],dm=z.mass-(h.zones[j-1]?.mass??0),dv=dm/z.rho
+   mass+=dm;volume+=dv;pressure+=z.pressure*dv;temperature+=z.T*dm;h2+=z.h2*dm
+ }
+ return {step:h.step,time:h.time,time_lo:h.time_lo,mass:outer.mass,rho:mass/volume,
+         pressure:pressure/volume,T:temperature/mass,h2:h2/mass,u:outer.u}
+}
+function members(s,h,k){
+ if(!h)return []
+ const {start,count}=parentSpan(s,k)
+ const lower=j=>h.zones[j-1]?.mass??0
+ const total=h.zones[start+count-1].mass-lower(start)
+ return h.zones.slice(start,start+count).map((z,i)=>{
+   const inner=lower(start+i)
+   return {k:start+i+1,inner,weight:(z.mass-inner)/total,z}
+ })
+}
+function faceHistory(s,k,end){
+ const {start,count}=parentSpan(s,k),face=start+count
+ if(!Number.isFinite(end)||end<=0||end>s.frames.at(-1).time)return []
+ return s.frames.filter(h=>h.time<=end).map(h=>({h,face,z:h.zones[face-1]}))
+}
+function motion(k){
+ const end=$("cutoff").valueAsNumber
+ $("motionTitle").textContent="Original face "+k+" · motion at fixed mass"
+ const table=$("extrema")
+ table.replaceChildren()
+ $("exportMotion").disabled=true
+ series.forEach((s,i)=>{
+   const row=table.insertRow(),label=row.insertCell()
+   label.style.color=colors[i];label.textContent=s.label
+   const points=faceHistory(s,k,end)
+   if(!points.length){for(let j=0;j<4;j++)row.insertCell().textContent="—";return}
+   $("exportMotion").disabled=false
+   let lo=points[0],hi=lo,out=0
+   for(const point of points){
+     if(point.z.u<lo.z.u)lo=point
+     if(point.z.u>hi.z.u)hi=point
+     if(point.z.u>0)out++
+   }
+   row.insertCell().textContent=fmt(lo.z.u/100)
+   row.insertCell().textContent=fmt(hi.z.u/100)
+   row.insertCell().textContent=Math.round(hi.h.time)
+   row.insertCell().textContent=out+"/"+points.length
+ })
+}
+function molecularSplit(a,b){
+ let weights=0
+ const values=a.map(({weight:w,z},i)=>{
+   const {weight:v,z:y}=b[i]
+   weights+=(w-v)*(z.h2+y.h2)/2
+   return (w+v)*(z.h2-y.h2)/2
+ })
+ return {weights,values,total:values.reduce((s,x)=>s+x,weights)}
+}
+let cellRows=[]
+function inside(k,selected){
+ $("parentPick").value=k
+ const table=$("cells")
+ table.replaceChildren()
+ cellRows=[]
+ const groups=series.map((s,i)=>members(s,selected[i],k))
+ const compact=x=>x===0?"0":x<.01||x>=1e4?x.toExponential(1):String(+x.toPrecision(3))
+ series.forEach((s,i)=>{
+   const h=selected[i]
+   const {count}=parentSpan(s,k)
+   for(let j=0;j<count;j++){
+     const row=table.insertRow(),label=row.insertCell()
+     if(!j)row.className="start"
+     label.style.color=colors[i]
+     const c=groups[i][j]
+     label.textContent=s.label+(c?" · "+c.k:"")
+     if(!c){for(let n=0;n<4;n++)row.insertCell().textContent="—";continue}
+     const {weight,z}=c
+     row.insertCell().textContent=compact(weight*100)
+     row.insertCell().textContent=Math.round(z.T)
+     const molecular=row.insertCell()
+     molecular.textContent=compact(z.h2*100)
+     molecular.style.background="linear-gradient(to right,"+colors[i]+"2b "+(100*z.h2)+"%,transparent 0)"
+     row.insertCell().textContent=compact(z.viscositySum)
+     cellRows.push([s.label,s.contract,k,h.step,h.time,h.time_lo,c.k,c.inner,z.mass,weight,
+       z.rho,z.pressure,z.T,z.h2,z.compressionSum,z.viscositySum,z.forwardSum].join(","))
+   }
+ })
+ $("cellTimes").textContent=selected.map((h,i)=>grids[i]+" "+(h?(h.time/3600).toFixed(3)+" h":"—")).join(" · ")
+ $("exportCells").disabled=!cellRows.length
+ if(front){
+   $("cellNote").textContent="Mass-weighted H₂ · "+series.map((s,i)=>{
+     const h=selected[i]
+     return s.label+" "+(h?fmt(100*parentSample(s,h,k).h2)+"%":"—")
+   }).join(" · ")
+   return
+ }
+ $("pairEnd").disabled=!series.slice(1,3).every(s=>s.frames.at(-1).time===meta.target&&s.frames.at(-1).time_lo===0)
+ const [a,b]=selected.slice(1,3)
+ let text="Select a common time for both 2× grids to compare H₂."
+ if(a&&b&&a.time===b.time&&a.time_lo===b.time_lo){
+   const {weights,values,total}=molecularSplit(groups[1],groups[2])
+   const points=x=>fmt(100*x)
+   text="H₂ difference "+points(total)+" percentage points."
+   if(values.length===2)text+=" Mass shares contribute "+points(weights)+", inner cells "+points(values[0])+" and outer cells "+points(values[1])+"."
+ }
+ $("cellNote").textContent=text
+}
+// One range per immutable series. A replaced live series gets a new
+// cache entry, and changing the range releases the previous history.
+const rangeCache=new WeakMap()
+function rangeHistory(s,lo,hi){
+ const cached=rangeCache.get(s)
+ if(cached&&cached.lo===lo&&cached.hi===hi)return cached
+ const {start}=parentSpan(s,lo),end=parentSpan(s,hi)
+ const stop=end.start+end.count,grid=s.frames[0].zones
+ const lower=j=>grid[j-1]?.mass??0
+ const inner=lower(start),outer=lower(stop)
+ const weights=grid.slice(start,stop).map((z,j)=>(z.mass-lower(j+start))/(outer-inner))
+ const sums=new Float64Array(components.length)
+ const rows=s.frames.map(h=>{
+   for(let j=0;j<weights.length;j++){
+     const z=h.zones[start+j],w=weights[j]
+     sums[0]+=w*z.stored;sums[1]+=w*z.compression;sums[2]+=w*z.viscosity
+     sums[3]+=w*z.line;sums[4]+=w*(z.group1+z.group2+z.group3+z.group4+z.group5+z.group6)
+     sums[5]+=w*z.error
+   }
+   return {step:h.step,time:h.time,time_lo:h.time_lo,values:sums.slice()}
+ })
+ const item={lo,hi,inner,outer,rows}
+ rangeCache.set(s,item)
+ return item
+}
+function ranges(){
+ return series.map(s=>rangeHistory(s,+$("loShell").value,+$("hiShell").value))
+}
+function showRange(selected){
+ const all=ranges(),{inner,outer}=all[0]
+ $("rangeMass").textContent="Enclosed mass "+fmt(inner)+" to "+fmt(outer)+" g · "+fmt(outer-inner)+" g of gas"
+ const col=$("component").selectedIndex
+ const table=$("rangeRows")
+ table.replaceChildren()
+ const current=all.map(({rows},i)=>selected[i]?rows[selected[i].step-1]:null)
+ const point=row=>[row.time/3600,row.values[col]]
+ plot("rangePlot",all.map(a=>a.rows.map(point)),current.map(a=>a&&point(a)),[0,times.at(-1)/3600])
+ current.forEach((r,i)=>{
+   const row=table.insertRow(),label=row.insertCell()
+   label.style.color=colors[i];label.textContent=grids[i]
+   const values=r?[r.time/3600,r.values[1],r.values[2],r.values[0]]:[null,null,null,null]
+   values.forEach(v=>row.insertCell().textContent=fmt(v))
+ })
+ const [a,b]=current.slice(2)
+ const [coarse,fine]=grids.slice(2)
+ let note="The "+coarse+" and "+fine+" samples need identical times for a direct comparison."
+ if(a&&b&&a.time===b.time&&a.time_lo===b.time_lo){
+   const delta=b.values[col]-a.values[col]
+   note=components[col][1]+" · "+fine+" minus "+coarse+" at the same time is "+fmt(delta)+" erg/g."
+   if(col===0&&a.values[col])note+=" Relative to the magnitude of the "+coarse+" change, "+fmt(100*delta/Math.abs(a.values[col]))+"%."
+ }
+ $("rangeNote").textContent=note
+}
+function crossing(s,k,ref){
+ let a=null,pair=[],count=0,at=null
+ for(const h of s.frames){
+   const b=parentSample(s,h,k)
+   if(a&&a.rho<ref.rho&&ref.rho<=b.rho){count++;pair=[a,b]}
+   if(b.time>=ref.time){at=b;break}
+   a=b
+ }
+ return {count,at,pair:count===1?pair:[]}
+}
+let phaseRows=[]
+function phase(k,frame){
+ const table=$("arrivals")
+ table.replaceChildren()
+ phaseRows=[]
+ const fine=series.at(-1)
+ const ref=frame&&parentSample(fine,frame,k)
+ $("densityRef").textContent=ref?"Original shell "+k+" · "+fine.label+" at "+ref.time.toFixed(1)+" s · ρ = "+ref.rho.toExponential(5)+" g/cm³":"Select a time covered by the "+fine.label+" grid."
+ $("exportPhase").disabled=!ref
+ function note(s,role,r,count){
+   const keys=["step","time","time_lo","mass","rho","pressure","T","h2","u"]
+   phaseRows.push([s.label,s.contract,k,role,count,...keys.map(key=>r?.[key]??"")].join(","))
+ }
+ if(ref)note(fine,"reference",ref,"")
+ const num=v=>v===0?"0":Math.abs(v)<.01||Math.abs(v)>=1e4?v.toExponential(1):String(+v.toPrecision(3))
+ const dp=b=>100*(b.pressure-ref.pressure)/ref.pressure
+ series.slice(0,-1).forEach((s,i)=>{
+   const row=table.insertRow(),first=row.insertCell()
+   first.style.color=colors[i];first.textContent=s.label
+   const {at,count,pair}=ref?crossing(s,k,ref):{at:null,count:0,pair:[]}
+   if(ref){
+     note(s,"at_time",at,count)
+     pair.forEach((r,j)=>note(s,j?"upper":"lower",r,count))
+   }
+   row.insertCell().textContent=at?num(dp(at)):"—"
+   for(const calc of [b=>ref.time-b.time,dp,b=>(b.u-ref.u)/1e5]){
+     row.insertCell().textContent=pair.length?pair.map(b=>num(calc(b))).join("\n"):count>1?count+" rises":"—"
+   }
+ })
+}
+function value(row,field,h){
+ if(!row)return null
+ const [k,,,op]=field
+ if(op==="rate")return row[k]/h.dt
+ if(op==="sum")return row[k+"Sum"]
+ return op?op(row[k]):row[k]
+}
+function plot(id,lines,marker,domain){
+ const el=$(id),w=el.clientWidth,h=el.clientHeight,ratio=window.devicePixelRatio||1
+ el.width=Math.round(w*ratio);el.height=Math.round(h*ratio)
+ const g=el.getContext("2d")
+ g.scale(ratio,ratio)
+ const l=68,b=h-28,r=w-12,t=13,points=lines.flat()
+ const xs=points.map(p=>p[0]),ys=points.map(p=>p[1])
+ let [xmin,xmax]=domain||[Math.min(...xs),Math.max(...xs)]
+ let ymin=Math.min(...ys),ymax=Math.max(...ys)
+ if(!points.length)return
+ if(ymax===ymin){const d=Math.abs(ymin)*.1||1;ymin-=d;ymax+=d}
+ const X=x=>l+(r-l)*(x-xmin)/(xmax-xmin),Y=y=>b-(b-t)*(y-ymin)/(ymax-ymin)
+ g.font="11px ui-monospace,monospace";g.fillStyle="#b2bfce";g.lineWidth=1
+ for(let i=0;i<=4;i++){
+   const y=b-(b-t)*i/4
+   g.strokeStyle="#2c3543";g.beginPath();g.moveTo(l,y);g.lineTo(r,y);g.stroke()
+   g.textAlign="right";g.fillText(fmt(ymin+(ymax-ymin)*i/4),l-6,y+4)
+   g.textAlign=i===0?"left":i===4?"right":"center"
+   g.fillText(fmt(xmin+(xmax-xmin)*i/4),l+(r-l)*i/4,b+18)
+ }
+ lines.forEach((line,i)=>{
+   g.strokeStyle=g.fillStyle=colors[i];g.lineWidth=1.7;g.beginPath()
+   for(const [x,y] of line)g.lineTo(X(x),Y(y))
+   g.stroke()
+   const p=marker[i]
+   if(p&&p[0]>=xmin&&p[0]<=xmax){
+     g.beginPath();g.arc(X(p[0]),Y(p[1]),3.6,0,Math.PI*2);g.fill()
+   }
+ })
+ if(id!=="profile"){
+   g.strokeStyle="#b8c4d9";g.lineWidth=1;g.beginPath();g.moveTo(X(selection/3600),t);g.lineTo(X(selection/3600),b);g.stroke()
+ }
+ el.pick=px=>{
+   const x=xmin+(xmax-xmin)*Math.min(1,Math.max(0,(px-l)/(r-l)))
+   if(id==="profile"){
+     const line=lines.findLast(a=>a.length)
+     const nearest=line.reduce((a,b)=>Math.abs(b[0]-x)<Math.abs(a[0]-x)?b:a)
+     $("shell").value=nearest[2];draw()
+   }else{stop();$("follow").checked=false;choose(x*3600)}
+ }
+}
+function draw(){
+ if(!series.length)return
+ const k=Number($("shell").value)-1,field=shellFields[$("quantity").selectedIndex],trace=traces[$("diagnostic").selectedIndex]
+ const selected=series.map(snapshot),axis=$("axis").value
+ const indices=series.map(s=>probe(s,k))
+ if(mesh){
+   const parent=Math.ceil(coordinate(series.at(-1),k+1))
+   if(front)motion(parent)
+   phase(parent,selected.at(-1))
+   inside(parent,selected)
+   showRange(selected)
+ }
+ $("zone").textContent=(k+1)+" / "+$("shell").max+(mesh?" · "+probeMass(k).toExponential(5)+" g":"")
+ $("time").textContent=(selection/3600).toFixed(4)
+ $("units").textContent=field[1]+" · "+field[2]+(front?(boundaryProbe(k)?" · matched outer face":" · mass midpoint"):"")
+ $("historyTitle").textContent=(mesh?"Fine shell ":"Shell ")+(k+1)+" · "+field[1]+" · "+field[2]
+ $("diagnosticNote").textContent=trace[1]+" · "+trace[2]+". The control column identifies the largest change on the accepted step."
+ if(front&&/^(lw_|retry_)/.test(trace[0])){
+   $("diagnosticNote").textContent+=" Counts cover all coupling passes. Only LW means all other equations and force balance met 10⁻⁸. Rejections are grouped with the next accepted step and include any final failing observation."
+ }
+ const radial=selected.map((h,i)=>h?h.zones.map((z,j)=>[
+   axis==="mass"||axis==="r"?Math.log10(z[axis]):coordinate(series[i],j+1),value(z,field,h),
+   mesh?indexAt(series.at(-1),midpoint(series[i],j))+1:j+1,j
+ ]).filter(p=>axis==="inner"?p[0]<=10:axis!=="local"||(p[0]>11&&p[0]<=30)):[])
+ plot("profile",radial,radial.map((line,i)=>line.find(p=>p[3]===indices[i])))
+ for(const id of ["history","tracking"]){
+   const point=(h,i)=>[h.time/3600,id==="history"?value(h.zones[indices[i]],field,h):value(h,trace,h)]
+   plot(id,series.map((s,i)=>s.frames.map(h=>point(h,i))),selected.map((h,i)=>h&&point(h,i)),[0,times.at(-1)/3600])
+ }
+ for(const id of ["readout","checks"]){
+   const tbody=$(id);tbody.replaceChildren()
+   series.forEach((s,i)=>{
+     const h=selected[i],row=tbody.insertRow(),cell=row.insertCell()
+     cell.textContent=s.label+(mesh&&id==="readout"?" · "+(indices[i]+1):"");cell.style.color=colors[i]
+     const entries=!h?Array(4).fill("—"):id==="readout"?
+       [h.step,(h.time/3600).toFixed(3),fmt(h.dt),fmt(value(h.zones[indices[i]],field,h))]:
+       [fmt(h.change),h.zone,meta.criteria[h.criterion],fmt(value(h,trace,h))]
+     entries.forEach(x=>row.insertCell().textContent=x)
+   })
+ }
+}
+function stop(){clearInterval(timer);timer=null;$("play").textContent="Play"}
+function jump(i){$("follow").checked=false;choose(times[Math.min(times.length-1,Math.max(i,0))])}
+$("prev").onclick=()=>{stop();jump(+$("clock").value-1)}
+$("next").onclick=()=>{stop();jump(+$("clock").value+1)}
+$("clock").oninput=()=>{stop();jump(+$("clock").value)}
+$("play").onclick=()=>{
+ if(timer)return stop()
+ if(!series.length)return
+ if(selection===times.at(-1))jump(0)
+ $("play").textContent="Pause"
+ timer=setInterval(()=>{if(selection===times.at(-1))stop();else jump(+$("clock").value+1)},160)
+}
+$("follow").onchange=()=>{stop();if($("follow").checked&&series.length)choose(Math.min(...series.map(s=>s.frames.at(-1).time)))}
+$("shell").oninput=()=>{
+ if(!series.length)return
+ const x=coordinate(series.at(-1),+$("shell").value)
+ const axis=$("axis").value
+ if(axis==="local"&&(x<=11||x>30)||axis==="inner"&&x>10)$("axis").value=front&&x<=10?"inner":"all"
+ draw()
+}
+for(const id of ["quantity","axis","diagnostic","component"])$(id).onchange=draw
+for(const id of ["history","tracking","profile","rangePlot"]){
+ const canvas=$(id)
+ function pick(e){canvas.pick?.(e.clientX-canvas.getBoundingClientRect().left)}
+ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);pick(e)}
+ canvas.onpointermove=e=>{if(e.buttons||e.pointerType==="mouse")pick(e)}
+}
+function download(all){
+ if(!series.length)return
+ const lines=[[...(mesh?["grid","contract","probe_g"]:[]),"limit",...meta.history,"k",...meta.shell].join(",")]
+ const selected=+$("shell").value-1
+ for(const s of series){
+  const prefix=mesh?[s.label,s.contract,probeMass(selected)]:[]
+  const j=probe(s,selected)
+  for(const h of all?[snapshot(s)]:s.frames){
+   if(!h)continue
+   for(let k=0;k<h.zones.length;k++)if(all||k===j)
+     lines.push([...prefix,s.limit,...meta.history.map(x=>x==="criterion"?meta.criteria[h[x]]:h[x]),k+1,...meta.shell.map(x=>h.zones[k][x])].join(","))
+  }
+ }
+ exportCSV(lines,all?"cloud-profiles.csv":"cloud-shell.csv")
+}
+function exportCSV(lines,name){
+ const url=URL.createObjectURL(new Blob([lines.join("\n")+"\n"],{type:"text/csv"}))
+ const a=document.createElement("a");a.href=url;a.download=name;a.click()
+ setTimeout(()=>URL.revokeObjectURL(url),1000)
+}
+$("export").onclick=()=>download(false)
+$("snapshot").onclick=()=>download(true)
+$("cutoff").oninput=draw
+$("commonEnd").onclick=()=>{
+ if(!series.length)return
+ $("cutoff").value=Math.min(...series.map(s=>s.frames.at(-1).time))
+ draw()
+}
+$("exportMotion").onclick=()=>{
+ const k=+$("parentPick").value,end=$("cutoff").valueAsNumber
+ const rows=["grid,contract,parent,face,step,time_s,time_lo_s,enclosed_g,r_cm,u_cm_s,p_in_dyn_cm2,p_out_dyn_cm2"]
+ for(const s of series)for(const {h,face,z} of faceHistory(s,k,end)){
+   rows.push([s.label,s.contract,k,face,h.step,h.time,h.time_lo,z.mass,z.r,z.u,z.pressure,h.zones[face]?.pressure??""].join(","))
+ }
+ exportCSV(rows,"cloud-faces.csv")
+}
+$("parentPick").onchange=()=>{
+ if(!series.length)return
+ const {start,count}=parentSpan(series.at(-1),+$("parentPick").value)
+ $("shell").value=start+(front?count:1)
+ $("shell").oninput()
+}
+$("pairEnd").onclick=()=>{stop();$("follow").checked=false;choose(meta.target)}
+for(const id of ["loShell","hiShell"])$(id).onchange=()=>{
+ if(+$("loShell").value>+$("hiShell").value)$(id==="loShell"?"hiShell":"loShell").value=$(id).value
+ draw()
+}
+$("oneShell").onclick=()=>{
+ $("loShell").value=$("hiShell").value=$("parentPick").value
+ draw()
+}
+$("saveRange").onclick=()=>{
+ if(!series.length)return
+ const lines=[["grid","contract","first","last","inner_g","outer_g","step","time_s","time_lo_s",...components.map(([key])=>key+"_erg_g")].join(",")]
+ ranges().forEach(({lo,hi,inner,outer,rows},i)=>{
+   for(const h of rows)lines.push([grids[i],series[i].contract,lo,hi,inner,outer,h.step,h.time,h.time_lo,...h.values].join(","))
+ })
+ exportCSV(lines,"cloud-energy.csv")
+}
+$("exportCells").onclick=()=>exportCSV(["grid,contract,parent,step,time_s,time_lo_s,k,inner_g,outer_g,mass_share,rho_g_cm3,pressure_dyn_cm2,T_K,h2_H_fraction,compression_erg_g,viscosity_erg_g,direct_lw_loss_H_fraction",...cellRows],"cloud-cells.csv")
+$("exportPhase").onclick=()=>exportCSV(["grid,contract,parent,role,rises,step,time_s,time_lo_s,enclosed_g,rho_g_cm3,pressure_dyn_cm2,T_K,h2_H_fraction,u_cm_s",...phaseRows],"cloud-density.csv")
+$("refresh").onclick=refresh
+window.addEventListener("resize",draw)
+setInterval(()=>{if(!document.hidden&&(!series.length||series.some(s=>s.frames.at(-1).time<meta.target)))refresh()},45000)
+refresh()
+</script>
+</html>

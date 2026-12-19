@@ -29,7 +29,7 @@ using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_M
 using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..State: density_tail, density_length
-using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
+using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, graded_face, upwind_face
 using ..Gravity: add_gravity_work!, binding_quadratic, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 import ..TimeRays
@@ -46,7 +46,7 @@ using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_D, I_HE3, I_HE
 using ..Neutrinos: eps_nu
 using ..HighTOpacity: high_t_kappas, stellar_z0_kappas, kappa_cond_comp, load_stellar_table, CRHO0, CRHO_TOP, CT0, CT_TOP
 using ..ModelAtom: solve_cr_triplet, solve_cr_triplet_summary, solve_cr_triplet_thermo,
-                   CR_SUMMARY_NSH, CR_SUMMARY_MAXG, CR_TRIPLET_SUM_LEN,
+                   CR_SUMMARY_NSH, CR_SUMMARY_MAXG, CR_TRIPLET_SUM_LEN, COMPENSATED_LINE_GROUPS,
                    CRAtomSummary, CRTripletSummary, _alloc_cr_sum_buf,
                    CRAtomResult, CRTripletResult, CRTripletThermo
 using ..H2Levels: h2_emission_analytic, ir_balance
@@ -112,6 +112,16 @@ and free-surface radius rows instead impose momentum balance.
         return true
     end
     return cfg.mesh.mode == :eulerian && (j == 1 || !cfg.hydro.hydrostatic)
+end
+
+# Velocity constraints are independent of grid motion, e.g. flow through
+# an Eulerian face. A free surface solves the momentum equation instead.
+@inline inner_velocity(cfg::TitanConfig, bc::BoundarySpec) =
+    (cfg.mesh.regular_centre || bc.inner_kind == :wall) ? 0.0 : bc.u_inner
+
+@inline function outer_velocity(bc::BoundarySpec)
+    bc.outer_kind in (:free, :constant_p) && return nothing
+    return bc.outer_kind == :inflow ? bc.u_outer : 0.0
 end
 
 """Equation index layout within each block `b ∈ 1 .. nz + 1`."""
@@ -319,7 +329,8 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                                          dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
                                          nc = nc, α3_H = α3_H, α3_He = α3_He,
                                          dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
-                                         need_opac, track_line_slope=cfg.solver.correct_thermal_groups)::CRTripletSummary{S_out}
+                                         need_opac, track_line_slope=cfg.solver.correct_thermal_groups,
+                                         compensated_lines=cfg.solver.compensated_atomic_lines)::CRTripletSummary{S_out}
             else
                 solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
                                  E_cr, ng_cr, edges_cr;
@@ -353,7 +364,8 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                                          dr = dr_cr, N_col_H = N_col_H, N_col_He1 = N_col_He1, N_col_He2 = N_col_He2,
                                          nc = nc, α3_H = α3_H, α3_He = α3_He,
                                          dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2,
-                                         need_opac, track_line_slope=cfg.solver.correct_thermal_groups)::CRTripletSummary{S_out}
+                                         need_opac, track_line_slope=cfg.solver.correct_thermal_groups,
+                                         compensated_lines=cfg.solver.compensated_atomic_lines)::CRTripletSummary{S_out}
             else
                 solve_cr_triplet(Tgas, ne_c, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp,
                                  E_cr, ng_cr, edges_cr;

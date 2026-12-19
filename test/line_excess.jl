@@ -57,11 +57,42 @@ end
                 0.2,1.,1.,0.5,1.,0.,0.,diagnostic,shortcut,foldl(+,profile .* weights))
             (I,moments)
         end
-        @test isequal(result(Val(false)),result(Val(true)))
-        fast = result(Val(true))
-        full = result(Val(false),Val(true))
+        @test isequal(result(Val(:variable)),result(Val(:unit)))
+        fast = result(Val(:unit))
+        full = result(Val(:variable),Val(true))
         @test isequal(fast[1],full[1])
         @test isequal(fast[2][3:4],full[2][3:4])
+    end
+end
+
+@testset "Continuum weights require identical rounded depths" begin
+    same = H2Lines._continuum_profile
+    # The spacings above and below a power of two differ by a factor of two.
+    for c in (1.,-1.,1/16,-1/16)
+        @test same(eps(c)/2*sign(c),c,1.)
+        @test !same(nextfloat(eps(c)/2)*sign(c),c,1.)
+        @test same(-eps(c)/4*sign(c),c,1.)
+        @test !same(-nextfloat(eps(c)/4)*sign(c),c,1.)
+    end
+    @test !same(1.,Inf,1.)
+    @test !same(0.,1.,Inf)
+    @test !same(0.,BigFloat(1),1.)
+    @test !same(1.,-1.,1.)  # cancellation at the peak
+
+    profile = [nextfloat(0.),0.01,0.125,0.5,0.25,0.15]
+    weights = [0.25,0.5,0.5,0.5,0.5,0.25]
+    for c in (-2.,-0.01,-0.,0.,floatmin(),0.01,1.,100.,1e10),
+        α in (0.,eps(c)/4,-eps(c)/4), diag in (true,false), S in (0.,3.)
+        @test same(α,c,2maximum(profile))
+        @test all(ϕ -> α*(ϕ*2.)+c == c,profile)
+        function solve(mode)
+            I = reshape([0.,1.,3.,0.5,5.,7.],:,1)
+            D = copy(I)
+            moments = H2Lines._bins!(I,D,1,1,6,profile,weights,2.,α,0.3,c,
+                S,H2Lines._weights(c)...,1.,0.,0.,Val(diag),mode,0.)
+            (I,D,moments)
+        end
+        @test isequal(solve(Val(:continuum)),solve(Val(:variable)))
     end
 end
 

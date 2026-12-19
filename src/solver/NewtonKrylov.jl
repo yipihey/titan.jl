@@ -24,7 +24,8 @@ using ..FreeEnergyEOS: EOSConvergenceError
 using ..NucNet: NS as NNUC_NS, I_P, I_D, I_HE3, I_HE4
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, unpack_species_softmax
 using ..LinearResponse: LRespCache
-using ..Residuals: fixed_radius, BoundarySpec, EqLayout, NewtonScales, OldStageData, idx_E, idx_F,
+using ..Residuals: fixed_radius, inner_velocity, outer_velocity,
+                   BoundarySpec, EqLayout, NewtonScales, OldStageData, idx_E, idx_F,
                    SIMPLEX_COMP_MIN, _clamp_simplex_pair, _resid_ws, comp_moments,
                    compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!,
                    polish_ynuc_at_trial!
@@ -173,9 +174,16 @@ include("NewtonScaling.jl")
 # increment. Krylov roundoff and especially an unconstrained Cauchy direction
 # can move these faces through coupling to the other equations. Restrict the
 # direction before measuring it or evaluating a trial. Leave a displaced
-# initial guess free to solve its radius equation. Never reset a checkpoint.
+# initial guess free to solve its radius or velocity equation. Never reset a checkpoint.
 @inline function _restrict_grid_step!(direction, st, old, cfg, bc, L)
     nb = st.nz + 1
+    if st.u[1] == inner_velocity(cfg, bc)
+        direction[L.iu] = 0.0
+    end
+    prescribed_u = outer_velocity(bc)
+    if prescribed_u !== nothing && st.u[nb] == prescribed_u
+        direction[(nb - 1) * L.neqn + L.iu] = 0.0
+    end
     @inbounds for j in 1:nb
         if fixed_radius(cfg, bc, j, nb) && st.r[j] == old.r[j]
             direction[(j - 1) * L.neqn + L.ir] = 0.0

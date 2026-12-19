@@ -32,6 +32,27 @@ end
     _continuum_exchange(w.kap_E[g,k],w.Eθ[g,k],w.emiss[g,k],w.En[g,k],old.E[g,k],θ,tail)
 end
 
+# Apply after every chemistry cache lookup so a sub-spacing update of
+# the radiation energy cannot reuse stale line power. At fixed populations
+# this is exact for single photons. The quadratic reverse rate omits only
+# the square of the fractional energy remainder for positive energy.
+@inline function _atomic_remainder(E,lo,prior,prior_lo,mean,θ)
+    W = Base.TwicePrecision{Float64}
+    current = W(E,lo)
+    stage = θ==1 ? current : θ*current+(1-θ)*W(prior,prior_lo)
+    Float64(stage-mean)
+end
+
+function _correct_atomic_lines!(w,old,θ)
+    # Use the same groups as the compensated atomic products.
+    for k in axes(w.En,2), g in COMPENSATED_LINE_GROUPS
+        tail = _atomic_remainder(value(w.En[g,k]),w.E_lo[g,k],old.E[g,k],
+                                 old.ir.energy_lo[g,k],value(w.Eθ[g,k]),θ)
+        w.Λ_line[g,k] += w.cr_trips[k].line_slope[g]*tail
+    end
+    nothing
+end
+
 # Radiation force work in the energy row, shared with the formal solver.
 @inline function _force_work(wk,k,nz,dm,u,χ,F,g,bc)
     if k > 1
@@ -586,9 +607,9 @@ end
             dmdt[j]   = zero(T)
             e_face[j] = zero(T)
         else
-            rho_f     = vanleer_face(dθ, rθ, rcθ, ur[j], j, nz)
+            rho_f     = graded_face(dθ, rθ, rcθ, ur[j], j, nz)
             dmdt[j]   = Aθ[j] * ur[j] * rho_f
-            e_face[j] = vanleer_face(eθ, rθ, rcθ, ur[j], j, nz)
+            e_face[j] = graded_face(eθ, rθ, rcθ, ur[j], j, nz)
         end
     end
     if bc.outer_kind == :inflow
@@ -723,6 +744,7 @@ end
             _sink!(diag_out,key,data)
         end
     end
+    cfg.solver.compensated_atomic_lines && _correct_atomic_lines!(rws,old,θ)
     line_loss = if old.lines !== nothing
         lchem && lrad && sph && cfg.microphysics.kinetics === :primordial_coupled ||
             throw(ArgumentError("H₂ line field requires coupled spherical radiation chemistry"))
@@ -1005,13 +1027,7 @@ end
     forces = diag_out === nothing ? nothing : (
         gravity=fill(NaN,nz), pressure=fill(NaN,nz), radiation=fill(NaN,nz),
         viscosity=fill(NaN,nz), advection=fill(NaN,nz), net=fill(NaN,nz))
-    @inbounds begin
-        if bc.inner_kind == :wall || cfg.mesh.regular_centre
-            R[L.iu] = un[1]
-        else
-            R[L.iu] = un[1] - bc.u_inner
-        end
-    end
+    @inbounds R[L.iu] = un[1] - inner_velocity(cfg, bc)
     @inbounds for j in 2:nz
         off  = (j - 1) * neqn
         Mj_n = 0.5 * (dmn[j - 1] + dmn[j])
@@ -1073,11 +1089,10 @@ end
     forces === nothing || (diag_out[:momentum] = forces)
     @inbounds begin
         off_b = (nb - 1) * neqn
-        if bc.outer_kind == :wall
-            R[off_b + L.iu] = un[nb]
-        elseif bc.outer_kind == :inflow
-            R[off_b + L.iu] = un[nb] - bc.u_outer
-        elseif bc.outer_kind in (:free, :constant_p)
+        prescribed_u = outer_velocity(bc)
+        if prescribed_u !== nothing
+            R[off_b + L.iu] = un[nb] - prescribed_u
+        else
             Mb_n = 0.5 * dmn[nz]
             Mb_o = 0.5 * old.dm[nz]
             Mb_θ = 0.5 * dmθ[nz]
@@ -1106,8 +1121,6 @@ end
             else
                 R[off_b + L.iu] = w_b
             end
-        else
-            R[off_b + L.iu] = un[nb]
         end
     end
 
@@ -1345,7 +1358,10 @@ end
             xf_row[1] = xs_row[1]
             fm_row[1] = zero(T)
             @inbounds for j in 2:nz
-                xf_row[j] = cfg.mesh.mode == :lagrangian ? zero(T) : vanleer_face(xs_row, rθ, rcθ, ur[j], j, nz)
+                # The inward donor on a graded cloud grid can be wider than
+                # its neighbour. Keep each transported fraction between the
+                # two cell means even when one is almost fully molecular.
+                xf_row[j] = cfg.mesh.mode == :lagrangian ? zero(T) : graded_face(xs_row, rθ, rcθ, ur[j], j, nz)
                 fm_row[j] = ltdc ? (-C_mix[j] * (xs_row[j] - xs_row[j - 1])) : zero(T)
             end
             xf_row[nb] = (bc.outer_kind == :inflow && value(ur[nb]) < 0.0 && bc.x_outer !== nothing && s <= length(bc.x_outer)) ?
@@ -1384,7 +1400,7 @@ end
             fm_row[1] = zero(T)
             @inbounds for j in 2:nz
                 Yf_row[j] = joint ? R[(j-1)*neqn+iy] :
-                    cfg.mesh.mode == :lagrangian ? zero(T) : vanleer_face(Ys_row, rθ, rcθ, ur[j], j, nz)
+                    cfg.mesh.mode == :lagrangian ? zero(T) : graded_face(Ys_row, rθ, rcθ, ur[j], j, nz)
                 fm_row[j] = ltdc ? (-C_mix[j] * (Ys_row[j] - Ys_row[j - 1])) : zero(T)
             end
             Yf_row[nb] = (bc.outer_kind == :inflow && value(ur[nb]) < 0.0 && bc.Y_outer !== nothing && i <= length(bc.Y_outer)) ?

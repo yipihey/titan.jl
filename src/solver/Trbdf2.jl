@@ -237,6 +237,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        underflow_guard::Float64 = 1e-250,
                        st_g_out::Union{Nothing,SimState} = nothing,
                        midpoint_log = nothing,
+                       error_log = nothing,
                        lines::Union{Nothing,H2Coupling} = nothing)
     evolve_composition || throw(ArgumentError("Composition is evolved implicitly according to the configured network"))
     check_h2_mode(st, cfg, lines)
@@ -335,7 +336,12 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         end
 
                         if res2.converged
-                            err = estimate_error(st_n, st_g, st, cfg; dt = dt)
+                            peak = error_peak(st_n,st_g,st,cfg;dt)
+                            err = peak.value
+                            if error_log !== nothing
+                                push!(error_log,(;dt_s=dt,rtol=cfg.solver.dterr_rtol,
+                                      limit=TRBDF2_ACCEPT_LIMIT,accepted=err<=TRBDF2_ACCEPT_LIMIT,peak...))
+                            end
                             if err <= TRBDF2_ACCEPT_LIMIT
                                 st_g_out !== nothing && copyto!(st_g_out, st_g)
                                 _commit_step!(st,dt,clock)

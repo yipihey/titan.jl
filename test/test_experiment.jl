@@ -3,6 +3,16 @@ using Titan, Test, TOML
 include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
 using .Experiment
 
+@testset "Record the active Titan load mode on exact resumes" begin
+    runtime = Experiment.runtime_signature()
+    mode = runtime["titan_load_mode"]
+    @test mode in ("source","package_image","module_cache","sysimage")
+    record = Dict("runtime"=>runtime)
+    @test isnothing(Experiment.check_runtime(record))
+    runtime["titan_load_mode"] = mode == "source" ? "package_image" : "source"
+    @test_throws "titan_load_mode" Experiment.check_runtime(record)
+end
+
 @testset "Widen storage only on explicit, independent experiments" begin
     base = Titan.ABN02.production(:eulerian;nz=12)
     @test_throws ArgumentError Experiment.widen_storage(base,true,false)
@@ -39,10 +49,18 @@ using .Experiment
         args = [action,"unused","-","12","-1","default","0.03","0","1e6","1","1","1e15"]
         @test_throws ErrorException Experiment.main([args;"--compensated-exchange"])
         @test_throws ErrorException Experiment.main([args;"--compensated-density"])
+        @test_throws ErrorException Experiment.main([args;"--compensated-atomic-lines"])
+        @test_throws "Logarithmic subdivision requires a fresh run" Experiment.main([args;"--bisect-log=3"])
+    end
+    args = ["run","unused","z19","12","-1","default","0.03","0","1e6","1","1","1e15"]
+    # All four options must reach their own checks regardless of order.
+    opts = ["--bisect-log=3","--ir-rings=2","--compensated-atomic-lines","--compensated-density"]
+    for order in (opts,reverse(opts))
+        @test_throws "Compensated atomic lines require coupled H₂ tables" Experiment.main([args;order])
     end
 end
 
-@testset "Exact managed continuation ($spacing, balanced=$balanced)" for (spacing,balanced) in (("log",false),("sinh",false),("log",true))
+@testset "Exact managed continuation ($spacing, balanced=$balanced, split=$split_log)" for (spacing,balanced,split_log) in (("log",false,0),("sinh",false,0),("log",true,0),("log",false,3))
     mktempdir() do tmp
         function start(name,n)
             dir = joinpath(tmp,name)
@@ -50,6 +68,7 @@ end
             args = ["run",dir,"eulerian","12","0.02","default","0.03",string(n),"1e6","1","1","1e15"]
             spacing == "sinh" && append!(args,["","","false","","1",spacing])
             balanced && push!(args,"--balanced-isotopes")
+            split_log>0 && push!(args,"--bisect-log=$split_log")
             Experiment.main(args)
             dir
         end
@@ -63,7 +82,7 @@ end
         @test_throws ErrorException Experiment.check_runtime(meta)
         @test_throws ErrorException Experiment.check_runtime(Dict())
         # Fixed Eulerian faces must survive both stages and a fresh workspace.
-        grid = Titan.ABN02.production(:eulerian;nz=12,spacing=Symbol(spacing)).st.r
+        grid = Titan.ABN02.production(:eulerian;nz=12,spacing=Symbol(spacing),bisect_log=split_log).st.r
         @test iszero(first(grid))
         @test isequal(Experiment.restore(split_dir).st.r,grid)
         @test isequal(Experiment.restore(cont).st.r,grid)
@@ -73,7 +92,13 @@ end
         end
         checks = joinpath(split_dir,"radiation_midpoints.csv")
         write(checks,"step,check\n1,1\n1,2\n2,1\n")
+        errors = joinpath(split_dir,"step_errors.csv")
+        @test isfile(errors)
+        open(errors,"a") do io
+            println(io,"2,1,stale")
+        end
         Experiment.main(["resume",split_dir,"-","100","-1","default","0.03","1","1e6","1","1","1e15"])
+        @test read(errors)==read(joinpath(cont,"step_errors.csv"))
         @test readlines(checks) == ["step,check","1,1","1,2"]
         first_row = split(readlines(joinpath(split_dir,"conservation.csv"))[2],',')
         @test abs(parse(Float64, last(first_row))) < 1e-11
@@ -100,6 +125,29 @@ using Titan.Driver: run!
 using Titan.Residuals: EqLayout
 using Titan.Trbdf2: advance_step!, TRBDF2_ACCEPT_LIMIT
 using Titan.NewtonKrylov: NKWorkspace
+@testset "Locate timestep curvature at the original stage and component" begin
+    st,cfg,_ = Titan.ABN02.production(:eulerian;nz=12)
+    locate(mid) = Titan.Trbdf2.error_peak(st,mid,st,cfg)
+    uniform = locate(st)
+    @test (uniform.family,uniform.k,uniform.value)==(:rho,1,0.)
+    for (family,field,i,change) in ((:rho,:rho,0,st.rho[3]),(:T,:T,0,st.T[3]),
+                 (:u,:u,0,1.),(:w,:w,0,1.),(:x,:x_chem,2,0.01),
+                 (:y,:Y_nuc,3,0.01),(:E,:E,2,sum(st.E[:,3])))
+        mid = copy(st)
+        array = getfield(mid,field)
+        index = iszero(i) ? (3,) : (i,3)
+        array[index...] += change
+        peak = locate(mid)
+        @test (peak.family,peak.k,peak.component)==(family,3,i)
+        @test peak.before==peak.after==getfield(st,field)[index...]
+        @test peak.mid==array[index...]
+        @test peak.value==Titan.Trbdf2.estimate_error(st,mid,st,cfg)>0
+    end
+    broken = copy(st)
+    broken.T[3] = NaN
+    @test isnan(locate(broken).value)
+end
+
 @testset "Time and error bounds hold for direct callers" begin
     st,cfg,bc = Titan.ABN02.production(:eulerian;nz=12)
     L = EqLayout(cfg)
@@ -152,8 +200,10 @@ using Titan.NewtonKrylov: NKWorkspace
     d["solver"]["dt_min"] = st.dt_next
     d["solver"]["dterr_rtol"] = eps(Float64)
     strict = Titan.Config.config_from_dict(d)
-    r = advance_step!(st,nk,strict,bc,L)
+    error_log = NamedTuple[]
+    r = advance_step!(st,nk,strict,bc,L;error_log)
     @test !r.ok && r.mode == :error_floor
+    @test !only(error_log).accepted && only(error_log).value==r.err_est
     @test isfinite(r.err_est) && r.err_est > TRBDF2_ACCEPT_LIMIT
     initial.ctrl.n_reject_err += 1
     @test isequal(st,initial)
@@ -161,8 +211,11 @@ using Titan.NewtonKrylov: NKWorkspace
 
     stage = copy(st)
     for _ in 1:2
-        step = advance_step!(st,nk,cfg,bc,L;st_g_out=stage)
+        empty!(error_log)
+        step = advance_step!(st,nk,cfg,bc,L;st_g_out=stage,error_log)
         @test step.ok && step.mode == :trbdf2
+        @test count(e->e.accepted,error_log)==1 && last(error_log).accepted
+        @test last(error_log).value==step.err_est && last(error_log).dt_s==step.dt_used
         @test isequal(stage.r,initial.r)
         @test isequal(st.r,initial.r)
     end

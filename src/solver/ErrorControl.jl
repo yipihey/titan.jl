@@ -1,16 +1,24 @@
+# Keep the first maximum in traversal order. isless also propagates a
+# nonfinite NaN as max did, so a failed evaluation cannot pass unnoticed.
+@inline function _peak(old, family, k, component, value, weight, scale, before, mid, after)
+    isless(old.value, value) || return old
+    (;family,k,component,value,weight,scale,before,mid,after)
+end
+
+"""Normalized TR-BDF2 curvature and its controlling term.
+
+Indices are one based. u and w use a face and a speed scale. All
+other terms use a shell and an additive offset in the logarithm.
+The component is zero for scalar fields.
 """
-Estimate normalized step error `err_norm` from `(y_n, y_γ, y_{n+1})` using the
-second divided difference (curvatures in ρ, T, u, E_g, x_chem, Y_nuc, w).
-Values ≤ 1 meet `dterr_rtol`.
-"""
-function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanConfig; dt::Float64 = 0.0)
+function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanConfig; dt::Float64 = 0.0)
     rtol = cfg.solver.dterr_rtol
     nz   = st_n.nz
     ng   = st_n.ngroups
     ns   = st_n.nspecies
     ny   = st_n.nnuc
     has_nuc = ny == NNUC_NS
-    emax = 0.0
+    peak = (;family=:none,k=0,component=0,value=-Inf,weight=0.,scale=0.,before=0.,mid=0.,after=0.)
     inv_g  = 1.0 / GAMMA
     inv_1g = 1.0 / (1.0 - GAMMA)
     fac    = (1.0 - GAMMA) / 3.0
@@ -132,7 +140,8 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                                (log(st_g.rho[k]) - log(st_n.rho[k])) * inv_g) / rtol
         e_T   = wc * w_ifr * fac * abs((log(st_1.T[k])   - log(st_g.T[k]))   * inv_1g -
                                        (log(st_g.T[k])   - log(st_n.T[k]))   * inv_g) / rtol
-        emax = max(emax, e_rho, e_T)
+        peak = _peak(peak,:rho,k,0,e_rho,wc,0.,st_n.rho[k],st_g.rho[k],st_1.rho[k])
+        peak = _peak(peak,:T,k,0,e_T,wc*w_ifr,0.,st_n.T[k],st_g.T[k],st_1.T[k])
         if ng > 0
             Etot_1 = 0.0
             for g in 1:ng; Etot_1 += st_1.E[g, k]; end
@@ -166,7 +175,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 lg = log(st_g.E[g, k] + efloor)
                 ln = log(st_n.E[g, k] + efloor)
                 e_E = wc * w_ifr * w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
-                emax = max(emax, e_E)
+                peak = _peak(peak,:E,k,g,e_E,wc*w_ifr*w_rad,efloor,st_n.E[g,k],st_g.E[g,k],st_1.E[g,k])
             end
         end
         if ns > 0
@@ -176,7 +185,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 lxg = log(st_g.x_chem[s, k] + xflr)
                 lxn = log(st_n.x_chem[s, k] + xflr)
                 e_x = wc * w_ifr * fac * abs((lx1 - lxg) * inv_1g - (lxg - lxn) * inv_g) / rtol
-                emax = max(emax, e_x)
+                peak = _peak(peak,:x,k,s,e_x,wc*w_ifr,xflr,st_n.x_chem[s,k],st_g.x_chem[s,k],st_1.x_chem[s,k])
             end
         end
         if cfg.microphysics.include_nucnet && has_nuc
@@ -185,7 +194,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                 lyg = log(st_g.Y_nuc[i, k] + 1.0e-2)
                 lyn = log(st_n.Y_nuc[i, k] + 1.0e-2)
                 e_y = fac * abs((ly1 - lyg) * inv_1g - (lyg - lyn) * inv_g) / rtol
-                emax = max(emax, e_y)
+                peak = _peak(peak,:y,k,i,e_y,1.,1.0e-2,st_n.Y_nuc[i,k],st_g.Y_nuc[i,k],st_1.Y_nuc[i,k])
             end
         end
     end
@@ -195,13 +204,16 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
         wc_f = min(w_core[j - 1], w_core[j]) == 1.0 ? max(w_core[j - 1], w_core[j]) : 0.5 * (w_core[j - 1] + w_core[j])
         e_u = wc_f * fac * abs((st_1.u[j] - st_g.u[j]) * inv_1g -
                                (st_g.u[j] - st_n.u[j]) * inv_g) / (rtol * usc)
-        emax = max(emax, e_u)
+        peak = _peak(peak,:u,j,0,e_u,wc_f,usc,st_n.u[j],st_g.u[j],st_1.u[j])
         if cfg.convection.enabled
             wsc = max(abs(st_1.w[j]), abs(st_g.w[j]), abs(st_n.w[j]), cs_j, cfg.convection.w_floor * cs_j, 1e-10)
             e_w = wc_f * fac * abs((st_1.w[j] - st_g.w[j]) * inv_1g -
                                    (st_g.w[j] - st_n.w[j]) * inv_g) / (rtol * wsc)
-            emax = max(emax, e_w)
+            peak = _peak(peak,:w,j,0,e_w,wc_f,wsc,st_n.w[j],st_g.w[j],st_1.w[j])
         end
     end
-    return emax
+    return peak
 end
+
+"""Maximum normalized curvature for the timestep controller."""
+estimate_error(st_n,st_g,st_1,cfg;dt=0.0) = error_peak(st_n,st_g,st_1,cfg;dt).value
