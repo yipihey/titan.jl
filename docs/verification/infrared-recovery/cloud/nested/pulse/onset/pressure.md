@@ -84,3 +84,34 @@ cmp "$w/pressure.csv" "$g/pressure.csv"
 
 To inspect all frames, include `fixed_gas` and `fixed_gas_rounding`
 in the [history example](README.md) and select the desired steps.
+
+## Independent start with revised material fluxes
+
+The new 202-shell calculation at 471c4992 also first shows positive
+drive at face 136 on step 53. Its clock is 7.718284 × 10¹² s. The
+older cloud reached step 53 at 7.720383 × 10¹² s. Both place the
+strongest convective cooling inside the fitted region in shell 143.
+Both show rising density across faces 118–147 around the probe.
+These are independent trajectories with different adaptive time grids.
+
+At this step in the [new history](profile53.csv.xz), the two shells
+at the probe have temperatures 155.4234 and 155.4808 K. The
+[pressure test](first53.csv) gives a reconstructed N of +0.00022731
+and a neutral reference at the exported index of +0.00022731 with
+the uniform offset, −0.00021965 without it. This sign disagreement
+already exists at onset. The peak convective loss in shell 143 is
+3.31 × 10⁻⁵ erg g⁻¹ s⁻¹ against 4.65 × 10⁻⁵ from H₂. The first sign
+change alone does not demonstrate that the subsequent runaway recurs.
+
+Repeat the [fine run](README.md) through at least 53. The
+[prefix hashes](prefix53.sha256) identify the locally verified
+checkpoints and ledgers. Provenance paths and performance measurements
+depend on the machine. Rebuild and compare the numerical tables with
+
+```bash
+python3 -B scripts/cloud_slice.py "$w/mesh202" 0 53 "$w/pin53"
+python3 -B test/check_nested_pulse.py "$w/mesh202" "$w/profile53.csv" --monitor 136 53
+xz -dc "$g/profile53.csv.xz" |cmp - "$w/profile53.csv"
+python3 -B test/check_pulse_drive.py "$w/pin53" "$w/first53.csv" 136 52 53
+cmp "$g/first53.csv" "$w/first53.csv"
+```
