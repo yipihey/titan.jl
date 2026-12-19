@@ -778,17 +778,29 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 ω_gmres = nk.ωg
                 has_fm_r = any(nk.floor_mask)
                 norm_mer2 = 0.0
-                norm_gm2  = 0.0
                 @inbounds for i in 1:n
-                    sj = row_jmax[i]
+                    if !(has_fm_r && nk.floor_mask[i])
+                        rm = ω_mer[i] * nk.R0[i]
+                        norm_mer2 += rm * rm
+                    end
+                end
+                norm_mer = sqrt(norm_mer2)
+                norm_gm2 = 0.0
+                @inbounds for i in 1:n
+                    sj   = row_jmax[i]
+                    ωm_i = ω_mer[i]
                     ωg_i = w_row[i] / (sj > 0.0 ? sj : 1.0)
+                    if ωg_i > ωm_i
+                        ωg_i = min(ωg_i, 100.0 * ωm_i)
+                        ri_a = abs(nk.R0[i])
+                        if ri_a > 0.0 && norm_mer > 0.0 && ωg_i * ri_a > max(ωm_i * ri_a, 2.0 * norm_mer)
+                            ωg_i = max(ωm_i, 2.0 * norm_mer / ri_a)
+                        end
+                    end
                     ω_gmres[i] = ωg_i
                     if !(has_fm_r && nk.floor_mask[i])
-                        ri = nk.R0[i]
-                        rm = ω_mer[i] * ri
-                        rg = ωg_i * ri
-                        norm_mer2 += rm * rm
-                        norm_gm2  += rg * rg
+                        rg = ωg_i * nk.R0[i]
+                        norm_gm2 += rg * rg
                     end
                 end
                 mer_abs_t = (norm_gm2 > norm_mer2 && norm_mer2 > 0.0) ? (rtol_mer * sqrt(norm_mer2)) : 0.0

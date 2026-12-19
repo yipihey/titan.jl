@@ -507,7 +507,8 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                     dJ_m  = lresp_dJ(f_dyn, v_ext, m_resp, Dir_m; ny = m_resp)
                     @inbounds for (idx_m, l) in enumerate(miss_cols)
                         for j in 1:m_resp, i in 1:m_resp
-                            Hdyn[i, j, l] = dJ_m[i, j, idx_m]
+                            v_ij = dJ_m[i, j, idx_m]
+                            Hdyn[i, j, l] = isfinite(v_ij) ? v_ij : 0.0
                         end
                         Hm_d[l] = true
                     end

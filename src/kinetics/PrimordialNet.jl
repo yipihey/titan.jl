@@ -871,53 +871,61 @@ end
 # A factor that is exactly zero (e.g. the neutral-H density when x_H+ rounds to 1: the equilibrium neutral
 # fraction is e^{-O(10²-10³)} there, below the double range) makes the term exactly 0·exp(lnc) = 0; the
 # guard only acts when exp(lnc/n) itself would overflow (|lnc/n| > 700), where the unguarded product is 0·Inf = NaN.
-@inline function _safe_log_pos(x)
-    pv = Float64(pval(x))
-    if 0.0 < pv < 1.0e-100
-        k = min(-exponent(pv), 900)
-        return log(x * ldexp(1.0, k)) - Float64(k) * log(2.0)
-    end
-    return log(x)
+@inline function _ldexp_scale(x, px::Float64)
+    e = clamp(exponent(px), -1020, 1020)
+    return x * ldexp(1.0, -e), Float64(e) * log(2.0)
 end
 
 @inline function _scx(lnc, a, b)
-    pa = pval(a); pb = pval(b); pl = pval(lnc)
+    pa = Float64(pval(a)); pb = Float64(pval(b)); pl = Float64(pval(lnc))
+    (!isfinite(pa) || !isfinite(pb) || !isfinite(pl)) && return a * b * exp(lnc)
     if pa > 0.0 && pb > 0.0
         hl = 0.5 * pl
         if abs(hl + log(pa)) < 680.0 && abs(hl + log(pb)) < 680.0 && abs(pl) < 1360.0
             h = exp(0.5 * lnc)
             return (a * h) * (b * h)
         end
-        s = lnc + _safe_log_pos(a) + _safe_log_pos(b)
-        return pval(s) < -740.0 ? zero(s) : exp(s)
+        as, la = _ldexp_scale(a, pa)
+        bs, lb = _ldexp_scale(b, pb)
+        s = lnc + (la + lb)
+        return pval(s) < -745.0 ? zero(a * b * lnc) : (as * bs) * exp(s)
     elseif pa == 0.0 && pb > 0.0
-        sb = pl + log(pb)
-        return (sb < -740.0 || sb > 700.0) ? zero(a * b * lnc) : a * exp(lnc + _safe_log_pos(b))
+        bs, lb = _ldexp_scale(b, pb)
+        sb = pl + lb
+        return (sb < -745.0 || sb > 700.0) ? zero(a * b * lnc) : (a * bs) * exp(lnc + lb)
     elseif pb == 0.0 && pa > 0.0
-        sa = pl + log(pa)
-        return (sa < -740.0 || sa > 700.0) ? zero(a * b * lnc) : b * exp(lnc + _safe_log_pos(a))
+        as, la = _ldexp_scale(a, pa)
+        sa = pl + la
+        return (sa < -745.0 || sa > 700.0) ? zero(a * b * lnc) : (b * as) * exp(lnc + la)
     end
     return zero(a * b * lnc)
 end
 @inline function _scx(lnc, a, b, c)
-    pa = pval(a); pb = pval(b); pc = pval(c); pl = pval(lnc)
+    pa = Float64(pval(a)); pb = Float64(pval(b)); pc = Float64(pval(c)); pl = Float64(pval(lnc))
+    (!isfinite(pa) || !isfinite(pb) || !isfinite(pc) || !isfinite(pl)) && return a * b * c * exp(lnc)
     if pa > 0.0 && pb > 0.0 && pc > 0.0
         tl = pl / 3.0
         if abs(tl + log(pa)) < 680.0 && abs(tl + log(pb)) < 680.0 && abs(tl + log(pc)) < 680.0 && abs(pl) < 2040.0
             h = exp(lnc / 3)
             return (a * h) * (b * h) * (c * h)
         end
-        s = lnc + _safe_log_pos(a) + _safe_log_pos(b) + _safe_log_pos(c)
-        return pval(s) < -740.0 ? zero(s) : exp(s)
+        as, la = _ldexp_scale(a, pa)
+        bs, lb = _ldexp_scale(b, pb)
+        cs, lc = _ldexp_scale(c, pc)
+        s = lnc + (la + lb + lc)
+        return pval(s) < -745.0 ? zero(a * b * c * lnc) : (as * bs * cs) * exp(s)
     elseif pa == 0.0 && pb > 0.0 && pc > 0.0
-        sbc = pl + log(pb) + log(pc)
-        return (sbc < -740.0 || sbc > 700.0) ? zero(a * b * c * lnc) : a * exp(lnc + _safe_log_pos(b) + _safe_log_pos(c))
+        bs, lb = _ldexp_scale(b, pb); cs, lc = _ldexp_scale(c, pc)
+        sbc = pl + lb + lc
+        return (sbc < -745.0 || sbc > 700.0) ? zero(a * b * c * lnc) : (a * bs * cs) * exp(lnc + (lb + lc))
     elseif pb == 0.0 && pa > 0.0 && pc > 0.0
-        sac = pl + log(pa) + log(pc)
-        return (sac < -740.0 || sac > 700.0) ? zero(a * b * c * lnc) : b * exp(lnc + _safe_log_pos(a) + _safe_log_pos(c))
+        as, la = _ldexp_scale(a, pa); cs, lc = _ldexp_scale(c, pc)
+        sac = pl + la + lc
+        return (sac < -745.0 || sac > 700.0) ? zero(a * b * c * lnc) : (b * as * cs) * exp(lnc + (la + lc))
     elseif pc == 0.0 && pa > 0.0 && pb > 0.0
-        sab = pl + log(pa) + log(pb)
-        return (sab < -740.0 || sab > 700.0) ? zero(a * b * c * lnc) : c * exp(lnc + _safe_log_pos(a) + _safe_log_pos(b))
+        as, la = _ldexp_scale(a, pa); bs, lb = _ldexp_scale(b, pb)
+        sab = pl + la + lb
+        return (sab < -745.0 || sab > 700.0) ? zero(a * b * c * lnc) : (c * as * bs) * exp(lnc + (la + lb))
     end
     return zero(a * b * c * lnc)
 end
@@ -969,11 +977,18 @@ end
     return one(S) / (one(S) + inv_r)
 end
 
-# `x·exp(lnc)` for x > 0 evaluated as exp(lnc + ln x) (overflow only if the product does).
+# `x·exp(lnc)` for x > 0 evaluated linearly in `x` via exact power-of-two `ldexp` rescaling (never calls `log(x)`,
+# so 2nd-order nested ForwardDiff at `x ~ 1e-250` has exact zero `∂²x/∂x²` without `1/x²` underflow/overflow).
 @inline function _xexp(lnc, x)
-    if pval(x) > 0.0
-        s = lnc + _safe_log_pos(x)
-        return pval(s) < -740.0 ? zero(s) : exp(s)
+    px = Float64(pval(x)); pl = Float64(pval(lnc))
+    (!isfinite(px) || !isfinite(pl)) && return x * exp(lnc)
+    if abs(pl) < 680.0
+        return px > 0.0 ? x * exp(lnc) : zero(x) * one(lnc)
+    end
+    if px > 0.0
+        xs, lsh = _ldexp_scale(x, px)
+        s = lnc + lsh
+        return pval(s) < -745.0 ? zero(s) * zero(xs) : xs * exp(s)
     end
     return zero(x) * one(lnc)
 end
@@ -1308,13 +1323,14 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     u2_he_cr   = nc_cr * (par.α_ub_He^3 * HEII_DATA[1][3])
     lnK_He1_cr = eqk.lnK_He1 + (u2_he_cr - _he1_ion_ub_shift(u2_he_cr))
     xHe_saha   = if pval(ne_pos_cr) > 0.0 && pval(xHep) > 0.0
-        s_he1 = -lnK_He1_cr + _safe_log_pos(ne_pos_cr) + _safe_log_pos(xHep)
-        if pval(s_he1) <= 0.0
-            r_he1_s = _scx(-lnK_He1_cr, ne_pos_cr, xHep)
-            r_he1_s / (one(S) + r_he1_s)
+        s_he1_f = -Float64(pval(lnK_He1_cr)) + log(Float64(pval(ne_pos_cr))) + log(Float64(pval(xHep)))
+        if s_he1_f <= 500.0
+            _ratio_to_frac(_scx(-lnK_He1_cr, ne_pos_cr, xHep))
+        elseif s_he1_f <= 745.0
+            r_sc = _scx(-lnK_He1_cr - 500.0, ne_pos_cr, xHep)
+            r_sc / (exp(-500.0) + r_sc)
         else
-            inv_r_he1 = pval(s_he1) > 740.0 ? zero(S) : exp(-s_he1)
-            one(S) / (one(S) + inv_r_he1)
+            one(S)
         end
     else
         zero(S)

@@ -597,7 +597,8 @@ _missing_cols(entry::LRespEntry, pool::Vector{Int}) =
     @inbounds for k in 1:nc
         l = cols[c0 + k - 1]
         for r in 1:m_sub, i in 1:m_resp
-            Hp[i, j0 + r - 1, l] = J2[(r - 1) * m_resp + i, k]
+            v_ij = J2[(r - 1) * m_resp + i, k]
+            Hp[i, j0 + r - 1, l] = isfinite(v_ij) ? v_ij : 0.0
         end
         for j in 1:(j0 - 1), i in 1:m_resp
             Hp[i, j, l] = Hp[i, l, j]

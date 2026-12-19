@@ -416,7 +416,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     end
                 end
 
-                if nrej_newton >= 2
+                if nrej_newton >= 4
                     copyto!(st, st_n)
                     _predict_lagrangian!(st, st_n, cfg, bc, dt)
                     res_be = _solve_stage!(lines, st, old_n, nk, cfg, bc, L, dt, 1.0;
@@ -424,7 +424,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     if res_be.converged
                         _commit_step!(st,dt,clock)
                         dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
-                        st.dt_next = clamp(min(dt, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
+                        st.dt_next = clamp(min(dt * 0.90, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                         st.ctrl.dt_prev = dt
                         st.ctrl.be_fallback_left = 0
                         st.ctrl.n_accept += 1
