@@ -941,6 +941,7 @@ resuming. Avoid sharing writable runs across hosts.
 | latest.toml, ck/ | Authoritative checkpoint pointer, worker runtime and HDF5 files |
 | status.toml, summary.md, events.jsonl | Atomic status, final summary, launch history |
 | solver.csv | Accepted dt, next-step limiter, Newton iterations on accepted stages, all GMRES iterations including retries, rejection counts |
+| step_errors.csv | Largest normalized curvature at each completed TR-BDF2 error check, including discarded proposals |
 | conservation.csv | Changes in total energy, work, sources and imbalance in erg, relative imbalance normalized by the energy scale |
 | radiation_budget.csv | Coupled spectral runs only. Raw continuum radiation equation errors for each accepted step, in erg and relative to local radiation energy. |
 | radiation_midpoints.csv | Multigroup transient IR trials. Peak local energy defect for each converged, angularly admissible TR proposal, including retries. |
@@ -1776,6 +1777,27 @@ Bisect the timestep and cap growth on the first acceptance after a
 retry. This counts toward `rejected_error` and never by itself
 triggers backward Euler fallback. At the minimum timestep the solver
 returns `radiation_floor` without advancing. Nonfinite defects fail.
+
+The `step_errors.csv` ledger records a check only after both TR-BDF2
+stages converge. `check` counts those evaluations within each attempted
+`step`. Failed stage solves, rejected radiation midpoints and backward
+Euler advances have no curvature estimate. Resume trims any rows past
+the committed checkpoint. `dt_s` is the proposal in seconds. `accepted`
+records whether `value` met the controller's `limit` in units of
+`rtol`. The first maximum in solver traversal order wins a tie.
+
+The entries `before`, `mid` and `after` are the actual stage values
+in solver units. With γ = 2 − √2, form the absolute difference of the
+two slopes over fractional step lengths γ and 1 − γ, then multiply
+by `weight` × (1 − γ) / (3 × `rtol`). For velocities `u` and `w`
+use the values directly and divide by the speed `scale` in cm/s.
+Their `k` counts faces starting at one on the inner boundary. For
+`rho`, `T`, `E`, `x` and `y`, first take the natural logarithm of
+each value plus `scale`. Here `k` counts shells from one. The
+`component` is the one-based radiation group, chemistry species or
+network nuclide respectively for `E`, `x`, `y`, and zero otherwise.
+The estimate measures curvature in these coordinates. It cannot
+establish the physical error of a particular observable.
 
 In `radiation_midpoints.csv`, `step` is the attempted step and
 `check` orders its evaluated midpoints. `dt_s` and `tr_dt` are
