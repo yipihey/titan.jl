@@ -3,7 +3,8 @@ import Titan.ModelAtom as Atoms
 function install_reader()
     path,src=pinned_method(joinpath(pkgdir(Titan),"src/hydro/Residuals.jl"),"_eval_eos_cr";
         supported=("26f064bd87bf19b58197aef4f48ccc4caef2af3ce2e23f9e12ecd9af3982ec96",
-                   "b657dd233f9b6890fea0b9f8576b88f5e435d9e64cb8f271afcfbb25dd00c66f"))
+                   "b657dd233f9b6890fea0b9f8576b88f5e435d9e64cb8f271afcfbb25dd00c66f",
+                   "31859f2fec22ec109ad00b51ce366bbbb071019ab2c350aff613350acc7646c1"))
     start="cr_out = if ng_cr <= CR_SUMMARY_MAXG"
     @assert count(start,src)==2
     output="""return (;T=Tgas,ne=ne_c,d.nH,d.nHp,d.nHe,d.nHep,d.nHepp,

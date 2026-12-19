@@ -100,6 +100,8 @@ continuum respond to the low word. Atomic line rates in this build
 use that extra precision only for groups 1 and 2. These frozen-state
 probes identify a precision issue to test in the coupled system.
 They give no basis for suppressing the band or loosening tolerances.
+The [coupled replay and independent product check](lw/README.md)
+test the extra precision in group 3 at unchanged solver tolerances.
 
 ## Reproduction
 
