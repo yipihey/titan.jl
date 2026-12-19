@@ -51,9 +51,11 @@ def history(root, actions):
         require(file_digest(root/(key+".toml")) == latest[key], "Changed "+key)
     # Check all checkpoint times and the most recent digest, plus step,
     # stage and retry ordering. Reject any trailing uncommitted CSV lines.
+    ledgers = set()
     for name, data in collect(root, stop, start=start).items():
         if name.endswith(".csv"):
             require(data == (root/name).read_bytes(), "Trailing records in "+name)
+            ledgers.add(name)
     export = root/"export"
     meta = json.loads((export/"frames.json").read_text())
     require(frame_size(meta) == (export/"frames.f32").stat().st_size, "Truncated explorer history")
@@ -62,18 +64,29 @@ def history(root, actions):
         for key in ("step","time_s","time_lo_s","dt_s","T_c","M_surface","L_nuc"):
             expected = float(row[key])
             require(values[key] == (expected if isfinite(expected) else None), "Changed explorer scalar "+key)
-    return info, latest["runtime"], [start, *ends]
+    return info, latest["runtime"], [start, *ends], ledgers
+
+
+def compare_ledgers(full, split, original, resumed):
+    """Include every validated ledger, even ones introduced after the first runs."""
+    require(original == resumed, "Different ledgers "+str(sorted(original ^ resumed)))
+    required = {"solver.csv", "conservation.csv", "diagnostics.csv", "h2_stages.csv",
+                "radiation_budget.csv", "radiation_midpoints.csv"}
+    require(required <= original, "Missing ledgers "+str(sorted(required - original)))
+    # Only solver.csv has timing and cold-cache exceptions, checked row by row below.
+    for name in sorted(original - {"solver.csv"}):
+        require(file_digest(full/name) == file_digest(split/name), "Different "+name)
 
 
 def verify(full, split):
-    a, runtime, (start, stop) = history(full, ["branch"])
-    b, other, (initial, cut, final) = history(split, ["branch","resume"])
+    a, runtime, (start, stop), original = history(full, ["branch"])
+    b, other, (initial, cut, final), resumed_ledgers = history(split, ["branch","resume"])
     require((start,stop) == (initial,final) and start < cut < stop, "Different restart interval")
     require(runtime == other, "Different Julia runtimes")
     for key in ("parent", "parent_provenance_sha256", "git", "files", "patch_sha256", "threads", "julia"):
         require(a[key] == b[key], "Different provenance "+key)
-    for name in ("config.toml","boundary.toml","Manifest.toml","changes.patch","conservation.csv",
-                 "radiation_budget.csv","radiation_midpoints.csv","diagnostics.csv","h2_stages.csv",
+    compare_ledgers(full, split, original, resumed_ledgers)
+    for name in ("config.toml","boundary.toml","Manifest.toml","changes.patch",
                  "export/frames.json","export/frames.f32","export/track.csv"):
         require(file_digest(full/name) == file_digest(split/name), "Different "+name)
     for step in range(start,stop+1):
