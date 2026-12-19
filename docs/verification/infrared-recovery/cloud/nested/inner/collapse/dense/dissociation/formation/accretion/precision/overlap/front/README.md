@@ -147,6 +147,10 @@ The sample is short and depends on machine load. The final ray sweep
 produces the luminosity differences and continuum absorption needed for
 the material solve and its closure test.
 
+The [paired line transfer comparison](bins/README.md) tests exact
+reuse of continuum weights during both sweeps and extends the
+timestep analysis to step 2186.
+
 ## Reproduce
 
 Set D to a clean checkout of `fd831f992e68da368b9c986de41b22e928c1544f`,
