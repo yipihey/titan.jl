@@ -93,7 +93,7 @@ function estimate_error(st_n::SimState, st_g::SimState, st_1::SimState, cfg::Tit
                         dm_loc = max(st_1.m[k + 1] - st_1.m[k], 0.0)
                         dr_loc = max(st_1.r[k + 1] - st_1.r[k], 0.0)
                         if dm_loc < m_cav_ref && st_1.rho[k] * dr_loc < 1.0e-1
-                            w_cav = clamp(sqrt(dm_loc / m_cav_ref), 0.05, 1.0)
+                            w_cav = clamp(sqrt(dm_loc / m_cav_ref), 1.0e-4, 1.0)
                             w_core[k] = min(w_core[k], w_cav)
                         end
                     end

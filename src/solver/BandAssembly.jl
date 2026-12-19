@@ -87,18 +87,22 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                       u_grid_prescribed, freeze_nonlocal = true, lresp_mode,
                       eos_nuc_pre = pre_loc, tdc_F_out = Fd25)
             if ltdc
-                @inbounds for cb in color:5:nb, o in -2:2
-                    kb = cb - o
-                    (1 <= kb <= nb) || continue
-                    p = partials(Fd25[kb])
-                    mx = nk.Fjmax[kb]
-                    for jc in 1:mc
-                        a = abs(p[jc]); a > mx && (mx = a)
+                @inbounds for cb in color:5:nb
+                    fix_r_cb = fixed_radius(cfg, bc, cb, nb) && (st.r[cb] == old.r[cb])
+                    for o in -2:2
+                        kb = cb - o
+                        (1 <= kb <= nb) || continue
+                        p = partials(Fd25[kb])
+                        mx = nk.Fjmax[kb]
+                        for jc in 1:mc
+                            (fix_r_cb && core_eqs[jc] == L.ir) && continue
+                            a = abs(p[jc]); a > mx && (mx = a)
+                        end
+                        if !is_hot_nuc(cb)
+                            a_p = abs(p[p_lane]); a_p > mx && (mx = a_p)
+                        end
+                        nk.Fjmax[kb] = mx
                     end
-                    if !is_hot_nuc(cb)
-                        a_p = abs(p[p_lane]); a_p > mx && (mx = a_p)
-                    end
-                    nk.Fjmax[kb] = mx
                 end
             end
             if !recorded_R0
@@ -214,15 +218,19 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                       u_grid_prescribed, freeze_nonlocal = true, lresp_mode,
                       eos_nuc_pre = pre_loc, tdc_F_out = Fd)
             if ltdc
-                @inbounds for cb in color:5:nb, o in -2:2
-                    kb = cb - o
-                    (1 <= kb <= nb) || continue
-                    p = partials(Fd[kb])
-                    mx = nk.Fjmax[kb]
-                    for jj in 1:nch
-                        a = abs(p[jj]); a > mx && (mx = a)
+                @inbounds for cb in color:5:nb
+                    fix_r_cb = fixed_radius(cfg, bc, cb, nb) && (st.r[cb] == old.r[cb])
+                    for o in -2:2
+                        kb = cb - o
+                        (1 <= kb <= nb) || continue
+                        p = partials(Fd[kb])
+                        mx = nk.Fjmax[kb]
+                        for jj in 1:nch
+                            (fix_r_cb && (j0 + jj - 1) == L.ir) && continue
+                            a = abs(p[jj]); a > mx && (mx = a)
+                        end
+                        nk.Fjmax[kb] = mx
                     end
-                    nk.Fjmax[kb] = mx
                 end
             end
             if !recorded_R0

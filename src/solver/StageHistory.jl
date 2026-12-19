@@ -152,8 +152,11 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
         Mg = 0.5 * (dm_g[j - 1] + dm_g[j])
         Ms = 0.5 * (dm_s[j - 1] + dm_s[j])
         dk = 0.5 * (_cb(Mg * st_g.u[j]^2, Mn * st_n.u[j]^2) - Ms * u_s[j]^2)
-        kstar[j - 1] -= 0.5 * dk
-        kstar[j]     -= 0.5 * dk
+        m_lo = dm_g[j - 1] + dm_n[j - 1]
+        m_hi = dm_g[j]     + dm_n[j]
+        w_lo = (m_lo + m_hi) > 0.0 ? (m_lo / (m_lo + m_hi)) : 0.5
+        kstar[j - 1] -= w_lo * dk
+        kstar[j]     -= (1.0 - w_lo) * dk
     end
     # Outer boundary node (active for :free / :constant_p moving boundaries; vanishes identically for :wall)
     let Mn_b = 0.5 * dm_n[nz], Mg_b = 0.5 * dm_g[nz], Ms_b = 0.5 * dm_s[nz]

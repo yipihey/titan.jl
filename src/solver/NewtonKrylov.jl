@@ -530,6 +530,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 has_rad = L.ng > 0
                 has_tdc = L.iw > 0 && cfg.convection.enabled
                 E0 = nk.E[3]
+                fix_r = Vector{Bool}(undef, nk.nb)
+                @inbounds for cb in 1:nk.nb
+                    fix_r[cb] = fixed_radius(cfg, bc, cb, nk.nb) && (st.r[cb] == old.r[cb])
+                end
                 f_schur = if has_rad
                     fs = ones(Float64, L.ng, nk.nb)
                     @inbounds for cb in 1:nk.nb, g in 1:L.ng
@@ -541,8 +545,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                 c2 = cb + o2
                                 (1 <= c2 <= nk.nb) || continue
                                 M2 = nk.E[o2 + 3]
+                                fix_c2 = fix_r[c2]
                                 for jc in 1:nk.neqn
-                                    jc == iF && continue
+                                    (jc == iF || (fix_c2 && jc == L.ir)) && continue
                                     a2 = abs(M2[iF, jc, cb])
                                     a2 > nF && (nF = a2)
                                 end
@@ -564,8 +569,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                 c2 = cb + o2
                                 (1 <= c2 <= nk.nb) || continue
                                 M2 = nk.E[o2 + 3]
+                                fix_c2 = fix_r[c2]
                                 for jc in 1:nk.neqn
-                                    jc == L.iw && continue
+                                    (jc == L.iw || (fix_c2 && jc == L.ir)) && continue
                                     a2 = abs(M2[L.iw, jc, cb])
                                     a2 > nW && (nW = a2)
                                 end
@@ -600,18 +606,21 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     kb_hi = min(nk.nb, nk.nb - o)
                     for kb in kb_lo:kb_hi
                         r0 = (kb - 1) * nk.neqn
+                        cb = kb + o
+                        fix_cb = fix_r[cb]
                         if kb <= st.nz
-                            cb = kb + o
                             rt_k = sc_it.rad_therm[kb]
                             wa_u = u_adv_w[cb]
                             we_u = max(wa_u, u_pdv_w[cb])
                             ww_c = has_tdc ? w_schur[cb] : 1.0
                             for j in 1:nk.neqn
+                                is_fix_ir = fix_cb && (j == L.ir)
                                 is_fcol = has_rad && (j > L.iF0) && (j <= L.iF0 + 2 * L.ng) && iseven(j - L.iF0)
                                 w_f = is_fcol ? f_schur[(j - L.iF0) >>> 1, cb] : 1.0
                                 is_ucol = (j == L.iu)
                                 is_wcol = has_tdc && (j == L.iw)
                                 for i in 1:nk.neqn
+                                    (is_fix_ir && (o != 0 || i != L.ir)) && continue
                                     a = abs(M[i, j, kb])
                                     is_rad_e = has_rad && (i > L.iE0) && (i <= L.iE0 + 2 * L.ng) && isodd(i - L.iE0)
                                     is_erow = (i == L.it) || is_rad_e
@@ -634,7 +643,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                             end
                         else
                             for j in 1:nk.neqn
-                                @simd for i in 1:nk.neqn
+                                is_fix_ir = fix_cb && (j == L.ir)
+                                for i in 1:nk.neqn
+                                    (is_fix_ir && (o != 0 || i != L.ir)) && continue
                                     a = abs(M[i, j, kb])
                                     row_jmax[r0 + i] = ifelse(a > row_jmax[r0 + i], a, row_jmax[r0 + i])
                                 end
@@ -977,7 +988,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 α_last = α
                 merit_last = merit1
                 polish_ok = (tr_ls == 1) && (dmax < 0.5 * prev_polish_dmax) &&
-                            ((dmax <= 1.0e-2 && merit0 <= polish_flr && merit1 <= 2.0 * polish_flr) ||
+                            ((dmax <= 1.0e-2 && ((merit0 <= polish_flr && merit1 <= 2.0 * polish_flr) ||
+                              (trueres <= max(0.5 * tol, 1.0e-10) && merit1 <= 2.0 * max(polish_flr, merit0) &&
+                               _final_merit(st_try, L, trace_x_weight, nk.R_try, row_mer) <= max(tol, 2.0 * trueres)))) ||
                              (dmax <= 0.25   && merit0 <= noise_flr  && merit1 <= 2.0 * noise_flr))
                 if !used_reuse && tr_ls <= 6 && !tried_ynuc_polish && (!did_pm_remap || tried_raw_alpha1) &&
                    !(isfinite(merit1) && (merit1 <= ls_thr || polish_ok || (merit0 > noise_flr && merit1 <= noise_flr) || dmax <= tol)) &&
@@ -1278,6 +1291,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 did_bleach_it   = true
                 accepted        = true
                 break
+            end
+
+            if trueres <= max(0.5 * tol, 1.0e-10) && _admissible_convection(st, L, cfg, sc_it, tol)
+                return (converged = true, niters = it, dmax = min(dmax, prev_dmax), trueres = trueres, ncauchy = ncauchy)
             end
 
             # (2) Newton backtracking exhausted on a fresh band: Cauchy steepest-descent fallback
