@@ -5,6 +5,8 @@ at two sampled checkpoints. The same change had little effect during
 protostar formation. All nine output arrays matched bit for bit on
 every paired solve. The timings measure the transfer routine alone.
 Whole timesteps also include Newton iterations and other work.
+The [restart comparison](restart/README.md) tests the optimized sweep
+in a managed branch and after a fresh process restores a checkpoint.
 
 ## When can a transition reuse its continuum weights?
 
