@@ -557,6 +557,10 @@ const PANELS = [
          ["mom_mass_term", "mass correction", true, false, "--c3"], ["mom_du_dt", "∂u/∂t", false, false, "--run-a"]] },
   { s: "struct", t: "Instantaneous |net| / |gravity|", face: true, cur: true, log: true,
     c: [["relative_momentum"]], none: "No nonzero ratios here. Probe a face for zeros or missing data." },
+  { s: "struct", t: "Mean acceleration over one step / |gravity|", face: true, cur: true, ref: 0, leg: true,
+    c: [["step_accel", "outward positive", false, false, "--run-a"],
+        ["step_accel_width", "rounding half-width", true, false, "--c6"]],
+    none: "Needs consecutive fixed-grid frames with matching clocks and nonzero gravity." },
   { s: "struct", t: "Static force imbalance / |gravity|", face: true, cur: true, ref: 0,
     c: [["static_imbalance", "outward positive"]] },
   { s: "struct", t: "Estimated gas work by shell |L| (L☉)", log: true, abs: true, leg: true, cur: true,
@@ -1273,6 +1277,27 @@ function faceSpeeds(means) {
   return {u_outer_est:speeds,u_outer_width:widths};
 }
 const speedAtFace = field => field==="u_outer" || field==="u_outer_est" || field==="u_outer_width";
+const stepAccelNotes = {
+  step_accel: "Change in outer face velocity over one accepted step divided by Δt and the mean of both endpoint gravity magnitudes. Positive outward. Uses consecutive fixed-grid frames and velocities reconstructed from Float32 shell means. Compare with step_accel_width before interpreting the sign. Endpoint forces alone can miss the motion over a step.",
+  step_accel_width: "Rounding half-width for step_accel from the two velocity estimates, assuming a stationary origin. The sign is unresolved within this width. It excludes gravity rounding, solver and grid errors."
+};
+function stepAcceleration(previous,s,f) {
+  const ok=consecutiveGrid(previous,s,f) && validAdvance(previous.s,s,s.dt_s);
+  const width=new Float64Array(f.logr_o.length).fill(NaN);
+  const rate=mapZones(f.u_outer_est,(v,i)=>{
+    if (!ok || i===width.length-1) return NaN;
+    const old=previous.f;
+    const g=(Math.abs(old.mom_gravity[i])+Math.abs(f.mom_gravity[i]))/2;
+    if (!(g>0 && finite(g))) return NaN;
+    const factor=1e5/s.dt_s/g;
+    const value=(v-old.u_outer_est[i])*factor;
+    const error=(f.u_outer_width[i]+old.u_outer_width[i])*factor;
+    if (!finite(value) || !finite(error)) return NaN;
+    width[i]=error;
+    return value;
+  });
+  return {step_accel:rate,step_accel_width:width};
+}
 for (const [key,label] of [["max_shell_u","Maximum signed shell velocity (km/s)"],
                            ["max_shell_u_zone","Zone at maximum signed shell velocity"]]) {
   siteTracks[key] = {label:[label,false], fields:["u"],
@@ -1332,6 +1357,7 @@ function profileAt(f, fields, i) {
   return finite(ratio) ? ratio : NaN;
 }
 const couplingTracks = {
+  centre_step_accel: ["Centre · step mean acceleration / |gravity|",false],
   centre_pressure_precision: ["Centre · pressure precision / |gravity|",true],
   centre_gravity_drain: ["Centre · gravity drain / compression",false],
   centre_gravity_release: ["Centre · binding release / gravity power",false],
@@ -1345,6 +1371,7 @@ const couplingNotes = { h2_transfers:transferNote, h2_reuses:transferNote,
   rejected_newton:$("retryNote").textContent, rejected_error:$("retryNote").textContent,
   newton:"Sum over the accepted attempt. Each H₂ field update can require another gas solve. See Run cost for the stage breakdown when recorded." };
 couplingNotes.centre_pressure_precision = "First interior face. " + pressurePrecisionNote;
+couplingNotes.centre_step_accel = "First interior face. " + stepAccelNotes.step_accel;
 Object.assign(couplingTracks,lineBudgetLabels);
 for (const key of Object.keys(lineBudgetLabels)) couplingNotes[key] = lineBudgetNote + " " + shellPowerNote;
 const ffNote = "The reference time √(3π / 32Gρ) uses the central gas density at the end of the step. It omits dark matter and pressure.";
@@ -2333,6 +2360,10 @@ async function loadRun(e, retry=true) {
       desc.mom_gravity?.includes("[cm s^-2] at zone outer face") &&
       !("pressure_precision" in desc) && !meta.scalars.includes("centre_pressure_precision");
     if (precision) desc.pressure_precision = pressurePrecisionNote;
+    const stepAccel = estimateSpeed && e.central_work &&
+      desc.mom_gravity?.includes("[cm s^-2] at zone outer face") &&
+      Object.keys(stepAccelNotes).every(k=>!(k in desc)) && !meta.scalars.includes("centre_step_accel");
+    if (stepAccel) Object.assign(desc,stepAccelNotes);
     const gasWork = work && estimateSpeed && Object.keys(gasWorkNotes).every(k=>!(k in desc));
     if (gasWork) Object.assign(desc,gasWorkNotes);
     const cloud = e.regular_sphere === true && desc.logr_o?.includes("[R_sun]") &&
@@ -2379,6 +2410,10 @@ async function loadRun(e, retry=true) {
         delete f["frac_"+k]; delete f["exp2_"+k];
       }
       meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+      if (stepAccel) {
+        Object.assign(f,stepAcceleration(frames.at(-1),s,f));
+        s.centre_step_accel=f.step_accel[0];
+      }
       if (checkRates) s.centre_h2_sum_ratio = channelRatio(f,0);
       if (deriveFraction) f.h2_net_fraction = mapZones(f.h2_rate_net,(_,j)=>netFraction(f,j));
       if (deriveHDShare) f.h2_hd_share = mapZones(f.h2_rate_hd,(rate,j)=>netFraction(f,j,rate));
@@ -2537,6 +2572,7 @@ async function loadRun(e, retry=true) {
     }
     if (work && frames.some(fr=>finite(fr.s.centre_gravity_drain))) derived.push(...workKeys);
     if (precision && frames.some(fr=>finite(fr.s.centre_pressure_precision))) derived.push("centre_pressure_precision");
+    if (stepAccel && frames.some(fr=>finite(fr.s.centre_step_accel))) derived.push("centre_step_accel");
     if (cloud) derived.push(...Object.keys(cloudLabels));
     if (!meta.scalars.includes("central_criterion") && frames.some(fr=>finite(fr.s.central_criterion))) derived.push("central_criterion");
     if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face","core_static_at_peak");
@@ -4214,7 +4250,9 @@ function probe() {
   const v = fr.f[k][z - 1];
   $("sample").textContent = !Number.isInteger(z) || z < 1 ? "Choose a zone from 1 to " + fr.n :
     finite(v) ? v.toPrecision(9) + (k==="u_outer_est" && finite(fr.f.u_outer_width?.[z-1]) ?
-      " ± " + fr.f.u_outer_width[z-1].toExponential(2) + " km/s" : "") : "Unavailable";
+      " ± " + fr.f.u_outer_width[z-1].toExponential(2) + " km/s" :
+      k==="step_accel" && finite(fr.f.step_accel_width?.[z-1]) ?
+        " ± " + fr.f.step_accel_width[z-1].toExponential(2) : "") : "Unavailable";
   $("definition").textContent = R.desc[k];
   const segment = solverSegment(R,fr.s.step);
   const e = segment ? {...R.source,...segment} : R.source;
@@ -4979,6 +5017,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
     ["pressure-precision","centre_pressure_precision"],
+    ["step-acceleration","centre_step_accel"],
     ["dissociation","destruction_mass"],["molecular","molecular_mass"],["h2-front","h2_front_radius"],
     ["deuterium","surface_D_mass"],["deuterium-step","surface_D_fixed"],
     ["photosphere-step","L_ph_fixed"],

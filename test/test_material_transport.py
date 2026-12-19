@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 from check_graded_clock import contraction, correction, freefall, pace, sphere
+from check_core_balance import motion
 from compare_cloud_forces import moment_weights
 from compare_cloud_states import shell_volume
 from material_transport import reconstruct, samples, steady_flux
@@ -16,6 +17,24 @@ ROOT = REPORT/"material"
 
 
 class Transport(unittest.TestCase):
+    def test_acceleration_difference(self):
+        def row(i,h,g,rate):
+            return dict(face=i,r_cm=i,u_cm_s=h*i,h_s=h,g_cm_s2=g,velocity_rate=rate)
+        # Halving the velocity gradient in two seconds at both radii.
+        a,b=row(1,-4.,2.,.5),row(2,-4.,4.,.5)
+        x,y=row(1,-2.,4.,.25),row(2,-2.,8.,.25)
+        change=motion(a,b,x,y,2.)
+        self.assertAlmostEqual(change["measured"],1/3)
+        self.assertEqual(change["measured_gap"],0.)
+        self.assertEqual(change["endpoint_gap"],0.)
+        y.update(h_s=-3.,u_cm_s=-6.,velocity_rate=0.)
+        self.assertAlmostEqual(motion(a,b,x,y,2.)["measured_gap"],1/6)
+        self.assertAlmostEqual(motion(a,b,x,y,2.)["endpoint_gap"],1/6)
+        with self.assertRaises(ValueError):
+            motion(a,b,y,x,2.)
+        with self.assertRaises(ValueError):
+            motion(a,b,x,y,0.)
+
     def test_uniform_response(self):
         # Fixed aperture and exact logarithmic midpoints on two grids.
         def grid(count):

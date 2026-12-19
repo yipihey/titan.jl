@@ -646,6 +646,15 @@ A numerical stop carries no implication for stellar death.
   a steady boundary power and the photospheric continuum luminosity
   can refer to a different radius and transport time. See the
   [five-frame replay](verification/accretion-cost/wings/power/README.md).
+- For the mean velocity change on fixed primordial cloud grids, select
+  **Centre · step mean acceleration / |gravity|** or use
+  `?run=run106&view=step-acceleration&step=166`. Probe `step_accel`
+  at any interior face. The browser differences the outer speeds recovered
+  from consecutive shell means, divides by the accepted step duration and
+  normalizes by the mean endpoint gravity magnitude. The ± value propagates
+  the rounding widths for the two speeds. A skipped frame, mismatched
+  clock or changed grid leaves a gap. The [checkpoint comparison](verification/infrared-recovery/cloud/nested/graded/dynamics/faces/README.md)
+  shows why the instantaneous central force can be misleading.
 - Click a profile or enter a zone to read the stored field and its definition.
   The momentum panel shows the outward signed RHS per dual cell mass on the
   **outer face** of each zone. The outer boundary has a separate equation and

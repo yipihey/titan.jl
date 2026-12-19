@@ -1,5 +1,9 @@
 # Where the collapse clocks separate
 
+The [face comparison](faces/README.md) tests pressure precision
+and compares the endpoint forces with the measured velocity changes
+at the centre and the change in radial spacing through 10¹¹ cm⁻³.
+
 Runs 100 and 106 reach a central n_H of 10¹⁰ cm⁻³ at different ages.
 Run 106 arrives **25,841 years earlier**. Taking the two ends of each
 saved [crossing bracket](brackets.csv) gives a range of 25,820–25,887

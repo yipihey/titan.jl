@@ -21,4 +21,6 @@ function initial_pressure(lit,root,pin,out,steps)
     verify_cloud_inputs(root,pin,steps)
 end
 
-initial_pressure(ARGS[1:4]...,parse.(Int,ARGS[5:end]))
+if abspath(PROGRAM_FILE)==@__FILE__
+    initial_pressure(ARGS[1:4]...,parse.(Int,ARGS[5:end]))
+end
