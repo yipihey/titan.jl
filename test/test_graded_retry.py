@@ -38,3 +38,12 @@ class GradedRetry(unittest.TestCase):
                         [pair[0],dict(pair[1],right="1.01")]):
             with self.assertRaises(ValueError):
                 stage_check(first,damaged)
+
+    def test_material_inventory(self):
+        first=rows(RAW/"n1/sequence.csv")[0]
+        mid,end=rows(RAW/"n1/audit.csv")[:2]
+        for edits in (dict(zone="31",low="-1e-9"),dict(low="-1e-9",free="-1e-9"),
+                      dict(fraction="1"),dict(fraction="-1e-9"),dict(hd="1.01")):
+            with self.subTest(edits=edits),self.assertRaises(ValueError):
+                stage_check(first,[dict(mid,**edits),end])
+        stage_check(first,[dict(mid,low="0",free="0",fraction="1",hd="1"),end])

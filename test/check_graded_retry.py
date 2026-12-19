@@ -39,8 +39,12 @@ def stage_check(row,group):
         v={k:float(x) for k,x in s.items() if k!="stage"}
         check(all(map(isfinite,v.values())),"Nonfinite gas stage")
         check(v["storage"]-v["adv"]-v["mix"]-v["chem"]==v["res"],"Unclosed H2 equation")
-        check(v["low"]<=v["free"] and (v["zone"]!=v["k"] or v["low"]==v["free"]),
+        check(0<=v["low"]<=v["free"] and (v["zone"]!=v["k"] or v["low"]==v["free"]),
               "Invalid neutral minimum")
+        # Free H and H bound in H2 use the same hydrogen-nucleus inventory.
+        # HD is normalized to deuterium and has its own unit interval.
+        check(0<=v["fraction"]<=1 and v["free"]<=1-v["fraction"] and 0<=v["hd"]<=1,
+              "Invalid hydrogen or deuterium inventory")
         check(0<=v["left"]<=1 and 0<=v["right"]<=1,"Invalid molecular flux")
 
 
