@@ -12,7 +12,7 @@ from compare_cloud_states import checkpoint_config, compare, read
 from compare_projection_window import save
 
 
-def radiation(trial, shell, initial):
+def radiation(trial, shell, initial, *, check_inner_hp=True):
     """Rebuild all ledger columns from both stage powers and the endpoint."""
     config,_,before = read(initial,precise=True)
     rtol = checkpoint_config(config)["solver"]["dterr_rtol"]
@@ -42,7 +42,7 @@ def radiation(trial, shell, initial):
                 values = [s[key][k] for s in (before,mid,state)]
                 require(all(0<=v<=1 for v in values),"Invalid abundance")
                 estimates[f"{side}_{species}"] = curvature(values,rtol,0.05)
-                if side=="inner" and species=="Hp":
+                if check_inner_hp and side=="inner" and species=="Hp":
                     # Test the specific Run 103 hypothesis against the solver
                     # value, allowing for different libm log implementations.
                     check_curvature(dict(family="x",weight=1,scale=0.05,rtol=rtol,

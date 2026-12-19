@@ -15,7 +15,7 @@ from compare_projection_window import records, reference_window, save, summary
 from refinement_cost import stamp
 
 
-def fluxes(initial,folder,steps,*,stage_files=False):
+def fluxes(initial,folder,steps,*,stage_files=False,endpoint_prefix="trial"):
     """Average only the gas-frame IR moment, without advection or pressure work."""
     radii,old=initial["r"],initial["F_1"]
     gamma=2-sqrt(2)
@@ -31,7 +31,7 @@ def fluxes(initial,folder,steps,*,stage_files=False):
     groups=from_files() if stage_files else groupby(records(folder/"stage.csv"),lambda r:int(r["step"]))
     for s,(step,chunk) in zip(steps,groups,strict=True):
         check(step==int(s["step"]),"Wrong stage step")
-        _,_,state=read(folder/f"trial-{step}.h5",precise=True)
+        _,_,state=read(folder/f"{endpoint_prefix}-{step}.h5",precise=True)
         end=state["F_1"]
         for j,(r,row) in enumerate(zip(radii,chunk,strict=True)):
             if stage_files:

@@ -64,7 +64,8 @@ def audit(root, data, out):
     save(out/"seed.csv",[seed])
 
 
-def reconstruct(root, table, out, paths, first_step, cfg, initial, start, stop, stage_file):
+def reconstruct(root, table, out, paths, first_step, cfg, initial, start, stop, stage_file,
+                *, native_window=False, probe=33):
     """Verify the face rows against the recorded two-stage solution on each path."""
     rad = checkpoint_config(cfg)["radiation"]
     raw = iter(records(table))
@@ -73,22 +74,24 @@ def reconstruct(root, table, out, paths, first_step, cfg, initial, start, stop, 
     comparison, results = {}, {}
     stages = []
     for name, parts in paths.items():
-        folder = root/name
-        sequence = list(records(folder/"sequence.csv"))
+        folder = root/(f"bins-{parts}" if native_window else name)
+        sequence = list(records(folder/("steps.csv" if native_window else "sequence.csv")))
         check(len(sequence)==parts,"Unexpected step count")
-        comparison[name] = fluxes(initial,folder,sequence)
-        recorded = iter(records(folder/"stage.csv"))
+        prefix = "step" if native_window else "trial"
+        comparison[name] = fluxes(initial,folder,sequence,stage_files=native_window,endpoint_prefix=prefix)
+        recorded = iter(()) if native_window else iter(records(folder/"stage.csv"))
         history = {face:[] for face in FACES}
         clock, prev = start, initial
         for step, item in enumerate(sequence,first_step):
             dt = float(item["dt_s"])
             clock = clock_after(clock,dt)
             c, _, mid = read(stage_file(name,step), precise=True)
-            d, end, last = read(folder/f"trial-{step}.h5", precise=True)
+            d, end, last = read(folder/f"{prefix}-{step}.h5", precise=True)
             check(c==d==cfg and clock==end and int(item["step"])==step and
                   prev["r"]==mid["r"]==last["r"], "Wrong stage sequence")
-            for tr in mid["F_1"]:
-                check(tr==float(next(recorded)["tr"]),"Different intermediate state")
+            if not native_window:
+                for tr in mid["F_1"]:
+                    check(tr==float(next(recorded)["tr"]),"Different intermediate state")
             for j,(factor,weight) in enumerate(STAGES,1):
                 seconds = dt*factor*weight
                 surface = next(surfaces)
@@ -134,21 +137,22 @@ def reconstruct(root, table, out, paths, first_step, cfg, initial, start, stop, 
     save(out/"surface.csv",edge)
     save(out/"terms.csv",stages)
     save(out/"differences.csv",delta)
-    save(out/"sensitivity.csv",sensitivity(stages,edge,paths))
+    save(out/"sensitivity.csv",sensitivity(stages,edge,paths,probe))
     save(out/"flux_refinement.csv",peaks(cfg,initial,comparison,list(paths),interior=False))
+    return comparison
 
 
-def sensitivity(stages,edge,paths):
+def sensitivity(stages,edge,paths,probe=33):
     for name, parts in paths.items():
         s = [row for row in edge if row["parts"]==parts]
-        f = [row for row in stages if row["name"]==name and row["face"]==33]
+        f = [row for row in stages if row["name"]==name and row["face"]==probe]
         yield dict(name=name, count=len(s), min_net=min(r["net"] for r in s),
                    max_net=max(r["net"] for r in s), min_ratio=min(r["min_ratio"] for r in s),
                    max_mismatch=max(abs(r["mismatch"]) for r in s),
                    max_inverse_error=max(r["inverse_error"] for r in s),
                    max_surface_absolute=max(abs(r["absolute"]-r["angular"]) for r in s),
                    max_surface_dark_residual=max(abs(r["dark"]-r["angular"]-r["incident"]) for r in s),
-                   **{"max_33_"+k:max(abs(r[k]) for r in f)
+                   **{f"max_{probe}_"+k:max(abs(r[k]) for r in f)
                       for k in ("absolute","dark","limit_change","residual")})
 
 

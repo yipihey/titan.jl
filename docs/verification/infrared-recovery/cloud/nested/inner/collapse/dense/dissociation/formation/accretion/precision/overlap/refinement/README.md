@@ -56,6 +56,9 @@ only 49,863 above the initial value. The local flux trend needs an
 independent check of the incoming angular state, stage reconstruction
 and solver tolerance. This test provides no basis for imposing a
 smaller global timestep or declaring the radiation solution converged.
+The [two-sided IR replay](interface/README.md) traces the flux change
+to the adjustment of stored angular intensities and tests a conservative
+interface treatment on all four schedules.
 
 [Totals](totals.csv) · [All stages](stages.csv) · [Shock samples](shock.csv)
 · [Profile differences](profiles.csv)

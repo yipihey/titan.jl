@@ -6,7 +6,8 @@ function install_interface()
     # The atomic solver adds the line slope to the material diagnostics.
     # Its two IR methods are identical to the Run 100 methods.
     supported = ("7e488dfb5af5743429208859c5c1d89c7e7f5e25f86445a7d41f5ae661f24c3e",
-                 "06fbaf6cf12b5bf13a78d07d359762111a05490e7a4ec07f773ceb2fbbc220ad")
+                 "06fbaf6cf12b5bf13a78d07d359762111a05490e7a4ec07f773ceb2fbbc220ad",
+                 "051b0994a0d74d8a4554285b327b4200132e6e5794343c6853544112e46d6dbf")
     _,advance = pinned_method(path,"_ir_advance!";supported)
     _,finish = pinned_method(path,"_ir_history!";supported)
     marker = "match = _match_ir!(w,stage.grid,out,exits,bath,h,χ,edge,cfg)"

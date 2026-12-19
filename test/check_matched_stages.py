@@ -106,7 +106,7 @@ def integrate(r,bath,medium,h,old,stored,*,incident=None):
                 power_error=peak_face,target_error=peak_target,energy_error=peak_energy)
 
 
-def stages(root,folder,observer,finish,*,observe=None):
+def stages(root,folder,observer,finish,*,observe=None,counts=(1,2,4),native_window=False,zone=32):
     bath = Decimal(A_RAD*54.5**4)
     initial = checkpoint(root,finish-1)
     _,_,s = read(initial,precise=True)
@@ -117,15 +117,17 @@ def stages(root,folder,observer,finish,*,observe=None):
     medium = rows(observer/"medium.csv")
     beams = rows(observer/"beams.csv")
     outer = rows(observer/"surface.csv")
-    for parts in (1,2,4):
-        path = folder/str(parts)
+    for parts in counts:
+        path = folder/(f"bins-{parts}" if native_window else str(parts))
+        steps = path/("steps.csv" if native_window else "sequence.csv")
+        prefix = "step" if native_window else "trial"
         old = seed
         before = s["F_1"]
-        for seq,item in enumerate(records(path/"sequence.csv"),1):
+        for seq,item in enumerate(records(steps),1):
             step = finish-1+seq
             dt = float(item["dt_s"])
             check(int(item["step"])==step,"Mismatched substep")
-            tr,end = path/f"tr-only-{step}.h5",path/f"trial-{step}.h5"
+            tr,end = path/f"tr-only-{step}.h5",path/f"{prefix}-{step}.h5"
             tr_flux = read(tr,precise=True)[2]["F_1"]
             last_flux = read(end,precise=True)[2]["F_1"]
             mid = directional(tr,n,bath)
@@ -147,10 +149,10 @@ def stages(root,folder,observer,finish,*,observe=None):
                 metrics = integrate(r,float(bath),cells,h,prior,stored,incident=hook)
                 f = end if j else tr
                 data = read(f,precise=True)[2]
-                angular = balance(bath,grid,history(f,n),data["E_1"],data["ir_lo"],32)
+                angular = balance(bath,grid,history(f,n),data["E_1"],data["ir_lo"],zone)
                 yield dict(parts=parts,step=step,theta=theta,**metrics,**angular,
                            active=int(record["active"]),iterations=int(record["iterations"]),
-                           jump32=cells[30]["jump"],jump33=cells[31]["jump"])
+                           **{f"jump{k}":cells[k-2]["jump"] for k in (zone,zone+1)})
             old,before = last,last_flux
     check(all(next(stream,None) is None for stream in (medium,beams,outer)),"Extra measurements")
 

@@ -32,33 +32,16 @@ function record_beams(out,row,sink,w,stage,bc,dt,cfg)
     end
 end
 
-function accepted_beams(lit,root,folder,out,finish)
-    @assert Threads.nthreads()==BLAS.get_num_threads()==1
-    window=finish-1:finish
-    pin=joinpath(root,"pin","prefix.sha256")
-    target,cfg,bc=verified_replay_context(root,pin,window)
-    initial=archived_cloud_state(root,cfg,first(window))
-    replay_tables(lit,cfg)
-    L=Experiment.check_layout(initial,cfg)
+function accepted_beams(lit,root,folder,out,finish;counts=(1,2,4),native_window=false)
     mkdir(out)
     observe(args...)=record_beams(out,args...)
-    for parts in (1,2,4)
-        prev=initial
-        for seq in 1:parts
-            dir=joinpath(folder,string(parts))
-            step=prev.step+1
-            tr,c=Titan.load_checkpoint(joinpath(dir,"tr-only-$step.h5"))
-            last,d=Titan.load_checkpoint(joinpath(dir,"trial-$step.h5"))
-            @assert c==d==cfg && prev.r==tr.r==last.r && last.step==step
-            @assert _clock(last)==Titan.State.clock_after(_clock(prev)...,last.dt)
-            measure_surface(joinpath(out,"surface.csv"),cfg,bc,L,prev,tr,last,
-                            parts,seq;observe,verify_history=true)
-            prev=last
-        end
-        @assert _clock(prev)==_clock(target)
+    replay_ir_stages(lit,root,folder,finish,counts;native_window) do cfg,bc,L,prev,tr,last,parts,seq
+        measure_surface(joinpath(out,"surface.csv"),cfg,bc,L,prev,tr,last,
+                        parts,seq;observe,verify_history=true)
     end
-    verify_cloud_inputs(root,pin,window)
 end
 
-install_interface()
-Base.invokelatest(accepted_beams,ARGS[1:4]...,parse(Int,ARGS[5]))
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    install_interface()
+    Base.invokelatest(accepted_beams,ARGS[1:4]...,parse(Int,ARGS[5]))
+end

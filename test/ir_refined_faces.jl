@@ -18,36 +18,20 @@ function pulse(io,parts,step,j,dt,ir,prior,chi,q,result)
     end
 end
 
-function refined_faces(lit,root,stages,out,finish)
-    @assert BLAS.get_num_threads()==Threads.nthreads()==1
-    window=finish-1:finish
-    pin=joinpath(root,"pin","prefix.sha256")
-    target,cfg,bc=verified_replay_context(root,pin,window)
-    start=archived_cloud_state(root,cfg,finish-1)
-    L=Experiment.check_layout(start,cfg)
-    replay_tables(lit,cfg)
+function refined_faces(lit,root,stages,out,finish;counts=(1,2,4),native_window=false)
     @assert all(!ispath(out*s) for s in ("",".surface.csv",".pulse.csv"))
-    open(out*".pulse.csv","w") do io
-        for parts in (1,2,4)
-            prev=start
-            clean=start.ir_history
-            for seq in 1:parts
-                step=prev.step+1
-                dir=joinpath(stages,string(parts))
-                mid,c=load_checkpoint(joinpath(dir,"tr-only-$step.h5"))
-                last,d=load_checkpoint(joinpath(dir,"trial-$step.h5"))
-                @assert c==d==cfg && last.step==step
-                record(j,dt)=(args...)->pulse(io,parts,step,j,dt,args...)
-                clean=probe_step(out,parts,prev,mid,last,cfg,bc,L,parts,seq,clean;observer=record)
-                prev=last
-            end
-            @assert _clock(prev)==_clock(target)
-            parts==1 && @assert isequal(prev,target)
-            println("Verified $parts steps to ",_clock(prev))
-            flush(stdout)
+    io=native_window ? nothing : open(out*".pulse.csv","w")
+    clean=nothing
+    try
+        replay_ir_stages(lit,root,stages,finish,counts;native_window,control=true) do cfg,bc,L,prev,mid,last,parts,seq
+            seq==1 && (clean=prev.ir_history)
+            record(j,dt)=(args...)->pulse(io,parts,last.step,j,dt,args...)
+            observer=isnothing(io) ? nothing : record
+            clean=probe_step(out,parts,prev,mid,last,cfg,bc,L,parts,seq,clean;observer)
         end
+    finally
+        isnothing(io) || close(io)
     end
-    verify_cloud_inputs(root,pin,window)
 end
 
-refined_faces(ARGS[1:4]...,parse(Int,ARGS[5]))
+abspath(PROGRAM_FILE)==(@__FILE__) && refined_faces(ARGS[1:4]...,parse(Int,ARGS[5]))

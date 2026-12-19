@@ -159,6 +159,37 @@ function background(lit,data,path;control=false,step=790,observe=nothing)
     end
 end
 
+# Both IR closures use the same saved pre-step state, TR stage and
+# accepted endpoint. A bin can take several accepted advances.
+function replay_ir_stages(visit,lit,root,folder,finish,counts;native_window=false,control=false)
+    @assert Threads.nthreads()==BLAS.get_num_threads()==1
+    window=finish-1:finish
+    pin=joinpath(root,"pin","prefix.sha256")
+    target,cfg,bc=verified_replay_context(root,pin,window)
+    initial=archived_cloud_state(root,cfg,first(window))
+    replay_tables(lit,cfg)
+    L=Experiment.check_layout(initial,cfg)
+    for parts in counts
+        prev=initial
+        dir=joinpath(folder,native_window ? "bins-$parts" : string(parts))
+        prefix=native_window ? "step" : "trial"
+        steps=native_window ? countlines(joinpath(dir,"steps.csv"))-1 : parts
+        @assert steps>=parts>0
+        for seq in 1:steps
+            step=prev.step+1
+            tr,c=Titan.load_checkpoint(joinpath(dir,"tr-only-$step.h5"))
+            last,d=Titan.load_checkpoint(joinpath(dir,"$prefix-$step.h5"))
+            @assert c==d==cfg && prev.r==tr.r==last.r && last.step==step
+            @assert _clock(last)==Titan.State.clock_after(_clock(prev)...,last.dt)
+            visit(cfg,bc,L,prev,tr,last,parts,seq)
+            prev=last
+        end
+        @assert _clock(prev)==_clock(target)
+        control && parts==1 && @assert isequal(prev,target)
+    end
+    verify_cloud_inputs(root,pin,window)
+end
+
 if abspath(PROGRAM_FILE)==(@__FILE__)
     if first(ARGS)=="--window"
         _,lit,root,dir,path,start,stop=ARGS
