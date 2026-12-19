@@ -20,7 +20,8 @@ INNER, OUTER = 46,65
 TERMS = ("continuum","line","work","motion")
 
 
-def extract(source,medium):
+def checked_faces(source,medium,inner,outer):
+    """Match signed endpoint fluxes and check the static radiation balance."""
     states,_ = history(source/"pin")
     steps = [int(float(r["step"])) for r in states]
     pinned_provenance(source,source/"pin/prefix.sha256",steps)
@@ -30,15 +31,14 @@ def extract(source,medium):
     for step,entry in zip(steps,states,strict=True):
         _,stamp,q = read(checkpoint(source,step),precise=True)
         check(stamp==clock(entry),"Clock mismatch")
-        for k in range(INNER,OUTER+1):
+        for k in range(inner,outer+1):
             f = {key:float(x) for key,x in next(faces).items()}
             check((step,k,q["r"][k],q["E_2"][k-1],q["F_2"][k])==
                   (f["step"],f["k"],f["r"],f["E"],f["stored"]),"Changed optical sample")
-            check(f["tie"]==1 and 0<f["h"]<=1 and f["target"]==C*(f["h"]*f["E"])>0,
-                  "Expected a streaming face")
-            check(f["stored"]>0,"Expected outward optical flux")
+            check(all(map(isfinite,f.values())) and 0<=f["tie"]<=1,"Invalid face data")
             power = 4*pi*f["r"]**2*f["stored"]
-            if k>INNER:
+            row=None
+            if k>inner:
                 row = {key:float(x) for key,x in next(budget).items()}
                 check((row["step"],row["k"])==(step,k) and all(map(isfinite,row.values())),
                       "Invalid source sample")
@@ -49,12 +49,19 @@ def extract(source,medium):
                 # two independently assembled spherical face terms.
                 consistent(fsum((power,-prev,-row["residual"],-fsum(rates.values()))),0.,
                            abs(power)+abs(prev)+fsum(map(abs,rates.values())),16)
-            else:
-                rates = dict.fromkeys(TERMS,0.)
-            yield dict(step=step,t=float(time(entry)-t0),k=k,r=f["r"],h=f["h"],
-                       luminosity=power,E=f["E"],flux_gap=f["stored"]/f["target"]-1,**rates)
+            yield step,time(entry)-t0,k,q,f,power,row
             prev = power
     check(next(faces,None) is None and next(budget,None) is None,"Unpaired rows")
+
+
+def extract(source,medium):
+    for step,t,k,_,f,power,row in checked_faces(source,medium,INNER,OUTER):
+        check(f["tie"]==1 and 0<f["h"]<=1 and f["target"]==C*(f["h"]*f["E"])>0,
+              "Expected a streaming face")
+        check(f["stored"]>0,"Expected outward optical flux")
+        rates = {key:row[key] for key in TERMS} if row else dict.fromkeys(TERMS,0.)
+        yield dict(step=step,t=float(t),k=k,r=f["r"],h=f["h"],
+                   luminosity=power,E=f["E"],flux_gap=f["stored"]/f["target"]-1,**rates)
 
 
 def medium(rows,*,stride=1,vacuum=False):

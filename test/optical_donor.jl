@@ -17,12 +17,14 @@ function optical_budget(out,s,cfg,bc,L,w,sink,inner,outer)
     dipole=(4/3)*A_RAD*T^4*planck_dB_group_fracs!(zeros(L.ng),T,L.ng,edges)[g]
     edge=dipole-(4/3)*background
     function correction(j)
-        @assert _face_tie(w,g,j,cfg.radiation)==1
+        # Keep the moment pressure on opaque faces and use the same
+        # interpolation as the solver across the transition to streaming.
+        wt=_face_tie(w,g,j,cfg.radiation)
         E=_radiation_face_energy(view(s.E,g,:),s.r,w.rcθ,s.u[j],j,s.nz)
         f=w.f_edd
         l,r=f[g,j-1],f[g,j]
         q=vefq(l,r,s.r[j-1],s.r[j],s.r[j+1],true)
-        work=_face_work(w,j,l,r,l*s.E[g,j-1]/q,q*r*s.E[g,j],E,1.)
+        work=_face_work(w,j,l,r,l*s.E[g,j-1]/q,q*r*s.E[g,j],E,wt)
         w.Aθ[j]*s.u[j]*(E+edge)+work
     end
     previous=correction(inner+1)

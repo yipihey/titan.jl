@@ -1,5 +1,8 @@
 # Two optical maxima around the candidate shock
 
+The [exchange analysis](exchange/README.md) separates atomic and continuum
+power at these events and checks the Hα line-centre optical depth.
+
 On the 101-shell Run 104 grid the optical luminosity at the outer face
 of shell 46 has two local maxima around each of the transitions at
 steps 2016 and 2140. The largest single increase in luminosity across
