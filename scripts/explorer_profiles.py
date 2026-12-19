@@ -6,6 +6,8 @@ from pathlib import Path
 
 LAYOUT = "byteplanes-v1"
 DELTA = "frame-delta-v1"
+SERIES = "delta-series-v1"
+ARCHIVE = "frames.series.xz"
 TEXT_LAYOUT = "text-v1"
 BINARY = "frames.b4.gz"
 INDEX = "snapshot.json"
@@ -121,7 +123,33 @@ PUBLIC = ("label","commit","source_id","provenance_id","gas_epoch","red_density"
           "radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id","depth_replay_id")
 
 
-def pack(run, dest):
+def transpose(data, width):
+    """Turn a matrix of byte rows into columns, including negative-zero and NaN bits."""
+    if width <= 0 or len(data) % width:
+        raise ValueError("Incomplete profile matrix")
+    height = len(data) // width
+    out = bytearray(len(data))
+    for i in range(width):
+        out[i*height:(i+1)*height] = data[i::width]
+    return out
+
+
+def unpack(data, stride, *, compact=False):
+    if compact:
+        import lzma
+        try:
+            series = lzma.decompress(data, format=lzma.FORMAT_XZ)
+        except lzma.LZMAError as exc:
+            raise ValueError("Invalid compressed profile series") from exc
+        if not stride or len(series) % stride:
+            raise ValueError("Incomplete profile series")
+        delta = transpose(series, len(series) // stride)
+    else:
+        delta = interleave(gzip.decompress(data))
+    return frame_delta(delta, stride, decode=True)
+
+
+def pack(run, dest, *, compact=False):
     """Freeze the joined view at a single published version. Originals stay intact."""
     dest = Path(dest)
     if run.snapshot is not None:
@@ -138,20 +166,31 @@ def pack(run, dest):
     if len(raw) < length:
         raise ValueError("Truncated profile data")
     # A writer may already have appended the next unpublished frame.
-    payload = planes(frame_delta(raw[:length],stride))
-    output = {"frames.json":meta, BINARY:gzip.compress(payload,compresslevel=6,mtime=0)}
+    delta = frame_delta(raw[:length],stride)
+    if compact:
+        import lzma
+        if not stride:
+            raise ValueError("Compact snapshots require two or more equal-sized frames")
+        # Keep each byte's time series contiguous across all frames. Preset
+        # 3 uses a 4 MiB dictionary and the fast match finder.
+        layout, binary = SERIES, ARCHIVE
+        payload = lzma.compress(transpose(delta,stride),preset=3)
+    else:
+        layout, binary = DELTA if stride else LAYOUT, BINARY
+        payload = gzip.compress(planes(delta),compresslevel=6,mtime=0)
+    output = {"frames.json":meta, binary:payload}
     if entry["perf"]:
         output["perf.csv"] = run.read("perf.csv",v)
     if run.version() != v:
         raise ValueError("Run changed while packing")
-    snapshot = dict(layout=DELTA if stride else LAYOUT, source={k:entry[k] for k in PUBLIC if k in entry},
+    snapshot = dict(layout=layout, source={k:entry[k] for k in PUBLIC if k in entry},
                     raw_sha256=hashlib.sha256(raw[:length]).hexdigest(),
                     files={k:hashlib.sha256(data).hexdigest() for k,data in output.items()})
     dest.mkdir()
     for name,data in output.items():
         (dest/name).write_bytes(data)
     (dest/INDEX).write_text(json.dumps(snapshot,indent=2,allow_nan=False)+"\n")
-    print(f"Saved {entry['frames']} frames in {dest} ({length:,} → {len(output[BINARY]):,} profile bytes)")
+    print(f"Saved {entry['frames']} frames in {dest} ({length:,} → {len(payload):,} profile bytes)")
 
 
 def inspect_snapshot(root):
@@ -159,8 +198,11 @@ def inspect_snapshot(root):
     if path.is_symlink():
         raise ValueError("Unexpected snapshot link")
     doc = json.loads(path.read_bytes())
-    required = {"frames.json",BINARY}
-    if (doc["layout"] not in (LAYOUT,DELTA) or set(doc["files"]) not in (required,required|{"perf.csv"})
+    compact = doc["layout"] == SERIES
+    binary, other = (ARCHIVE,BINARY) if compact else (BINARY,ARCHIVE)
+    required = {"frames.json",binary}
+    if (doc["layout"] not in (LAYOUT,DELTA,SERIES) or (root/other).exists()
+            or set(doc["files"]) not in (required,required|{"perf.csv"})
             or (root/"perf.csv").exists() != ("perf.csv" in doc["files"])
             or (root/"frames.f32").exists()):
         raise ValueError("Invalid packed explorer layout")
@@ -169,10 +211,10 @@ def inspect_snapshot(root):
         if file.is_symlink() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
             raise ValueError("Changed packed explorer file")
     meta = json.loads((root/"frames.json").read_bytes())
-    stride = fixed_stride(meta) if doc["layout"] == DELTA else 0
-    if doc["layout"] == DELTA and not stride:
+    stride = fixed_stride(meta) if doc["layout"] != LAYOUT else 0
+    if doc["layout"] != LAYOUT and not stride:
         raise ValueError("Delta layout requires equal frame sizes")
-    raw = frame_delta(interleave(gzip.decompress((root/BINARY).read_bytes())),stride,decode=True)
+    raw = unpack((root/binary).read_bytes(),stride,compact=compact)
     if hashlib.sha256(raw).hexdigest() != doc["raw_sha256"] or len(raw) != frame_size(meta):
         raise ValueError("Invalid profile digest or shape")
     for kind in ("radiation","heat","ir","tracer","depth"):

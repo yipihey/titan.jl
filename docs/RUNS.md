@@ -356,6 +356,23 @@ groups separately. Gas profiles can still be compared.
 
 ### Sharing a compact offline replay
 
+Use `pack-explorer --compact` for an offline download with at least two
+equal-sized frames. It keeps every Float32 bit and groups the differences
+for each byte position in time order before XZ compression. The reader
+checks the original profile digest and uses the same browser protocol.
+This needs Python's `lzma` module. For frequent requests or changing
+frame sizes, the default gzip format allows direct compressed delivery
+to compatible clients. Both formats are for inspection. Retain the
+original checkpoints and configuration for continuation.
+
+On the 375-frame Run 102 export through step 1828, 20,149,500 bytes
+of profiles became 4,523,966 bytes with gzip or 3,349,528 with XZ.
+The complete snapshot directories occupied 5,164,548 and 3,990,115
+bytes respectively by file length. Reading and checking the snapshots
+on the run host took about 0.06 and 0.32 seconds in a single warm
+measurement. Both returned identical profiles, frame index and
+performance history. Compression depends on how the profiles evolve.
+
 For a recipient without a checkout, include the viewer and the packed
 snapshots once in a single archive. This example uses a clean checkout
 at the revision that created the snapshots. It includes the small fixture
@@ -369,8 +386,8 @@ git archive HEAD bin/titan explorer/index.html test/fixtures/abn02/library.toml 
   scripts/central_h2_budget.py scripts/explorer_profiles.py scripts/clock_profiles.py \
   scripts/stream_progress.py | tar -xf - -C replay
 git rev-parse HEAD > replay/revision.txt
-bin/titan pack-explorer runs/cloud replay/cloud
-bin/titan pack-explorer runs/branch replay/branch
+bin/titan pack-explorer --compact runs/cloud replay/cloud
+bin/titan pack-explorer --compact runs/branch replay/branch
 tar -czf replay.tar.gz replay
 ```
 

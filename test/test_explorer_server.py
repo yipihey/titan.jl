@@ -342,6 +342,51 @@ class Explorer(unittest.TestCase):
             self.assertEqual(prior[:offset]+codec.frame_delta(delta,stride,decode=True),old+tail)
         self.assertEqual(codec.fixed_stride({"frames":[{"n":1},{"n":2}]}),0)
 
+    def test_compact_series_replay(self):
+        codec = viewer["profiles"]
+        raw = struct.pack("<4I",0x80000000,0xffffffff,0x7fc00001,1)
+        (self.export/"frames.f32").write_bytes(raw+b"next")
+        source = viewer["Run"](self.run_dir,1,info)
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder)/"saved"
+            codec.pack(source,dest,compact=True)
+            saved = viewer["Run"](dest,1,info)
+            self.assertEqual(saved.read("frames.f32",saved.version()),raw)
+            self.assertEqual(saved.read("frames.json",saved.version()),
+                             source.read("frames.json",source.version()))
+            http = server([dest],0,info)
+            self.addCleanup(http.server_close)
+            thread = threading.Thread(target=http.serve_forever,args=(0.01,))
+            thread.start()
+            self.addCleanup(thread.join)
+            self.addCleanup(http.shutdown)
+            url = f"http://127.0.0.1:{http.server_port}/data/run1/frames.f32?v={saved.version()}"
+            headers = {"X-Titan-Layout":codec.DELTA,"Accept-Encoding":"gzip"}
+            with urlopen(Request(url,headers=headers),timeout=3) as response:
+                data = response.read()
+                if response.headers.get("Content-Encoding")=="gzip":
+                    data = gzip.decompress(data)
+                self.assertEqual(codec.frame_delta(codec.interleave(data),8,decode=True),raw)
+            (dest/codec.BINARY).write_bytes(b"ambiguous")
+            with self.assertRaisesRegex(ValueError,"layout"):
+                viewer["Run"](dest,1,info)
+            (dest/codec.BINARY).unlink()
+            (dest/codec.ARCHIVE).write_bytes(b"bad")
+            with self.assertRaisesRegex(ValueError,"Changed packed"):
+                viewer["Run"](dest,1,info)
+
+    def test_compact_requires_a_fixed_frame_size(self):
+        meta = self.export/"frames.json"
+        doc = json.loads(meta.read_bytes())
+        doc["frames"][-1]["n"] = 2
+        meta.write_text(json.dumps(doc))
+        (self.export/"frames.f32").write_bytes(bytes(24))
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder)/"saved"
+            with self.assertRaisesRegex(ValueError,"equal-sized"):
+                viewer["profiles"].pack(viewer["Run"](self.export,1,info),dest,compact=True)
+            self.assertFalse(dest.exists())
+
     def test_packed_delta_and_legacy_copy(self):
         codec = viewer["profiles"]
         raw = (self.export/"frames.f32").read_bytes()

@@ -541,10 +541,12 @@ class Run:
             self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv",
                                                           "radiation_midpoints.csv","central_h2.csv")})
         self.snapshot = None
+        self.compact = False
         if export == self.root and (export / profiles.INDEX).exists():
-            self.files["frames.f32"] = export / profiles.BINARY
             self.files[profiles.INDEX] = export / profiles.INDEX
             self.snapshot, self.packed_stride = profiles.inspect_snapshot(export)
+            self.compact = (export / profiles.ARCHIVE).is_file()
+            self.files["frames.f32"] = export / (profiles.ARCHIVE if self.compact else profiles.BINARY)
             self.frozen_version = self.version()
 
     def profile_inputs(self,inputs=None):
@@ -746,8 +748,7 @@ class Run:
             raise ValueError("changed before read")
         data = self.files[key].read_bytes()
         if self.snapshot is not None and key == "frames.f32" and not encoded:
-            data = profiles.frame_delta(profiles.interleave(gzip.decompress(data)),
-                                        self.packed_stride,decode=True)
+            data = profiles.unpack(data,self.packed_stride,compact=self.compact)
         if key == "frames.json" and (self.managed or self.julia_output):
             meta = json.loads(data)
             meta.pop("abn02",None)
@@ -1026,7 +1027,8 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
                                       profiles.fixed_stride(json.loads(run.read("frames.json",version))))
                             if not stride:
                                 raise ValueError("No fixed frame stride")
-                        encoded = compress and run.snapshot is not None and run.packed_stride == stride
+                        encoded = (compress and run.snapshot is not None and not run.compact
+                                   and run.packed_stride == stride)
                     data = run.read(key, version, encoded=encoded)
                     if layout:
                         start = 0
