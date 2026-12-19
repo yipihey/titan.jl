@@ -3,6 +3,8 @@
 The [controller comparison](curvature/README.md) extends the measured
 history through step 2035 and checks how the transport error affects
 the choice of timestep.
+The [shock crossings](phase/README.md) trace the optical maxima back
+to individual shell luminosity differences through step 2284.
 
 The optical group controlled all ten accepted steps from 1903 to 1912,
 including the rejected proposal at 1910. The controlling cells were
