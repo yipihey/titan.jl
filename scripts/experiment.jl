@@ -40,6 +40,19 @@ function read_boundary(path)
     BoundarySpec(;kw...)
 end
 
+# --compiled-modules=existing can choose either path on successive launches.
+# Read the loader's record for this process. A cache can appear on disk
+# while this worker is running. Julia 1.10–1.12 keep this under require_lock.
+function titan_load_mode()
+    id = Base.PkgId(Titan)
+    Base.in_sysimage(id) && return "sysimage"
+    path = lock(Base.require_lock) do
+        Base.pkgorigins[id].cachepath
+    end
+    isnothing(path) && return "source"
+    Base.JLOptions().use_pkgimages == 0 ? "module_cache" : "package_image"
+end
+
 # Capture the actual numerical worker. Julia launchers and wrappers can
 # supply different optimization levels under the same version and PATH.
 function runtime_signature()
@@ -48,7 +61,7 @@ function runtime_signature()
         "threads"=>Threads.nthreads(), "blas_threads"=>BLAS.get_num_threads(),
         "blas"=>string(BLAS.get_config()), "opt_level"=>Int(opts.opt_level),
         "opt_level_min"=>Int(opts.opt_level_min), "fast_math"=>Int(opts.fast_math),
-        "can_inline"=>Int(opts.can_inline))
+        "can_inline"=>Int(opts.can_inline), "titan_load_mode"=>titan_load_mode())
 end
 
 function check_runtime(record)

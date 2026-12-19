@@ -3,6 +3,16 @@ using Titan, Test, TOML
 include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
 using .Experiment
 
+@testset "Record the active Titan load mode on exact resumes" begin
+    runtime = Experiment.runtime_signature()
+    mode = runtime["titan_load_mode"]
+    @test mode in ("source","package_image","module_cache","sysimage")
+    record = Dict("runtime"=>runtime)
+    @test isnothing(Experiment.check_runtime(record))
+    runtime["titan_load_mode"] = mode == "source" ? "package_image" : "source"
+    @test_throws "titan_load_mode" Experiment.check_runtime(record)
+end
+
 @testset "Widen storage only on explicit, independent experiments" begin
     base = Titan.ABN02.production(:eulerian;nz=12)
     @test_throws ArgumentError Experiment.widen_storage(base,true,false)

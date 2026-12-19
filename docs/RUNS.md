@@ -48,9 +48,14 @@ records the option in its event log. All source and restart checks apply.
 
 **For exact reproduction, preserve the package image environment.** The
 same flag can use a prebuilt image in one process and compile locally
-in another. The checkpoint runtime signature does not identify the
-loaded image. Compare the continued state against an uninterrupted
-control before relying on bitwise identity.
+in another. The checkpoint records how the worker loaded Titan in
+`runtime.titan_load_mode`. An exact resume checks this before advancing.
+The modes distinguish loading from source, a package image, a module
+cache with native images disabled, and a system image. This checks
+the loading mode only. It cannot prove identical machine code or
+dependency images. Compare the continued state against an uninterrupted
+control before relying on bitwise identity. Use the original checkout
+to resume an older run. Use `branch` to record a changed runtime.
 
 For the two-step, 12-zone Eulerian check above, one Julia 1.12.6
 thread on Apple silicon advanced 5,000,000 s in each trial. Measurements
