@@ -5,6 +5,7 @@ from pathlib import Path
 import tomllib
 
 from abn02_initial import support_join
+from check_pulse_drive import fixed_gas
 from check_supported_grid import support_pair
 from cloud_enthalpy import measure
 from cloud_face import A_RAD
@@ -37,8 +38,10 @@ def core_response(f,edge,face):
     lo,hi=band(lambda i: drive[i]>0)
     a,b=band(lambda i: rho[i+1]>rho[i])
     k=min(range(edge),key=f["cv_heat"].__getitem__)
+    gas,error=fixed_gas(f,face-1)
     return dict(edge=edge,drive=drive[face-1],drive_first=lo,drive_last=hi,
                 dlog10rho=rho[face]-rho[face-1],rise_first=a,rise_last=b,
+                fixed_gas=gas,fixed_gas_rounding=error,
                 peak_shell=k+1,peak_heat=f["cv_heat"][k],
                 peak_h2_loss=f["h2_line_net"][k]/10**rho[k])
 

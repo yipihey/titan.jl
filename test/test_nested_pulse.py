@@ -1,6 +1,32 @@
 import unittest
-from math import nan
+from math import log, nan
 from check_nested_pulse import core_response
+from check_pulse_drive import critical, fixed_gas, numerator
+
+
+class PressureOffset(unittest.TestCase):
+    def test_rounded_adiabat(self):
+        from check_cloud_stress import single
+        for jump in (-0.1,0.,0.1):
+            rho=[-20.123,-20.123+jump]
+            temp=[2.17,2.17+2*jump/3]
+            value,error=fixed_gas(dict(logrho=list(map(single,rho)),logT=list(map(single,temp))),0)
+            self.assertLessEqual(abs(value),error)
+
+    def test_crossing(self):
+        # Gas pressures 1 and 3 with an offset of 1 give a ratio of 2.
+        gamma=5/3
+        h=log(2)/gamma
+        for sign,left,right in ((1,1,3),(-1,3,1)):
+            args=(sign*h,left,right,gamma)
+            self.assertAlmostEqual(critical(*args),1)
+            self.assertAlmostEqual(numerator(*args,1),0)
+            self.assertLess(sign*numerator(*args,0),0)
+            self.assertGreater(sign*numerator(*args,2),0)
+
+    def test_no_unique_physical_crossing(self):
+        for h,outer in ((0,1),(0,3),(1,0.5),(1,1)):
+            self.assertIsNone(critical(h,1,outer,5/3))
 
 
 class CoreResponse(unittest.TestCase):

@@ -35,6 +35,9 @@ cannot assign the discrepancy to line transfer.
 
 ## Before the cold shell in the older calculation
 
+The [pressure comparison](pressure.md) separates the effect of the
+uniform radiation background from that of the adiabatic index.
+
 The following measurements use the archived [failed refinement](../README.md)
 with solver d8a19c71. At each saved time find the connected run of
 faces containing face 136 with positive driving contribution to the

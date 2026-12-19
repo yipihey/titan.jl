@@ -10,10 +10,14 @@ from compare_cloud_forces import snapshot
 from compare_projection_window import records,save
 
 
-def reference(x,k):
+def gas_constant(x,k):
     # Count H and He nuclei as neutral atoms. This is a scale comparison.
     p,d,h3,h4=(x[f"Y_nuc_{j}"][k] for j in range(1,5))
-    R=K_BOLTZ*((p+2*d)/M_H+(3*h3+4*h4)/M_HE)
+    return K_BOLTZ*((p+2*d)/M_H+(3*h3+4*h4)/M_HE)
+
+
+def reference(x,k):
+    R=gas_constant(x,k)
     T,rho=x["T"][k],x["rho"][k]
     delta=1+4*A_RAD*T**3/(3*rho*R)
     cv=1.5*R+4*A_RAD*T**3/rho
