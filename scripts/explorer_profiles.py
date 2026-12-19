@@ -203,11 +203,16 @@ def write_snapshot(dest,entry,meta,raw,perf,*,compact):
     print(f"Saved {entry['frames']} frames in {dest} ({length:,} → {len(payload):,} profile bytes)")
 
 
-def inspect_snapshot(root):
+def snapshot_index(root):
     path = root / INDEX
     if path.is_symlink():
         raise ValueError("Unexpected snapshot link")
-    doc = json.loads(path.read_bytes())
+    return path.read_bytes()
+
+
+def check_snapshot_files(root, index):
+    """Verify the exact file set and bytes pinned by the original index."""
+    doc = json.loads(index)
     compact = doc["layout"] == SERIES
     binary, other = (ARCHIVE,BINARY) if compact else (BINARY,ARCHIVE)
     required = {"frames.json",binary}
@@ -218,8 +223,19 @@ def inspect_snapshot(root):
         raise ValueError("Invalid packed explorer layout")
     for name, digest in doc["files"].items():
         file = root / name
-        if file.is_symlink() or hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+        if file.is_symlink():
+            raise ValueError("Unexpected snapshot link")
+        with file.open("rb") as stream:
+            actual = hashlib.file_digest(stream,"sha256").hexdigest()
+        if actual != digest:
             raise ValueError("Changed packed explorer file")
+    return doc
+
+
+def inspect_snapshot(root, *, index=None):
+    doc = check_snapshot_files(root, snapshot_index(root) if index is None else index)
+    compact = doc["layout"] == SERIES
+    binary = ARCHIVE if compact else BINARY
     meta = json.loads((root/"frames.json").read_bytes())
     stride = fixed_stride(meta) if doc["layout"] != LAYOUT else 0
     if doc["layout"] != LAYOUT and not stride:

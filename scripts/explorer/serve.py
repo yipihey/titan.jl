@@ -591,10 +591,14 @@ class Run:
         self.compact = False
         if export == self.root and (export / profiles.INDEX).exists():
             self.files[profiles.INDEX] = export / profiles.INDEX
-            self.snapshot, self.packed_stride = profiles.inspect_snapshot(export)
             self.compact = (export / profiles.ARCHIVE).is_file()
             self.files["frames.f32"] = export / (profiles.ARCHIVE if self.compact else profiles.BINARY)
+            before = self.version(profile_inputs=())
+            self.frozen_index = profiles.snapshot_index(export)
+            self.snapshot, self.packed_stride = profiles.inspect_snapshot(export,index=self.frozen_index)
             self.frozen_version = self.version()
+            if self.version(profile_inputs=()) != before:
+                raise ValueError("Changed snapshot during initialization")
 
     def profile_inputs(self,inputs=None):
         if self.snapshot is not None:
@@ -653,7 +657,15 @@ class Run:
             entry["central_work"] = work
         if self.snapshot is not None:
             if entry["version"] != self.frozen_version:
-                raise ValueError("Changed packed snapshot")
+                # Lossless filesystem compression can replace a file. Only
+                # refresh the version after verifying the original manifest
+                # and every payload. Requests for old versions still fail.
+                if profiles.snapshot_index(self.root) != self.frozen_index:
+                    raise ValueError("Changed packed snapshot index")
+                profiles.check_snapshot_files(self.root,self.frozen_index)
+                if self.version() != entry["version"]:
+                    raise ValueError("Changed snapshot during verification")
+                self.frozen_version = entry["version"]
             entry.update(self.snapshot)
             entry.pop("radiation_edges_ev",None)
             entry["label"] += " · packed snapshot"

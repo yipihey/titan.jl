@@ -541,6 +541,43 @@ class Explorer(unittest.TestCase):
             with self.assertRaises(ValueError):
                 viewer["Run"](dest,2,info)
 
+    def test_identical_replacement_in_mixed_catalog(self):
+        codec = viewer["profiles"]
+        live = viewer["Run"](self.run_dir,1,info)
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder)/"saved"
+            codec.pack(live,dest)
+            saved = viewer["Run"](dest,2,info)
+            def replace(name,content):
+                temp = dest/"replacement"
+                temp.write_bytes(content)
+                temp.replace(dest/name)
+            def catalog():
+                return viewer["run_catalog"]([live,saved])
+            first = catalog()[1]
+            raw = saved.read("frames.f32",first["version"])
+            binary = (dest/codec.BINARY).read_bytes()
+            replace(codec.BINARY,binary)
+            self.publish(3)
+            with self.assertRaisesRegex(ValueError,"changed before read"):
+                saved.read("frames.f32",first["version"])
+            current,replay = catalog()
+            self.assertEqual(current["step"],3)
+            self.assertEqual(replay["step"],2)
+            self.assertNotEqual(first["version"],replay["version"])
+            self.assertEqual(raw,saved.read("frames.f32",replay["version"]))
+            with self.assertRaisesRegex(ValueError,"changed before read"):
+                saved.read("frames.f32",first["version"])
+            changed = bytes([binary[0]^1])+binary[1:]
+            replace(codec.BINARY,changed)
+            with self.assertRaisesRegex(ValueError,"Changed packed explorer file"):
+                catalog()
+            doc = json.loads((dest/codec.INDEX).read_bytes())
+            doc["files"][codec.BINARY] = hashlib.sha256(changed).hexdigest()
+            replace(codec.INDEX,json.dumps(doc).encode())
+            with self.assertRaisesRegex(ValueError,"Changed packed snapshot index"):
+                catalog()
+
     def test_stream_progress_is_provisional(self):
         latest = viewer["stream_progress"].latest
         root = self.run_dir.resolve()
