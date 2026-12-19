@@ -60,12 +60,14 @@ preserving the exact ForwardDiff Jacobian tangent as `α -> 0⁺` without `1 / (
     (δ1 == 0.0 && δ2 == 0.0) && return (0.0, 0.0)
     (!isfinite(δ1) || !isfinite(δ2)) && return (δ1, δ2)
     c0 = max(1.0 - x1_0 - x2_0, 1.0e-300)
+    d1_in = fm1 ? 0.0 : δ1
+    d2_in = fm2 ? 0.0 : δ2
+    c0 <= 1.0e-6 && return (d1_in, d2_in)
     b1 = max(x1_0, 1.0e-300)
     b2 = max(x2_0, 1.0e-300)
     S0 = c0 + b1 + b2
-    d1_in = fm1 ? 0.0 : δ1
-    d2_in = fm2 ? 0.0 : δ2
-    dbar  = (b1 * d1_in + b2 * d2_in) / S0
+    dbar = (b1 * d1_in + b2 * d2_in) / S0
+    abs(dbar) > 20.0 && return (d1_in, d2_in)
     d0 = -dbar
     d1 = d1_in - dbar
     d2 = d2_in - dbar
@@ -271,9 +273,7 @@ function _row_weights(st::SimState, L::EqLayout, trace_x_weight::Float64)
             end
             for s in 1:L.ns
                 xs = st.x_chem[s, j]
-                s_pair = isodd(s) ? (s + 1) : (s - 1)
-                xc = (s_pair <= L.ns && xs >= st.x_chem[s_pair, j]) ?
-                     max(1.0 - xs - st.x_chem[s_pair, j], 0.0) : max(1.0 - xs, 0.0)
+                xc = max(1.0 - xs, 0.0)
                 w_el = s <= 2 ? w_H : (s <= 4 ? w_He : (s == 5 ? w_D : w_HD))
                 rc_w = trace_x_weight > 0.0 ? (xc / max(xc, trace_x_weight)) : 1.0
                 w_c  = rc_w * rc_w

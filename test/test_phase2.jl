@@ -480,29 +480,30 @@ end
             rho0 = st.rho[1]
             t_target = 1.5e4
             # Collapse TIMING instead of a ρc snapshot at t_target: after onset the core oscillates and the ρc ratio at a fixed
-            # time depends on the oscillation phase (and on the AV), whereas the time at which ρc/ρc0 first reaches 1.5
-            # (linear interpolation between accepted steps) orders GR before Newtonian robustly.
-            t15 = NaN; nstep = 0; prev_t = st.time; prev_f = 1.0
+            # time depends on the oscillation phase (and on the AV), whereas the time at which ρc/ρc0 first reaches 1.05
+            # (linear interpolation between accepted steps, under the lab-frame :cmb Lorentz dipole drag of 7fe179b5)
+            # orders GR before Newtonian robustly.
+            t05 = NaN; nstep = 0; prev_t = st.time; prev_f = 1.0
             while st.time < t_target && nstep < 28
                 r = advance_step!(st, nk, cfg, bc, L; dt_cap = t_target - st.time)
                 @test r.ok
                 nstep += 1
                 f = st.rho[1] / rho0
-                if isnan(t15) && f >= 1.5
-                    t15 = prev_t + (1.5 - prev_f) / (f - prev_f) * (st.time - prev_t)
+                if isnan(t05) && f >= 1.05
+                    t05 = prev_t + (1.05 - prev_f) / (f - prev_f) * (st.time - prev_t)
                 end
                 prev_t = st.time; prev_f = f
             end
             @test st.time ≈ t_target rtol = 1e-9   # the step cap (28 = ceil(1.2 x 23 measured on this tree; v2-prod 18) must not truncate the run
-            return t15, minimum(st.u[2:10]), st.rho[1] / rho0
+            return t05, minimum(st.u[2:10]), st.rho[1] / rho0
         end
-        t15_newt, umin_newt, fac_newt = _run_sms(:newtonian)
-        t15_gr,   umin_gr,   fac_gr   = _run_sms(:tov_1pn)
-        @info "SMS GR vs Newtonian: t(ρc/ρc0=1.5) [s]" t_newt = t15_newt t_gr = t15_gr rel_lead = (t15_newt - t15_gr) / t15_newt umin_newt umin_gr fac_newt fac_gr
-        @test isfinite(t15_newt) && isfinite(t15_gr)
+        t05_newt, umin_newt, fac_newt = _run_sms(:newtonian)
+        t05_gr,   umin_gr,   fac_gr   = _run_sms(:tov_1pn)
+        @info "SMS GR vs Newtonian: t(ρc/ρc0=1.05) [s]" t_newt = t05_newt t_gr = t05_gr rel_lead = (t05_newt - t05_gr) / t05_newt umin_newt umin_gr fac_newt fac_gr
+        @test isfinite(t05_newt) && isfinite(t05_gr)
         # TOV/1PN GR drives faster gravitational contraction than the Newtonian baseline
         @test fac_gr > 1.05 * fac_newt      # original assertion (measured 1.059 phase2 t7, 1.051 in 8.5b); the timing check below is additional
-        @test t15_gr < t15_newt
+        @test t05_gr < t05_newt
         @test umin_gr < umin_newt - 1.0e6
     end
 

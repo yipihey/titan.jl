@@ -317,14 +317,15 @@ using Titan.ExplorerFrame
             @test up_nuc isa Tuple{S, S}
         end
 
-        # Verify bit-identical 43-lane IFT batching in eos_lte_nuc vs 1-lane ForwardDiff.Dual
-        p_rho = ntuple(c -> 0.1 * sin(0.7 * c), Val(43))
-        p_T   = ntuple(c -> 500.0 * cos(0.5 * c), Val(43))
+        # Verify bit-identical _BAND_CHUNK-lane IFT batching in eos_lte_nuc vs 1-lane ForwardDiff.Dual
+        cb_ift = NewtonKrylov._BAND_CHUNK
+        p_rho = ntuple(c -> 0.1 * sin(0.7 * c), Val(cb_ift))
+        p_T   = ntuple(c -> 500.0 * cos(0.5 * c), Val(cb_ift))
         ρ43 = D43(1.5, ForwardDiff.Partials(p_rho))
         T43 = D43(2.5e5, ForwardDiff.Partials(p_T))
-        Y43 = D43[D43(max(Y0[i], 1.0e-30), ForwardDiff.Partials(ntuple(c -> (c == i ? 1.0e-4 : 0.0), Val(43)))) for i in 1:NucNet.NS]
+        Y43 = D43[D43(max(Y0[i], 1.0e-30), ForwardDiff.Partials(ntuple(c -> (c == i ? 1.0e-4 : 0.0), Val(cb_ift)))) for i in 1:NucNet.NS]
         u43, P43 = FreeEnergyEOS.eos_lte_nuc(ρ43, T43, Y43, NucNet.ZZ, NucNet.AA)
-        for c in 1:43
+        for c in 1:cb_ift
             ρ1 = D1(1.5, ForwardDiff.Partials((p_rho[c],)))
             T1 = D1(2.5e5, ForwardDiff.Partials((p_T[c],)))
             Y1 = D1[D1(max(Y0[i], 1.0e-30), ForwardDiff.Partials((c == i ? 1.0e-4 : 0.0,))) for i in 1:NucNet.NS]
@@ -430,12 +431,13 @@ using Titan.ExplorerFrame
         old_mb = build_old_stage(st_mb, cfg_mb)
         sc_mb = compute_scales(st_mb, cfg_mb)
         n_mb = L_mb.neqn * 3
-        # Seed all 43 lanes simultaneously across zone 1 + zone 2 (> 23 active inputs per zone!)
-        δ43 = [D43(0.0, ForwardDiff.Partials(ntuple(c -> (mod1(i, 43) == c ? 1.0 : 0.0), Val(43)))) for i in 1:n_mb]
+        # Full _BAND_CHUNK-lane active Dual{25} residual! (tests multi-batch submask merging when n_act > 20)
+        cb_w = NewtonKrylov._BAND_CHUNK
+        δ43 = [D43(0.0, ForwardDiff.Partials(ntuple(c -> (mod1(i, cb_w) == c ? 1.0 : 0.0), Val(cb_w)))) for i in 1:n_mb]
         R43 = Vector{D43}(undef, n_mb)
         residual!(R43, δ43, st_mb, old_mb, sc_mb, cfg_mb, bc_mb, L_mb, 1.0e3, 0.5; freeze_nonlocal = false)
-        for c in (1, 17, 25, 43)
-            δ1 = [D1(0.0, ForwardDiff.Partials((mod1(i, 43) == c ? 1.0 : 0.0,))) for i in 1:n_mb]
+        for c in (1, 17, 20, cb_w)
+            δ1 = [D1(0.0, ForwardDiff.Partials((mod1(i, cb_w) == c ? 1.0 : 0.0,))) for i in 1:n_mb]
             R1 = Vector{D1}(undef, n_mb)
             residual!(R1, δ1, st_mb, old_mb, sc_mb, cfg_mb, bc_mb, L_mb, 1.0e3, 0.5; freeze_nonlocal = false)
             p43 = [ForwardDiff.partials(R43[i])[c] for i in 1:n_mb]
@@ -492,7 +494,7 @@ using Titan.ExplorerFrame
         for S in (Float64, D1, D43)
             seed = (v, scale) -> S === Float64 ? v :
                 (S === D1 ? D1(v, ForwardDiff.Partials((scale,))) :
-                 D43(v, ForwardDiff.Partials(ntuple(c -> scale * sin(0.31 * c), Val(43)))))
+                 D43(v, ForwardDiff.Partials(ntuple(c -> scale * sin(0.31 * c), Val(NewtonKrylov._BAND_CHUNK)))))
             T_s    = seed(1.35e4, 120.0)
             ne_s   = seed(2.4e13, 1.0e11)
             nHI_s  = seed(5.0e14, 2.0e12)
@@ -1196,8 +1198,9 @@ using Titan.ExplorerFrame
         err_fs_wf = Trbdf2.estimate_error(st_fs0, st_fsg, st_fs1, cfg_eu; dt = 0.5 * dr_fs2 / Constants.C_LIGHT)
         @test err_fs_qs < 0.10
         @test err_fs_wf > 1.0
-        # Photospheric H⁻ thermal-cliff predictor cap active only in dense photosphere zones (`rho >= 1e-11`, `rho*dr >= 100`, `T in [2800, 11000] K`):
+        # Photospheric H⁻ thermal-cliff predictor cap active only in dense photosphere zones (`rho >= 1e-12`, `rho*dr >= 20`, `T in [2800, 25000] K`):
         st_tc0 = copy(st_fs0); st_tc1 = copy(st_fs1)
+        fill!(st_tc0.u, 0.0); fill!(st_tc1.u, 0.0)
         st_tc0.rho[2] = 1.0e-8; st_tc1.rho[2] = 1.0e-8   # dr_fs2 ~ 1e17 cm => rho*dr >> 100
         st_tc0.T[2] = 4000.0; st_tc1.T[2] = 7000.0       # dlnT = 0.56 > 0.22
         @test Trbdf2._thermal_cliff_dt_cap(st_tc0, st_tc1, cfg_eu, 1.0e7) < 5.0e6

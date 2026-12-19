@@ -6,6 +6,15 @@ constants across EOS, chemical kinetics, opacities, radiation transport, and nuc
 """
 module Constants
 
+using ForwardDiff
+
+# Shared ForwardDiff Dual tags & chunk size across TitanMicrophysics and TitanSolver
+struct _NKJvTag end
+struct _NKBandTag end
+const _BAND_CHUNK = 25
+const _NKJvDual   = ForwardDiff.Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
+const _NKBandDual = ForwardDiff.Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
+
 # Fundamental physical constants (CODATA 2018, CGS)
 const C_LIGHT   = 2.99792458e10          # cm s⁻¹
 const H_PLANCK  = 6.62607015e-27         # erg s
@@ -136,6 +145,7 @@ export C_LIGHT, H_PLANCK, H_BAR, K_BOLTZ, G_NEWTON, E_CHARGE, SIGMA_SB, A_RAD,
        CHI_HM_EV, CHI_H_EV, CHI_H2_EV, CHI_HE1_EV, CHI_HE2_EV, D0_H2_EV, D0_H2P_EV, D0_HD_EV,
        CHI_HM_ERG, CHI_H_ERG, CHI_H2_ERG, CHI_HE1_ERG, CHI_HE2_ERG, D0_H2_ERG, D0_H2P_ERG, D0_HD_ERG,
        M_SUN, R_SUN, L_SUN, YR_S, PC_CM, AU_CM, DEFAULT_MG6_EDGES_EV,
-       TITAN_MAX_SLOTS, titan_slot, titan_pfor
+       TITAN_MAX_SLOTS, titan_slot, titan_pfor,
+       _NKJvTag, _NKBandTag, _BAND_CHUNK, _NKJvDual, _NKBandDual
 
 end # module Constants

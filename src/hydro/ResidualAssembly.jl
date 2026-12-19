@@ -883,7 +883,7 @@ end
                 for j in 1:nb; h_edd[g, j] = T(h_ef[g, j]); end
             end
         else
-            titan_pfor(ng) do g
+            for g in 1:ng
                 chi_vol = Vector{T}(undef, nz)
                 sf_g    = Vector{T}(undef, nz)
                 f_col   = Vector{T}(undef, nz)

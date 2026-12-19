@@ -293,32 +293,56 @@ function metal_ions_fixed_hhe(ρ, T, nH2, nH, nHp, nHe, nHep, nHepp, ne_k, mcomp
     memo = _get_metal_memo()
     fl   = (pairs, coulomb, hs, par)
 
-    pidx  = _metal_primal_idx(Tf, spf, nekf, n1_f)
-    pslot = @inbounds memo.primal_slots[pidx]
-    f64_hit = pslot.valid && pslot.Tf === Tf && pslot.spf === spf && pslot.nekf === nekf &&
-              pslot.flags == fl && pslot.nm == nm
-    if f64_hit
+    @inline function _match_pslot(ps::_MetalPrimalSlot)
+        ok_m = ps.valid && ps.Tf === Tf && ps.spf === spf && ps.nekf === nekf &&
+               ps.flags == fl && ps.nm == nm
+        ok_m || return false
         @inbounds for i in 1:nm
-            if pslot.z_ids[i] != ml.ids[i] || pslot.n_vals[i] !== Float64(pval(ml.ns[i]))
-                f64_hit = false
-                break
+            if ps.z_ids[i] != ml.ids[i] || ps.n_vals[i] !== Float64(pval(ml.ns[i]))
+                return false
             end
         end
+        return true
+    end
+
+    pidx1 = _metal_primal_idx(Tf, spf, nekf, n1_f)
+    pidx2 = (pidx1 & (_METAL_PRIMAL_CACHE_N - 1)) + 1
+    pslot1 = @inbounds memo.primal_slots[pidx1]
+    pslot2 = @inbounds memo.primal_slots[pidx2]
+    f64_hit = false
+    if _match_pslot(pslot1)
+        pidx = pidx1
+        pslot = pslot1
+        f64_hit = true
+    elseif _match_pslot(pslot2)
+        pidx = pidx2
+        pslot = pslot2
+        f64_hit = true
+    else
+        pidx = !pslot1.valid ? pidx1 : (!pslot2.valid ? pidx2 : (iseven(memo.cur_slot) ? pidx2 : pidx1))
+        pslot = @inbounds memo.primal_slots[pidx]
     end
     if f64_hit
         m_tup = pslot.m_tup
         ok    = true
         rn    = 0.0
     else
+        wb = _metal_warm_bucket(Tf, nekf, n1_f)
+        mw = @inbounds(memo.warm_valid[wb]) ? @inbounds(memo.warm_m[wb]) : nothing
         mcomp_f = GasComp{Float64}(0.0, 0.0, 0.0, false, false, true,
                                    _map_metals(Float64, n -> Float64(pval(n)), ml))
-        m_tup, ok, rn = _solve_metals_fixed_tup(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par, m_warm = nothing)
+        m_tup, ok, rn = _solve_metals_fixed_tup(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par, m_warm = mw)
+        if !ok && mw !== nothing
+            m_tup, ok, rn = _solve_metals_fixed_tup(mcomp_f, Tf, spf, nekf; pairs, coulomb, hs, par, m_warm = nothing)
+        end
         if ok
+            @inbounds memo.warm_m[wb] = m_tup
+            @inbounds memo.warm_valid[wb] = true
             hi_f = eval_metal_stages(mcomp_f, Tf, exp(m_tup[5]), m_tup[1], m_tup[2], m_tup[3], m_tup[4])[1]
             pslot.Tf    = Tf; pslot.spf = spf; pslot.nekf = nekf; pslot.flags = fl; pslot.nm = nm
-            pslot.z_ids = ntuple(i -> i <= nm ? @inbounds(ml.ids[i]) : UInt8(0), Val(16))
-            pslot.n_vals = ntuple(i -> i <= nm ? Float64(pval(@inbounds(ml.ns[i]))) : 0.0, Val(16))
-            pslot.m_tup = m_tup; pslot.hi_f = hi_f; pslot.lu_valid = false; pslot.valid = true
+            pslot.z_ids = ntuple(i -> i <= nm ? @inbounds(ml.ids[i]) : UInt8(0), Val(20))
+            pslot.n_vals = ntuple(i -> i <= nm ? Float64(pval(@inbounds(ml.ns[i]))) : 0.0, Val(20))
+            pslot.m_tup = m_tup; pslot.hi_f = hi_f; pslot.lu_valid = false; pslot.jhi_valid = false; pslot.valid = true
         end
     end
     ok || throw(EOSConvergenceError(Float64(pval(ρ)), Tf, rn, "metal_ions_fixed_hhe"))
@@ -377,23 +401,67 @@ function _metal_ions_lift(::Type{S}, memo::_MetalFixedMemo, pslot::_MetalPrimalS
     return _metal_ions_fixed_batch1_or_8(S, memo, pslot, m_tup, Tf, spf, nekf, T_S, sp_S, ne_S, mc_S, pairs, coulomb, hs, par)
 end
 
+function _populate_pslot_jhi!(pslot::_MetalPrimalSlot, m_tup::NTuple{5,Float64},
+                              Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
+                              ml::MetalList, kw)
+    nm = ml.len
+    ntot = 8 + nm
+    J_hi = pslot.J_hi
+    @inbounds for q0 in 1:8:ntot
+        nb = min(8, ntot - q0 + 1)
+        u8(idx::Int) = ForwardDiff.Partials{8,Float64}(ntuple(j -> (j <= nb && q0 + j - 1 == idx) ? 1.0 : 0.0, Val(8)))
+        T8  = _MetalBatchDual8(Tf, u8(1))
+        sp8 = (_MetalBatchDual8(spf[1], u8(2)), _MetalBatchDual8(spf[2], u8(3)),
+               _MetalBatchDual8(spf[3], u8(4)), _MetalBatchDual8(spf[4], u8(5)),
+               _MetalBatchDual8(spf[5], u8(6)), _MetalBatchDual8(spf[6], u8(7)))
+        ne8 = _MetalBatchDual8(nekf, u8(8))
+        ids8, ms8, ns8 = _alloc_metal_bufs(_MetalBatchDual8)
+        for i in 1:nm
+            ids8[i] = ml.ids[i]
+            ms8[i]  = ml.masses[i]
+            ns8[i]  = _MetalBatchDual8(pslot.n_vals[i], u8(8 + i))
+        end
+        mc8 = GasComp{_MetalBatchDual8}(zero(_MetalBatchDual8), zero(_MetalBatchDual8), zero(_MetalBatchDual8),
+                                        false, false, true, MetalList{_MetalBatchDual8}(nm, ids8, ms8, ns8))
+        m8  = _metal_fields_lift_tup(m_tup, T8, sp8, ne8, mc8, kw; pslot)
+        hi8 = eval_metal_stages(mc8, T8, exp(m8[5]), m8[1], m8[2], m8[3], m8[4])[1]
+        for j in 1:nb
+            col = q0 + j - 1
+            J_hi[1, col] = ForwardDiff.partials(hi8.n_I)[j]
+            J_hi[2, col] = ForwardDiff.partials(hi8.n_I_ion)[j]
+            J_hi[3, col] = ForwardDiff.partials(hi8.ne_I)[j]
+            J_hi[4, col] = ForwardDiff.partials(hi8.S53_I)[j]
+            J_hi[5, col] = ForwardDiff.partials(hi8.v_ub_I)[j]
+            J_hi[6, col] = ForwardDiff.partials(hi8.f_id_I)[j]
+            J_hi[7, col] = ForwardDiff.partials(hi8.e_ion_I)[j]
+        end
+    end
+    pslot.jhi_valid = all(isfinite, view(J_hi, :, 1:ntot))
+    return pslot.jhi_valid
+end
+
 function _metal_ions_fixed_batch1_or_8(::Type{S}, memo::_MetalFixedMemo, pslot::_MetalPrimalSlot,
                                        m_tup::NTuple{5,Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
                                        T_S::S, sp_S::NTuple{6,S}, ne_S::S, mc_S::GasComp{S},
                                        pairs::Bool, coulomb::Bool, hs::Bool, par::HSPar) where {Tag,C,S<:ForwardDiff.Dual{Tag,Float64,C}}
     act_buf = memo.act_buf1
     nact = 0
+    has_nonfin = false
+    nm = mc_S.metals.len
     @inbounds for c in 1:C
-        ac = _nz_or_nan(ForwardDiff.partials(T_S)[c]) || _nz_or_nan(ForwardDiff.partials(ne_S)[c]) ||
-             _nz_or_nan(ForwardDiff.partials(sp_S[1])[c]) || _nz_or_nan(ForwardDiff.partials(sp_S[2])[c]) ||
-             _nz_or_nan(ForwardDiff.partials(sp_S[3])[c]) || _nz_or_nan(ForwardDiff.partials(sp_S[4])[c]) ||
-             _nz_or_nan(ForwardDiff.partials(sp_S[5])[c]) || _nz_or_nan(ForwardDiff.partials(sp_S[6])[c])
-        if !ac
-            for i in 1:mc_S.metals.len
-                if _nz_or_nan(ForwardDiff.partials(mc_S.metals.ns[i])[c])
-                    ac = true; break
-                end
-            end
+        pT = ForwardDiff.partials(T_S)[c]; pne = ForwardDiff.partials(ne_S)[c]
+        p1 = ForwardDiff.partials(sp_S[1])[c]; p2 = ForwardDiff.partials(sp_S[2])[c]
+        p3 = ForwardDiff.partials(sp_S[3])[c]; p4 = ForwardDiff.partials(sp_S[4])[c]
+        p5 = ForwardDiff.partials(sp_S[5])[c]; p6 = ForwardDiff.partials(sp_S[6])[c]
+        if !(isfinite(pT) && isfinite(pne) && isfinite(p1) && isfinite(p2) && isfinite(p3) && isfinite(p4) && isfinite(p5) && isfinite(p6))
+            has_nonfin = true
+        end
+        ac = _nz_or_nan(pT) || _nz_or_nan(pne) || _nz_or_nan(p1) || _nz_or_nan(p2) ||
+             _nz_or_nan(p3) || _nz_or_nan(p4) || _nz_or_nan(p5) || _nz_or_nan(p6)
+        for i in 1:nm
+            pns = ForwardDiff.partials(mc_S.metals.ns[i])[c]
+            isfinite(pns) || (has_nonfin = true)
+            !ac && pns != 0.0 && (ac = true)
         end
         if ac
             nact += 1
@@ -403,6 +471,57 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, memo::_MetalFixedMemo, pslot::
     hi0 = pslot.hi_f
     nact == 0 && return _lift_hi_zero_outer(S, hi0)
     kw = (; pairs, coulomb, hs, par)
+    if !has_nonfin && (pslot.jhi_valid || _populate_pslot_jhi!(pslot, m_tup, Tf, spf, nekf, mc_S.metals, kw))
+        J_hi = pslot.J_hi
+        if nact == 1
+            c1  = @inbounds act_buf[1]
+            dT  = @inbounds ForwardDiff.partials(T_S)[c1]
+            ds1 = @inbounds ForwardDiff.partials(sp_S[1])[c1]; ds2 = @inbounds ForwardDiff.partials(sp_S[2])[c1]
+            ds3 = @inbounds ForwardDiff.partials(sp_S[3])[c1]; ds4 = @inbounds ForwardDiff.partials(sp_S[4])[c1]
+            ds5 = @inbounds ForwardDiff.partials(sp_S[5])[c1]; ds6 = @inbounds ForwardDiff.partials(sp_S[6])[c1]
+            dne = @inbounds ForwardDiff.partials(ne_S)[c1]
+            @inline function _dot_row1(r::Int)
+                @inbounds s = J_hi[r, 1] * dT + J_hi[r, 2] * ds1 + J_hi[r, 3] * ds2 + J_hi[r, 4] * ds3 +
+                              J_hi[r, 5] * ds4 + J_hi[r, 6] * ds5 + J_hi[r, 7] * ds6 + J_hi[r, 8] * dne
+                @inbounds for i in 1:nm
+                    s += J_hi[r, 8 + i] * ForwardDiff.partials(mc_S.metals.ns[i])[c1]
+                end
+                return s
+            end
+            mkj1(v0::Float64, d1::Float64) = S(v0, ForwardDiff.Partials{C,Float64}(ntuple(c -> c == c1 ? d1 : 0.0, Val(C))))
+            return HeavyIons{S}(hi0.active,
+                                mkj1(hi0.n_I,     _dot_row1(1)),
+                                mkj1(hi0.n_I_ion, _dot_row1(2)),
+                                mkj1(hi0.ne_I,    _dot_row1(3)),
+                                mkj1(hi0.S53_I,   _dot_row1(4)),
+                                mkj1(hi0.v_ub_I,  _dot_row1(5)),
+                                mkj1(hi0.f_id_I,  _dot_row1(6)),
+                                mkj1(hi0.e_ion_I, _dot_row1(7)))
+        end
+        P7 = size(memo.P7_buf, 2) >= C ? memo.P7_buf : zeros(Float64, 7, C)
+        @inbounds for c in 1:C, r in 1:7
+            P7[r, c] = 0.0
+        end
+        @inbounds for ka in 1:nact
+            c   = act_buf[ka]
+            dT  = ForwardDiff.partials(T_S)[c]
+            ds1 = ForwardDiff.partials(sp_S[1])[c]; ds2 = ForwardDiff.partials(sp_S[2])[c]
+            ds3 = ForwardDiff.partials(sp_S[3])[c]; ds4 = ForwardDiff.partials(sp_S[4])[c]
+            ds5 = ForwardDiff.partials(sp_S[5])[c]; ds6 = ForwardDiff.partials(sp_S[6])[c]
+            dne = ForwardDiff.partials(ne_S)[c]
+            for r in 1:7
+                s = J_hi[r, 1] * dT + J_hi[r, 2] * ds1 + J_hi[r, 3] * ds2 + J_hi[r, 4] * ds3 +
+                    J_hi[r, 5] * ds4 + J_hi[r, 6] * ds5 + J_hi[r, 7] * ds6 + J_hi[r, 8] * dne
+                for i in 1:nm
+                    s += J_hi[r, 8 + i] * ForwardDiff.partials(mc_S.metals.ns[i])[c]
+                end
+                P7[r, c] = s
+            end
+        end
+        mkjS(v0::Float64, r::Int) = S(v0, ForwardDiff.Partials{C,Float64}(ntuple(c -> @inbounds(P7[r, c]), Val(C))))
+        return HeavyIons{S}(hi0.active, mkjS(hi0.n_I, 1), mkjS(hi0.n_I_ion, 2), mkjS(hi0.ne_I, 3),
+                            mkjS(hi0.S53_I, 4), mkjS(hi0.v_ub_I, 5), mkjS(hi0.f_id_I, 6), mkjS(hi0.e_ion_I, 7))
+    end
     if nact == 1
         c1 = @inbounds act_buf[1]
         p1(x::S) = ForwardDiff.Partials{1,Float64}((@inbounds(ForwardDiff.partials(x)[c1]),))

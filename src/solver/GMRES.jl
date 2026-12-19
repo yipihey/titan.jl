@@ -50,6 +50,8 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       precond_scale::Union{Nothing,Vector{Float64}} = nothing,
                       row_precond_scale::Union{Nothing,Vector{Float64}} = nothing,
                       rtol_override::Float64 = -1.0,
+                      ω_mer::Union{Nothing,Vector{Float64}} = nothing,
+                      mer_abs_tol::Float64 = 0.0,
                       u_grid_prescribed = nothing,
                       eos_nuc_pre = nothing)
     n = nk.n
@@ -88,7 +90,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     β = sqrt(dotω(view(V, :, 1), view(V, :, 1)))
     if β == 0.0 || !isfinite(β)
         fill!(δ, 0.0)
-        return (ok = isfinite(β), iters = 0, relres = 0.0)
+        return (ok = isfinite(β), iters = 0, relres = 0.0, mer_ok = isfinite(β))
     end
     @. V[:, 1] /= β
     fill!(g, 0.0)
@@ -96,6 +98,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
 
     k_used = 0
     relres = 1.0
+    mer_ok = ω_mer === nothing || mer_abs_tol <= 0.0
     for k in 1:maxit
         nk.gmres_total += 1
         k_used = k
@@ -139,7 +142,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                 break
             end
             fill!(δ, 0.0)
-            return (ok = false, iters = k, relres = Inf)
+            return (ok = false, iters = k, relres = Inf, mer_ok = false)
         end
 
         # Exact matrix-vector product w = J * z_k (lresp_mode = 3 skips nested-Dual dJ in strictly inactive w=0, F_tdc>0 zones)
@@ -151,7 +154,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                 break
             end
             fill!(δ, 0.0)
-            return (ok = false, iters = k, relres = Inf)
+            return (ok = false, iters = k, relres = Inf, mer_ok = false)
         end
 
         # Modified Gram-Schmidt in the ω-inner product (2 passes for numerical orthogonality)
@@ -190,7 +193,40 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
 
         relres = abs(g[k + 1]) / β
         if relres <= rtol || hn == 0.0
-            break
+            if hn == 0.0 || ω_mer === nothing || mer_abs_tol <= 0.0 || abs(g[k + 1]) <= mer_abs_tol
+                mer_ok = true
+                break
+            end
+            # Exact O(k) inverse-Givens recovery of q = H_orig * y_k - β * e_1 so R0 + J * δ_k = V[:, 1:(k+1)] * q
+            fill!(view(y, 1:k), 0.0)
+            qk1 = -g[k + 1]
+            @inbounds for j in k:-1:1
+                t1 = y[j]
+                t2 = j == k ? qk1 : y[j + 1]
+                y[j] = cs[j] * t1 - sn[j] * t2
+                bj   = sn[j] * t1 + cs[j] * t2
+                if j == k
+                    qk1 = bj
+                else
+                    y[j + 1] = bj
+                end
+            end
+            mer2_k = 0.0
+            @inbounds for i in 1:n
+                (has_fmask && fmask[i]) && continue
+                ωmi = ω_mer[i]
+                ωmi > 0.0 || continue
+                s_i = V[i, k + 1] * qk1
+                for j in 1:k
+                    s_i += V[i, j] * y[j]
+                end
+                ri_m = ωmi * s_i
+                mer2_k += ri_m * ri_m
+            end
+            if mer2_k <= mer_abs_tol * mer_abs_tol
+                mer_ok = true
+                break
+            end
         end
     end
 
@@ -214,7 +250,16 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, nk)
         w .+= nk.R0
         direct = sqrt(dotω(w, w)) / β
-        return (ok = isfinite(direct) && direct <= rtol, iters = k_used, relres = direct)
+        if ω_mer !== nothing && mer_abs_tol > 0.0
+            mer2_d = 0.0
+            @inbounds for i in 1:n
+                (has_fmask && fmask[i]) && continue
+                rm = ω_mer[i] * w[i]
+                mer2_d += rm * rm
+            end
+            mer_ok = mer2_d <= mer_abs_tol * mer_abs_tol
+        end
+        return (ok = isfinite(direct) && direct <= rtol && mer_ok, iters = k_used, relres = direct, mer_ok = mer_ok)
     end
-    return (ok = isfinite(relres) && all(isfinite, δ), iters = k_used, relres = relres)
+    return (ok = isfinite(relres) && all(isfinite, δ), iters = k_used, relres = relres, mer_ok = mer_ok)
 end

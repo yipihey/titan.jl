@@ -512,12 +512,15 @@ mutable struct LRespEntry
     conv_key::Vector{Float64}
     conv_owner::Any
     conv_val::NTuple{5,Float64}
+    Hdyn::Union{Nothing,Array{Float64,3}}
+    Hdyn_mask::Vector{Bool}
 end
 LRespEntry() = LRespEntry(Float64[], Float64[], nothing, Float64[], zeros(0, 0), nothing, nothing, nothing, Bool[], 0, false, false,
                           Float64[], nothing, (0.0, 0.0),
                           Float64[], nothing, nothing,
                           Float64[], nothing, nothing,
-                          Float64[], nothing, (0.0, 0.0, 0.0, 0.0, 0.0))
+                          Float64[], nothing, (0.0, 0.0, 0.0, 0.0, 0.0),
+                          nothing, Bool[])
 
 mutable struct LRespCache
     entries::Vector{LRespEntry}
@@ -563,6 +566,7 @@ function lresp_base!(entry::Union{Nothing,LRespEntry}, f_local::F, v::Vector{Flo
     if entry !== nothing
         entry.v = copy(v); entry.ex = copy(ex); entry.owner = owner
         entry.y = y; entry.J = J; entry.aux = aux; entry.H = nothing; entry.Hp = nothing; entry.Hmask = Bool[]
+        entry.Hdyn = nothing; entry.Hdyn_mask = Bool[]
         entry.nlift = 0; entry.miss_probed = false; entry.valid = true
     end
     return y, J, aux

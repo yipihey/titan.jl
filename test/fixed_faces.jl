@@ -14,6 +14,13 @@
         for j in fixed
             expected[(j-1)*L.neqn+L.ir] = 0.0
         end
+        if st.u[1] == Titan.Residuals.inner_velocity(cfg, bc)
+            expected[L.iu] = 0.0
+        end
+        u_out = Titan.Residuals.outer_velocity(bc)
+        if u_out !== nothing && st.u[end] == u_out
+            expected[3*L.neqn+L.iu] = 0.0
+        end
         Titan.NewtonKrylov._restrict_grid_step!(direction,st,old,cfg,bc,L)
         @test isequal(direction,expected)
         # A displaced guess must still be able to correct its own radius.

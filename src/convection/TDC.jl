@@ -117,23 +117,8 @@ end
     return (par.A_s * a * a * _contrast(w,a,U,sup) - drag) / ℓ
 end
 
-"""
-    tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par)
-
-Time-dependent convective enthalpy flux using the parcel thermal-balance temperature excess
-`Δ∇(w) = (A_d w / (A_d w + 2 A_s U a)) sup` (Wuchterl & Feuchtinger 1998, A&A 340, 419, Eq. 12;
-Paxton et al. 2018, ApJS 234, 34, Eq. 12–13): C¹ smooth across `w = 0`, algebraically identical to
-steady-state MLT (`sup - 2 U w / a`) at `tdc_local == 0`, and bounded by radiative eddy damping
-(`∝ 1/U`) out of equilibrium (`U ≫ 1`).
-"""
-@inline function tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par::TDCPar)
-    z = zero(w * a * U * sup * ℓ * ρ * c_P * T * H_P)
-    pval(w) <= 0.0 && return z
-    den = par.A_d * w + 2.0 * par.A_s * U * a
-    pval(den) <= 0.0 && return z
-    w_eff = (par.A_d * w * w) / den
-    return par.A_c * ρ * c_P * T * (ℓ / (2.0 * H_P)) * w_eff * sup
-end
+@inline tdc_flux(w, a, U, sup, ℓ, ρ, c_P, T, H_P, par::TDCPar) =
+    par.A_c * ρ * c_P * T * w * (ℓ / (2.0 * H_P)) * _contrast(w,a,U,sup)
 
 """Separate the two terms in the linear contrast on an active interior face.
 

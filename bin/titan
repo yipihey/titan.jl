@@ -135,7 +135,7 @@ def provenance():
         ROOT / "scripts/milestones.jl",
         ROOT / "bin/titan",
     ]
-    for name in ("src", "configs", "data"):
+    for name in ("src", "subpackages", "configs", "data"):
         files.extend(source_files(name))
     hashes = {str(f.relative_to(ROOT)): sha(f) for f in files}
     patch = git(
@@ -144,6 +144,7 @@ def provenance():
         "HEAD",
         "--",
         "src",
+        "subpackages",
         "scripts/experiment.jl",
         "scripts/h2_inputs.jl",
         "scripts/cia_inputs.jl",

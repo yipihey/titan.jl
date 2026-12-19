@@ -82,8 +82,8 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
             if has_out
                 AL = sph ? (4.0 * π * st_1.r[k]^2)     : 1.0
                 AR = sph ? (4.0 * π * st_1.r[k + 1]^2) : 1.0
-                fL = k > 1  ? AL * uL * vanleer_face(st_1.rho, st_1.r, rc1, uL, k,     nz) : 0.0
-                fR = k < nz ? AR * uR * vanleer_face(st_1.rho, st_1.r, rc1, uR, k + 1, nz) : 0.0
+                fL = k > 1  ? AL * uL * graded_face(st_1.rho, st_1.r, rc1, uL, k,     nz) : 0.0
+                fR = k < nz ? AR * uR * graded_face(st_1.rho, st_1.r, rc1, uR, k + 1, nz) : 0.0
                 md_drain = fR - fL
                 if md_drain > 0.0
                     dm_k = ρ1 * zone_volume(st_1.r[k], st_1.r[k + 1], sph)

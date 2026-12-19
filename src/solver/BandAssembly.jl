@@ -1,7 +1,7 @@
 """
 Assemble the block-pentadiagonal preconditioner `E = (Em2, Em1, E00, Ep1, Ep2)`
-at `δ = 0` using 5-color ForwardDiff with fixed chunk width `_BAND_CHUNK = 43`
-(or `_BAND_FAST_CHUNK = 25` when `precond_only = true` and coupled nuclear isotopes are passive below nuclear burning).
+at `δ = 0` using 5-color ForwardDiff with unified fixed chunk width `_BAND_CHUNK = 25`
+(using single-pass passive-isotope Schur compression when `precond_only = true` and coupled nuclear isotopes are passive below nuclear burning, or chunked 25-lane passes otherwise).
 """
 function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::NewtonScales,
                         cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
@@ -24,8 +24,8 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                  cfg.solver.precond_schur_nuc &&
                  cfg.microphysics.kinetics == :primordial_coupled &&
                  L.ny > 0 &&
-                 (neqn - L.ny) <= (_BAND_FAST_CHUNK - 1) &&
-                 L.ny <= _BAND_FAST_CHUNK
+                 (neqn - L.ny) <= (_BAND_CHUNK - 1) &&
+                 L.ny <= _BAND_CHUNK
 
     if use_fast25
         mc = neqn - L.ny
@@ -60,13 +60,13 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
             end
         end
 
-        D25 = _NKBandFastDual
-        δd25 = resize!(nk.δd_band25, n)
-        Rd25 = resize!(nk.Rd_band25, n)
-        Fd25 = resize!(nk.Fd_band25, nb)
-        zero_p25 = _BAND_FAST_ZERO_P
-        unit_p25 = _BAND_FAST_UNIT_P
-        p_lane = _BAND_FAST_CHUNK
+        D25 = _NKBandDual
+        δd25 = resize!(nk.δd_band, n)
+        Rd25 = resize!(nk.Rd_band, n)
+        Fd25 = resize!(nk.Fd_band, nb)
+        zero_p25 = _BAND_ZERO_P
+        unit_p25 = _BAND_UNIT_P
+        p_lane = _BAND_CHUNK
 
         for color in 1:5
             @inbounds for i in 1:n

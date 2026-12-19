@@ -771,7 +771,7 @@ function _MetalTypedSlot{S}() where {S}
     )
 end
 
-const _METAL_PRIMAL_CACHE_N = 256   # power of 2: holds all 100+ zones simultaneously without eviction
+const _METAL_PRIMAL_CACHE_N = 2048  # power of 2: holds 300+ zones with 2-way linear probing without eviction
 const _METAL_WARM_BUCKETS   = 64
 
 mutable struct _MetalPrimalSlot
@@ -781,20 +781,23 @@ mutable struct _MetalPrimalSlot
     nekf::Float64
     flags::Tuple{Bool,Bool,Bool,HSPar}
     nm::Int
-    z_ids::NTuple{16,UInt8}
-    n_vals::NTuple{16,Float64}
+    z_ids::NTuple{20,UInt8}
+    n_vals::NTuple{20,Float64}
     m_tup::NTuple{5,Float64}
     hi_f::HeavyIons{Float64}
     lu_valid::Bool
     lu_A::Matrix{Float64}
     lu_piv::Vector{Int}
+    jhi_valid::Bool
+    J_hi::Matrix{Float64}
 end
 _MetalPrimalSlot() = _MetalPrimalSlot(
     false, NaN, (0.0, 0.0, 0.0, 0.0, 0.0, 0.0), NaN,
     (true, true, true, DEFAULT_HSPAR), 0,
-    ntuple(_ -> UInt8(0), Val(16)), ntuple(_ -> 0.0, Val(16)),
+    ntuple(_ -> UInt8(0), Val(20)), ntuple(_ -> 0.0, Val(20)),
     (0.0, 0.0, 0.0, 0.0, 0.0), empty_heavy_ions(Float64),
-    false, Matrix{Float64}(undef, 5, 5), Vector{Int}(undef, 5)
+    false, Matrix{Float64}(undef, 5, 5), Vector{Int}(undef, 5),
+    false, Matrix{Float64}(undef, 7, 8 + _MAX_COMP_METALS)
 )
 
 mutable struct _MetalFixedMemo

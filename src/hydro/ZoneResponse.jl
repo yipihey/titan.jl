@@ -478,6 +478,58 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                     dS_D0[a, j] = T(J_resp[2 + a, j], zero_p)
                 end
                 (; ρ = rho, T = Tgas, p = p_D, u = u_D, dp = dp_D0, du = du_D0, dS = dS_D0)
+            elseif entry !== nothing && lresp_lookup(entry, v_base, ex, cfg) !== nothing
+                if entry.Hdyn === nothing || size(entry.Hdyn, 3) != n_ext
+                    entry.Hdyn = zeros(Float64, m_resp, m_resp, n_ext)
+                    entry.Hdyn_mask = fill(false, n_ext)
+                end
+                Hdyn = entry.Hdyn::Array{Float64,3}
+                Hm_d = entry.Hdyn_mask
+                miss_cols = Int[]
+                @inbounds for l in 1:n_ext
+                    Hm_d[l] && continue
+                    pl = ForwardDiff.partials(ins_ext[l])
+                    for c in act
+                        if pl[c] != 0.0
+                            push!(miss_cols, l)
+                            break
+                        end
+                    end
+                end
+                if !isempty(miss_cols)
+                    v_ext = Float64[pval(ins_ext[l]) for l in 1:n_ext]
+                    nm_c  = length(miss_cols)
+                    Dir_m = zeros(Float64, n_ext, nm_c)
+                    @inbounds for (idx_m, l) in enumerate(miss_cols)
+                        Dir_m[l, idx_m] = 1.0
+                    end
+                    f_dyn = _LRespLocalDynY(cfg, f_local.inc_D, lrad, f_local.ng_eff, ns, n_in, f_local.flip_mask, f_local.edges, f_local.pt)
+                    dJ_m  = lresp_dJ(f_dyn, v_ext, m_resp, Dir_m; ny = m_resp)
+                    @inbounds for (idx_m, l) in enumerate(miss_cols)
+                        for j in 1:m_resp, i in 1:m_resp
+                            Hdyn[i, j, l] = dJ_m[i, j, idx_m]
+                        end
+                        Hm_d[l] = true
+                    end
+                end
+                dJ_full = zeros(Float64, m_resp, m_resp, C_p)
+                @inbounds for c in act
+                    for l in 1:n_ext
+                        dl = ForwardDiff.partials(ins_ext[l])[c]
+                        dl == 0.0 && continue
+                        for j in 1:m_resp, i in 1:m_resp
+                            dJ_full[i, j, c] += Hdyn[i, j, l] * dl
+                        end
+                    end
+                end
+                lift_dc(i, j) = T(J_resp[i, j], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ_full[i, j, c]), Val(C_p))))
+                dp_Dc = T[lift_dc(1, j) for j in 1:m_resp]
+                du_Dc = T[lift_dc(2, j) for j in 1:m_resp]
+                dS_Dc = Matrix{T}(undef, ns, m_resp)
+                @inbounds for a in 1:ns, j in 1:m_resp
+                    dS_Dc[a, j] = lift_dc(2 + a, j)
+                end
+                (; ρ = rho, T = Tgas, p = p_D, u = u_D, dp = dp_Dc, du = du_Dc, dS = dS_Dc)
             else
                 v_ext = Float64[pval(ins_ext[l]) for l in 1:n_ext]
                 Dir = Matrix{Float64}(undef, n_ext, length(act))
@@ -1132,13 +1184,25 @@ end
             else
                 lresp_mode
             end
-            g1k, dk, cpk, _, csk = _zone_conv_thermo_lresp(
+            g1k, dk, cpk_raw, _, csk = _zone_conv_thermo_lresp(
                 dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
                 rθ[k], rθ[k + 1], m_ck, 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
                 entry = lcache === nothing ? nothing : lcache.entries[k], freeze_nonlocal, lresp_mode = mode_k,
                 rad_wt = rad_wt_k,
             )
+            # Smooth C∞ positive heat capacity floor `c_{V,ideal} = 1.5 P_gas / (ρ T)` and physical latent-heat ceiling
+            # `50 (c_{V,ideal} + 4 w_rad c_{V,rad})` when `lchem` is active so non-LTE chemically cooling/bleaching zones
+            # never encounter `c_P ≤ 0` or out-of-equilibrium `LinearResponse` resonance poles (< 1e-10 shift in normal gas,
+            # stored directly in `cp_z[k]` so `F_conv` and `sink[:cp]` satisfy the parcel flux identity to machine precision).
+            cp_flr_k = 1.5 * pθ[k] / (dθ[k] * Tθ[k])
+            cp_eps2  = (1.0e-3 * cp_flr_k)^2
+            dcp_k    = cpk_raw - cp_flr_k
+            cp_lo_k  = cp_flr_k + 0.5 * (dcp_k + sqrt(dcp_k * dcp_k + cp_eps2))
+            cv_rad_k = lrad ? (rad_wt_k * (4.0 * A_RAD * Tθ[k]^3 / dθ[k])) : zero(T)
+            cp_cap_k = 50.0 * (cp_flr_k + 4.0 * cv_rad_k)
+            dcap_k   = cp_cap_k - cp_lo_k
+            cpk      = cp_cap_k - 0.5 * (dcap_k + sqrt(dcap_k * dcap_k + cp_eps2))
         else
             pre_k = nuc_pre_θ === nothing ? nothing : nuc_pre_θ[k]
             g1k, dk, cpk, _, csk = _zone_conv_thermo(dθ[k], Tθ[k], cfg, Yk, lte_tab, lrad; nuc_pre = pre_k, rad_wt = rad_wt_k)
@@ -1188,37 +1252,22 @@ end
         ell_j  = cfg.convection.alpha_mlt * HP_j
         ell_if[j] = ell_j
 
-        # Smooth C∞ positive heat capacity floor `c_{V,ideal} = 1.5 P_gas / (ρ T)` and physical latent-heat ceiling
-        # `50 c_{V,ideal}` when `lchem` is active so non-LTE chemically cooling/bleaching zones never encounter `c_P ≤ 0`
-        # or out-of-equilibrium `LinearResponse` resonance poles, while remaining exact (`=== cp_j`) in LTE (`!lchem`).
-        cp_eff_j = if lchem
-            p_gas_j  = 0.5 * (pθ[j - 1] + pθ[j])
-            cp_flr_j = 1.5 * p_gas_j / (rho_j * T_j)
-            cp_eps2  = (0.05 * cp_flr_j)^2
-            dcp_j    = cp_j - cp_flr_j
-            cp_lo_j  = cp_flr_j + 0.5 * (dcp_j + sqrt(dcp_j * dcp_j + cp_eps2))
-            cp_cap_j = 50.0 * cp_flr_j
-            dcap_j   = cp_cap_j - cp_lo_j
-            cp_cap_j - 0.5 * (dcap_j + sqrt(dcap_j * dcap_j + (0.05 * cp_cap_j)^2))
-        else
-            cp_j
-        end
-
         inv_cs2_j = (dθ[j - 1] + dθ[j]) / (pθ[j - 1] + pθ[j])
-        f_sub_j = if !cfg.hydro.hydrostatic
-            m2_b = (uθ[j] * uθ[j]) * inv_cs2_j
+        f_sub_j = if !cfg.hydro.hydrostatic && cfg.mesh.mode != :lagrangian
+            u_rel_j = rws === nothing ? uθ[j] : rws.ur[j]
+            m2_b = (u_rel_j * u_rel_j) * inv_cs2_j
             one(T) / (one(T) + m2_b * m2_b * m2_b)
         else
             one(T)
         end
         sup_j = sup_j * f_sub_j
-        a_j, U_j = tdc_ay(ell_j, g_raw, del_j, HP_j, cp_eff_j, rho_j, kap_j, T_j)
+        a_j, U_j = tdc_ay(ell_j, g_raw, del_j, HP_j, cp_j, rho_j, kap_j, T_j)
         a_if[j]       = a_j
         U_if[j]       = U_j
         sup_if[j]     = sup_j
         eps_if[j]     = cfg.convection.fb_eps * cs_j
         inv_cs2_if[j] = inv_cs2_j
-        F_conv[j] = f_sub_j * tdc_flux(wθ[j], a_j, U_j, sup_j, ell_j, rho_j, cp_eff_j, T_j, HP_j, tdc_par)
+        F_conv[j] = tdc_flux(wθ[j], a_j, U_j, sup_j, ell_j, rho_j, cp_j, T_j, HP_j, tdc_par)
         D_if[j] = f_sub_j * tdc_dmix(wθ[j], ell_j, cs_j, tdc_par)
     end
 

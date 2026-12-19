@@ -12,6 +12,19 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 SpecialFunctions = "276daf66-3868-5448-9aa4-cd146d93841b"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+TitanBase = "7a1d8b41-9e3c-4f2b-a812-3c9f5e6d1024"
+TitanHydro = "7a1d8b44-9e3c-4f2b-a812-3c9f5e6d1024"
+TitanMicrophysics = "7a1d8b42-9e3c-4f2b-a812-3c9f5e6d1024"
+TitanSolver = "7a1d8b43-9e3c-4f2b-a812-3c9f5e6d1024"
+
+[workspace]
+projects = ["subpackages/TitanBase", "subpackages/TitanMicrophysics", "subpackages/TitanHydro", "subpackages/TitanSolver"]
+
+[sources]
+TitanBase = {path = "subpackages/TitanBase"}
+TitanHydro = {path = "subpackages/TitanHydro"}
+TitanMicrophysics = {path = "subpackages/TitanMicrophysics"}
+TitanSolver = {path = "subpackages/TitanSolver"}
 
 [compat]
 ForwardDiff = "0.10, 1"
@@ -19,7 +32,11 @@ HDF5 = "0.17"
 PrecompileTools = "1"
 SpecialFunctions = "2"
 StaticArrays = "1"
-julia = "1.10"
+TitanBase = "2"
+TitanHydro = "2"
+TitanMicrophysics = "2"
+TitanSolver = "2"
+julia = "1.12"
 
 [extras]
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"

@@ -50,51 +50,17 @@ or across extrema). AD-safe with respect to both `q` and `r`.
 end
 
 """
-Face-monotone harmonic van Leer slope for zone `k` in `1:nz` on arbitrary non-uniform
-or spherical meshes `r[1:nz+1]` with zone centroids `rc[1:nz]` (Mignone 2014, JCP 270, 784).
-
-Uses the face-bounded one-sided slopes `g_L = (q[k] - q[k-1]) / (rc[k] - r[k])` and
-`g_R = (q[k+1] - q[k]) / (r[k+1] - rc[k])`:
-- On uniform grids (`rc[k] - r[k] = r[k+1] - rc[k] = Δr/2`), `g_L = 2 dm` and `g_R = 2 dp`,
-  reducing identically to the standard van Leer slope `2 dm dp / (dm + dp)`.
-- On stretched / spherical grids where `rc[k] - r[k] > 0.5 (rc[k] - rc[k-1])`, both
-  reconstructed face states `q(r[k]⁺) = q[k] - s (rc[k] - r[k])` and
-  `q(r[k+1]⁻) = q[k] + s (r[k+1] - rc[k])` remain strict convex combinations of
-  `(q[k-1], q[k])` and `(q[k], q[k+1])` (strictly TVD and positivity-preserving,
-  eliminating negative reconstructed densities/energies across evacuated cavity cliffs)
-  while preserving 2nd-order spatial accuracy on smooth stretched meshes.
-"""
-@inline function vanleer_slope(q, r, rc, k::Int, nz::Int)
-    (k <= 1 || k >= nz) && return zero(q[k]) / (one(rc[k]) * one(r[k]))
-    gl = (q[k] - q[k - 1]) / (rc[k] - r[k])
-    gr = (q[k + 1] - q[k]) / (r[k + 1] - rc[k])
-    vgl = value(gl); vgr = value(gr)
-    if (vgl > 0.0 && vgr > 0.0) || (vgl < 0.0 && vgr < 0.0)
-        s = abs(vgl) + abs(vgr)
-        if !(1.0e-100 < s < 1.0e100)
-            sc = ldexp(1.0, clamp(-exponent(s), -900, 900))
-            gls = gl * sc
-            grs = gr * sc
-            return gl * (grs / (gls + grs))
-        end
-        return gl * gr / (gl + gr)
-    else
-        return zero(gl)
-    end
-end
-
-"""
-Second-order face-monotone van Leer upwinded face value at interior interface `j ∈ 2:nz`
+Second-order van Leer upwinded face value at interior interface `j ∈ 2:nz`
 given advection velocity `v_adv = u_rel[j] = u[j] - u_grid[j]`.
 """
 @inline function vanleer_face(q, r, rc, v_adv, j::Int, nz::Int)
     if value(v_adv) >= 0.0
         # Upwind zone is j - 1
-        s = vanleer_slope(q, r, rc, j - 1, nz)
+        s = vanleer_slope(q, rc, j - 1, nz)
         return q[j - 1] + s * (r[j] - rc[j - 1])
     else
         # Upwind zone is j
-        s = vanleer_slope(q, r, rc, j, nz)
+        s = vanleer_slope(q, rc, j, nz)
         return q[j] - s * (rc[j] - r[j])
     end
 end

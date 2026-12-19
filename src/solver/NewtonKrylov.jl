@@ -15,7 +15,8 @@ module NewtonKrylov
 using LinearAlgebra
 using ForwardDiff
 using ForwardDiff: Dual, value, partials
-using ..Constants: C_LIGHT, EV_ERG, M_H, M_HE
+using ..Constants: C_LIGHT, EV_ERG, M_H, M_HE,
+                   _NKJvTag, _NKBandTag, _BAND_CHUNK, _NKJvDual, _NKBandDual
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, face_area, zone_volume
@@ -29,15 +30,6 @@ using ..Residuals: fixed_radius, inner_velocity, outer_velocity,
                    SIMPLEX_COMP_MIN, _clamp_simplex_pair, _resid_ws, comp_moments,
                    compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!,
                    polish_ynuc_at_trial!
-
-struct _NKJvTag end
-struct _NKBandTag end
-struct _NKBandFastTag end
-const _BAND_CHUNK = 43
-const _BAND_FAST_CHUNK = 25
-const _NKJvDual       = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
-const _NKBandDual     = Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
-const _NKBandFastDual = Dual{ForwardDiff.Tag{_NKBandFastTag,Float64},Float64,_BAND_FAST_CHUNK}
 
 # Only an ordinary step convergence exit can spend the remaining update
 # budget on a thermal correction. Keep the actual scales of this solve.
@@ -75,16 +67,12 @@ mutable struct NKWorkspace
     ωm::Vector{Float64}      # merit-norm row factors of the current Newton iteration
     ωg::Vector{Float64}      # Jacobian-row-max (`1/row_jmax`) GMRES row factors (prevents Fjmax/s_w dilution on TDC w=0 rows)
     ωe::Vector{Float64}      # regularized positive-definite GMRES row factors (floor on zero-weight rows)
-    # Jv is preallocated. Grow each band buffer on first use of that AD width.
-    # Most runs only use one of the two widths. Reuse across all Newton iterations.
+    # Jv is preallocated; unified 25-wide band buffers grow on first use and reuse across iterations.
     δd_jv::Vector{_NKJvDual}
     Rd_jv::Vector{_NKJvDual}
     δd_band::Vector{_NKBandDual}
     Rd_band::Vector{_NKBandDual}
     Fd_band::Vector{_NKBandDual}
-    δd_band25::Vector{_NKBandFastDual}
-    Rd_band25::Vector{_NKBandFastDual}
-    Fd_band25::Vector{_NKBandFastDual}
     # Shamanskii preconditioner scale-ratio buffers, cross-stage Bank+85 state & assembly diagnostics
     s_band::Vector{Float64}
     s_cur::Vector{Float64}
@@ -127,7 +115,6 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         zeros(n), zeros(n), zeros(n), zeros(n), zeros(n), zeros(n),
         Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, n),
         _NKBandDual[], _NKBandDual[], _NKBandDual[],
-        _NKBandFastDual[], _NKBandFastDual[], _NKBandFastDual[],
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
@@ -162,8 +149,6 @@ end
 
 const _BAND_ZERO_P = ForwardDiff.Partials{_BAND_CHUNK,Float64}(ntuple(_ -> 0.0, Val(_BAND_CHUNK)))
 const _BAND_UNIT_P = ntuple(j -> ForwardDiff.Partials{_BAND_CHUNK,Float64}(ntuple(i -> i == j ? 1.0 : 0.0, Val(_BAND_CHUNK))), Val(_BAND_CHUNK))
-const _BAND_FAST_ZERO_P = ForwardDiff.Partials{_BAND_FAST_CHUNK,Float64}(ntuple(_ -> 0.0, Val(_BAND_FAST_CHUNK)))
-const _BAND_FAST_UNIT_P = ntuple(j -> ForwardDiff.Partials{_BAND_FAST_CHUNK,Float64}(ntuple(i -> i == j ? 1.0 : 0.0, Val(_BAND_FAST_CHUNK))), Val(_BAND_FAST_CHUNK))
 
 include("BandAssembly.jl")
 include("AngularPreconditioner.jl")
@@ -785,10 +770,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             # preventing `Fjmax / row_jmax ~ 10⁶` dilution on subsonic convective `L.iw` rows so `δ_w` converges cleanly!).
             if cfg.solver.use_krylov
                 rtol_gm = if trueres < 1.0e-2
-                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 1.0e-9, cfg.solver.gmres_tol))
+                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 1.0e-7, cfg.solver.gmres_tol))
                 else
                     used_reuse ? min(cfg.solver.gmres_tol, 5.0e-4) : cfg.solver.gmres_tol
                 end
+                rtol_mer = max(rtol_gm, trueres < 1.0e-2 ? clamp(0.05 * trueres, 1.0e-6, 1.0e-3) : (used_reuse ? 5.0e-4 : 1.0e-3))
                 ω_gmres = nk.ωg
                 has_fm_r = any(nk.floor_mask)
                 norm_mer2 = 0.0
@@ -805,14 +791,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         norm_gm2  += rg * rg
                     end
                 end
-                rtol_gm_eff = (norm_gm2 > norm_mer2 && norm_gm2 > 0.0) ?
-                    clamp(rtol_gm * sqrt(norm_mer2 / norm_gm2), 1.0e-9, cfg.solver.gmres_tol) : rtol_gm
+                mer_abs_t = (norm_gm2 > norm_mer2 && norm_mer2 > 0.0) ? (rtol_mer * sqrt(norm_mer2)) : 0.0
                 # An optional derivative belongs to the incoming candidate.
                 # A lifted state, reused band or later iterate invalidates it.
                 response = it == 1 && !used_reuse && !did_wake_lift ? angular_response : nothing
                 gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                     row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
-                                    rtol_override = rtol_gm_eff, angular_response = response,
+                                    rtol_override = rtol_gm, ω_mer = ω_mer, mer_abs_tol = mer_abs_t,
+                                    angular_response = response,
                                     u_grid_prescribed, eos_nuc_pre)
                 if !gres.ok
                     used_reuse && continue
@@ -841,17 +827,16 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                             norm_gm2  += rg * rg
                         end
                     end
-                    rtol_gm_eff = (norm_gm2 > norm_mer2 && norm_gm2 > 0.0) ?
-                        clamp(rtol_gm * sqrt(norm_mer2 / norm_gm2), 1.0e-9, cfg.solver.gmres_tol) : rtol_gm
+                    mer_abs_t = (norm_gm2 > norm_mer2 && norm_mer2 > 0.0) ? (rtol_mer * sqrt(norm_mer2)) : 0.0
                     gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                         row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
-                                        rtol_override = rtol_gm_eff,
+                                        rtol_override = rtol_gm, ω_mer = ω_mer, mer_abs_tol = mer_abs_t,
                                         u_grid_prescribed, eos_nuc_pre)
                     if !gres.ok
                         return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                     end
                 end
-                if used_reuse && (gres.relres > rtol_gm_eff || (cross_stage_band && gres.iters > 14))
+                if used_reuse && (gres.relres > rtol_gm || !gres.mer_ok || (cross_stage_band && gres.iters > 14))
                     continue
                 end
                 gmres_it = gres.iters
@@ -957,12 +942,17 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             polish_flr = max(2.50 * tol, 1.0e-10)
             α_last = α
             merit_last = Inf
-            max_g = 0.0
+            max_g = dmax_exp
             if !used_reuse
-                @inbounds for i in 1:n
-                    if !nk.floor_mask[i]
-                        ag = w_row[i] * abs(nk.gdir[i])
-                        ag > max_g && (max_g = ag)
+                @inbounds for kb in 1:nk.nb
+                    off_g = (kb - 1) * L.neqn
+                    for eq_g in 1:L.neqn
+                        (kb <= st.nz && L.ix0 < eq_g <= L.ix0 + L.ns) && continue
+                        i = off_g + eq_g
+                        if !nk.floor_mask[i]
+                            ag = w_row[i] * abs(nk.gdir[i])
+                            ag > max_g && (max_g = ag)
+                        end
                     end
                 end
             end
@@ -989,26 +979,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     α_tay < α || break
                     α = α_tay
                 end
-                if (L.ng > 0 || has_ny_pm) && α > 0.0 && !(tried_raw_alpha1 && tr_ls == 1)
-                    inv_a = 1.0 / α
-                    @inbounds for k in 1:st.nz
-                        off = (k - 1) * L.neqn
-                        for g in 1:L.ng
-                            idx = off + L.iE0 + 2 * g - 1
-                            !nk.floor_mask[idx] && (nk.δ[idx] = _radiation_step(α * nk.gdir[idx], g, st) * inv_a)
-                        end
-                        if has_ny_pm
-                            for yi in 1:L.ny
-                                idx = off + L.iy0 + yi
-                                !nk.floor_mask[idx] && (nk.δ[idx] = _linear_to_posmap_step(α * nk.gdir[idx]) * inv_a)
-                            end
-                        end
-                    end
-                end
                 ls_thr = used_reuse ? (0.5 * merit0) : ((1.0 - 1e-4 * α) * merit0)
                 merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                        α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row;
-                                       remap_x = true)
+                                       remap_x = (α == 1.0 && did_pm_remap))
                 α_last = α
                 merit_last = merit1
                 polish_ok = (tr_ls == 1) && (dmax < 0.5 * prev_polish_dmax) &&
@@ -1070,7 +1044,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         prev_polish_dmax = dmax
                     end
                     dmax_acc, _, dmax_qs_acc = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it;
-                                                                  θdt = θ * dt, fmask = nk.floor_mask, remap_x = true)
+                                                                  θdt = θ * dt, fmask = nk.floor_mask,
+                                                                  remap_x = (α == 1.0 && did_pm_remap))
                     if !used_reuse && α < 0.125 && cfg.solver.use_krylov && L.iw > 0 &&
                        cfg.convection.enabled && cfg.convection.fb_eps == 0.0
                         @inbounds for j in 2:st.nz
@@ -1149,15 +1124,15 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                             end
                         end
                         rtol_gm = if trueres < 1.0e-2
-                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 1.0e-9, cfg.solver.gmres_tol))
+                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 1.0e-7, cfg.solver.gmres_tol))
                         else
                             cfg.solver.gmres_tol
                         end
-                        rtol_gm_eff = (norm_gm2 > norm_mer2 && norm_gm2 > 0.0) ?
-                            clamp(rtol_gm * sqrt(norm_mer2 / norm_gm2), 1.0e-9, cfg.solver.gmres_tol) : rtol_gm
+                        rtol_mer = max(rtol_gm, trueres < 1.0e-2 ? clamp(0.05 * trueres, 1.0e-6, 1.0e-3) : 1.0e-3)
+                        mer_abs_t = (norm_gm2 > norm_mer2 && norm_mer2 > 0.0) ? (rtol_mer * sqrt(norm_mer2)) : 0.0
                         gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                             row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
-                                            rtol_override = rtol_gm_eff,
+                                            rtol_override = rtol_gm, ω_mer = ω_mer, mer_abs_tol = mer_abs_t,
                                             u_grid_prescribed, eos_nuc_pre)
                         if gres.ok
                             gmres_it += gres.iters
@@ -1211,26 +1186,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                 tried_raw_s = false
                                 tr_s = 1
                                 while tr_s <= 12
-                                    if (L.ng > 0 || has_ny_pm) && α > 0.0 && !(tried_raw_s && tr_s == 1)
-                                        inv_a = 1.0 / α
-                                        @inbounds for k in 1:st.nz
-                                            off = (k - 1) * L.neqn
-                                            for g in 1:L.ng
-                                                idx = off + L.iE0 + 2 * g - 1
-                                                !nk.floor_mask[idx] && (nk.δ[idx] = _radiation_step(α * nk.gdir[idx], g, st) * inv_a)
-                                            end
-                                            if has_ny_pm
-                                                for yi in 1:L.ny
-                                                    idx = off + L.iy0 + yi
-                                                    !nk.floor_mask[idx] && (nk.δ[idx] = _linear_to_posmap_step(α * nk.gdir[idx]) * inv_a)
-                                                end
-                                            end
-                                        end
-                                    end
                                     ls_thr = has_crumb_shut_w ? min((1.0 - 1e-4 * α) * merit0, merit1_acc) : ((1.0 - 1e-4 * α) * merit0)
                                     merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                                            α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row;
-                                                           remap_x = true)
+                                                           remap_x = (α == 1.0 && did_pm_shut))
                                     if !has_crumb_shut_w
                                         α_last = α
                                         merit_last = merit1
@@ -1243,7 +1202,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                             prev_polish_dmax = dmax
                                         end
                                         dmax_acc, _, dmax_qs_acc = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it;
-                                                                                      θdt = θ * dt, fmask = nk.floor_mask, remap_x = true)
+                                                                                      θdt = θ * dt, fmask = nk.floor_mask,
+                                                                                      remap_x = (α == 1.0 && did_pm_shut))
                                         copyto!(st, st_try)
                                         accepted = true
                                         shut_improved = true

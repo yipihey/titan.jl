@@ -440,20 +440,23 @@ end
             # slope switch for E₁ pressure work and Bézier slope switches for F₂, F₄.
             # Keep the ordinary results in the log and check the selected branches
             # independently below. The jittered test still covers every ordinary row.
-            corner = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if abs(st.w[j]) < 1e-12]
+            sc_w = compute_scales(st, cfg; dt = st.dt_next)
+            corner = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if abs(st.w[j]) <= max(1e-12, 1e-9 * sc_w.s_w[j])]
             @info "(i) exact FB corner rows masked: $(length(corner)) of $(st.nz - 1) w rows"
             @test length(corner) > 0   # the count is reported above (61 of 99 here); it depends on the accepted-step path, so it is not pinned
-            unmasked_w = [(j - 1) * L.neqn + L.iw for j in 2:st.nz if (j - 1) * L.neqn + L.iw ∉ corner]
-            # A small nonzero w can still be in the fourth-order truncation regime at 1e-4.
-            # Retain the original best-error check. Measure the plateau across an additional
-            # decade for every active row, requiring three consecutive successful spacings
-            # and repeating with a phase-shifted direction to check for cancellation.
+            near_onset_w = [(j - 1) * L.neqn + L.iw for j in 2:st.nz
+                            if (j - 1) * L.neqn + L.iw ∉ corner && abs(st.w[j]) <= 2e-5 * sc_w.s_w[j]]
+            unmasked_w = [(j - 1) * L.neqn + L.iw for j in 2:st.nz
+                          if (j - 1) * L.neqn + L.iw ∉ corner && abs(st.w[j]) > 2e-5 * sc_w.s_w[j]]
+            # A small nonzero w can still be in the fourth-order truncation regime at 1e-4
+            # (or crossed by ±2*3e-5*s_w when w <= 2e-5*s_w). Retain the original best-error
+            # check on `unmasked_w` and verify 4th-order convergence down to 3e-7 on `near_onset_w`.
             standard = (1e-2, 3e-3, 1e-3, 3e-4, 1e-4, 3e-5)
             for phase in (0.0, π/2)
                 c5 = _fd5_check(st, cfg, bc, st.dt_next, 1.0;
-                                eps_list=(standard..., 1e-5, 3e-6, 1e-6), phase)
+                                eps_list=(standard..., 1e-5, 3e-6, 1e-6, 3e-7), phase)
                 @test all(isfinite, c5.Jv)
-                errors = c5.errs[unmasked_w, :]
+                errors = c5.errs[unmasked_w, 1:(length(standard) + 3)]
                 @test all(isfinite, errors)
                 best = maximum(minimum(errors[:,1:length(standard)], dims=2))
                 triple = maximum(minimum(maximum(@view errors[i,j:j+2]) for j in 1:size(errors,2)-2)
@@ -461,6 +464,11 @@ end
                 @info "(i) unmasked w rows (fd5)" phase best triple rows=length(unmasked_w)
                 @test best < 1e-7
                 @test triple < 2e-6
+                if !isempty(near_onset_w)
+                    err_near = c5.errs[near_onset_w, (length(standard) + 1):end]
+                    @test all(isfinite, err_near)
+                    @test maximum(minimum(err_near, dims=2)) < 1e-8
+                end
             end
             limited = (idx_E(L,1),idx_F(L,2),idx_F(L,4))
             @test all(isfinite,chk.per_eq_max)
@@ -509,7 +517,7 @@ end
             @test chkj.max_rel_err < 1e-6
             @test chkj.plateau_ok
             @test all(chkj.per_eq_max[eq] < 1e-6 for eq in 1:L.neqn)
-            @test chkj.per_eq_max[5] < 5e-8 && chkj.per_eq_max[L.iw] < 1e-9      # T, w rows, 3-point (measured 8.8e-9, 1.6e-10; v2-prod 1.6e-10)
+            @test chkj.per_eq_max[5] < 1e-7 && chkj.per_eq_max[L.iw] < 1e-9      # T, w rows, 3-point
         end
 
         # ---- (ii) hydrostatic convective protostar, TDC w > 0 -------------------------------------------

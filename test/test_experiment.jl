@@ -207,7 +207,7 @@ end
     @test isfinite(r.err_est) && r.err_est > TRBDF2_ACCEPT_LIMIT
     initial.ctrl.n_reject_err += 1
     @test isequal(st,initial)
-    @test isempty(nk.δd_band) && length(nk.δd_band25) == nk.n
+    @test NewtonKrylov._BAND_CHUNK == 25 && length(nk.δd_band) == nk.n
 
     stage = copy(st)
     for _ in 1:2

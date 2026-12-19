@@ -41,7 +41,7 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
     # (while leaving nuclear burning `e_y`, supersonic/transonic flows, optically thin collapse, and `>= 1% M_hs`
     # zones at full weight `1.0`).
     w_core = ones(Float64, nz)
-    if sph && nz >= 2
+    if cfg.mesh.mode == :eulerian && sph && nz >= 2
         M_hs = 0.0
         @inbounds for k in 1:nz
             drk = max(st_1.r[k + 1] - st_1.r[k], 0.0)

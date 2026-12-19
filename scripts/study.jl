@@ -10,7 +10,7 @@ function archive_inputs(root, target, budget; extra=String[])
     repo=dirname(@__DIR__)
     inputs = [joinpath(repo,n) for n in ("bin/titan","Project.toml","Manifest.toml","scripts/experiment.jl",
                                         "scripts/study.jl","scripts/references.jl","scripts/milestones.jl")]
-    for name in ("src","configs","data"), (d,_,files) in walkdir(joinpath(repo,name)), f in files
+    for name in ("src","subpackages","configs","data"), (d,_,files) in walkdir(joinpath(repo,name)), f in files
         startswith(f, ".") && continue
         # Same exclusion as bin/titan for the unused LTE table and temporary files.
         name == "data" && occursin(r"^fe_lte_X.*_Y.*_Z.*_.*\.h5",f) && continue

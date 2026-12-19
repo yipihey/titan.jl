@@ -345,11 +345,21 @@ using Titan.Trbdf2
         rep = check_step_energy(st_before, st_c, cfg_cons, bc_c, r_step.dt_used, 0.5)
         @test rep.rel_imbalance < 1e-9
 
-        # HARD CI GATE 3: Exact HDF5 Restart Bit-Identity (with x_chem + h2_pops!)
-        st_r = SimState(nz, cfg_cons; nh2lev = length(DEFAULT_H2_MODEL.levels))
+        # HARD CI GATE 3: Exact HDF5 Restart Bit-Identity (h2_pops storage + coupled x_chem trajectory)
+        st_h2 = SimState(nz, cfg_cons; nh2lev = length(DEFAULT_H2_MODEL.levels))
+        st_h2.r .= st.r; st_h2.m .= st.m; st_h2.rho .= st.rho; st_h2.T .= st.T
+        st_h2.E .= st.E; st_h2.x_chem .= st.x_chem
+        st_h2.h2_pops[1, :] .= 1.0
+        @test_throws ArgumentError advance_step!(st_h2, nk_c, cfg_cons, bc_c, L_c)
+        tmp_h2 = tempname() * ".h5"
+        save_checkpoint(tmp_h2, st_h2, cfg_cons)
+        st_h2_2, cfg_h2_2 = load_checkpoint(tmp_h2)
+        rm(tmp_h2; force = true)
+        @test isequal(st_h2, st_h2_2) && cfg_h2_2 == cfg_cons
+
+        st_r = SimState(nz, cfg_cons)
         st_r.r .= st.r; st_r.m .= st.m; st_r.rho .= st.rho; st_r.T .= st.T
         st_r.E .= st.E; st_r.x_chem .= st.x_chem
-        st_r.h2_pops[1, :] .= 1.0
         advance_step!(st_r, nk_c, cfg_cons, bc_c, L_c)
         tmp = tempname() * ".h5"
         save_checkpoint(tmp, st_r, cfg_cons)
