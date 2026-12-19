@@ -45,6 +45,19 @@ using Titan.NewtonKrylov: NKWorkspace
 using Titan.PrimordialNet: I_H2
 using Printf: @sprintf
 
+# At a stage the stored net includes the negative time derivative.
+# Keep it separate from the instantaneous sum of the accelerations.
+function momentum_sample(k,st,old,ws,sink)
+    a = sink[:momentum]
+    dual(dm) = (dm[k]+dm[k+1])/2
+    row = (;old_g=dual(old.dm),old_u=old.u[k+1],new_g=dual(ws.dmn),new_u=st.u[k+1],
+           eval_g=dual(ws.dmθ),gravity=a.gravity[k],pressure=a.pressure[k],
+           radiation=a.radiation[k],viscosity=a.viscosity[k],advection=a.advection[k],
+           excess_accel=a.net[k])
+    all(isfinite,values(row)) || error("Nonfinite momentum at face $k")
+    row
+end
+
 # The heat flux, tracer and momentum blocks use the stage gas and radiation
 # state. None needs the line source in the energy row. Reuse the
 # solver's pre-transfer diagnostic pass without refreshing the line cache.
@@ -69,18 +82,8 @@ function convection_stage(st,old,cfg,bc,L,dt,θ;shells=false,momentum_face=1)
     mix = ws.C_mix[j]*(x[j]-x[j-1])
     chem = ws.dmθ[1]*sink[:dxH2_dt][1]
     all(isfinite,(face_x,mass_in,mix,chem)) || error("Nonfinite central H₂ budget")
-    # At a stage the stored net includes the negative time derivative.
-    # Keep it separate from the instantaneous sum of the accelerations.
     momentum = if !cfg.hydro.hydrostatic
-        a = sink[:momentum]
-        k = momentum_face
-        dual(dm) = (dm[k]+dm[k+1])/2
-        row = (;old_g=dual(old.dm),old_u=old.u[k+1],new_g=dual(ws.dmn),new_u=st.u[k+1],
-               eval_g=dual(ws.dmθ),gravity=a.gravity[k],pressure=a.pressure[k],
-               radiation=a.radiation[k],viscosity=a.viscosity[k],advection=a.advection[k],
-               excess_accel=a.net[k])
-        all(isfinite,values(row)) || error("Nonfinite momentum at face $k")
-        row
+        momentum_sample(momentum_face,st,old,ws,sink)
     end
     # Copy the powers now. The next residual overwrites the workspace.
     power = shells ? [face_area(ws.rθ[i],true)*sink[:F_conv][i] for i in 1:st.nz+1] : nothing

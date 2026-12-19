@@ -562,6 +562,8 @@ const PANELS = [
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
+  { s: "struct", t: "Outer face velocity (km s⁻¹)", face: true, c: [["u_outer"]], ref: 0, cur: true },
+  { s: "struct", t: "Outer face velocity estimate (km s⁻¹)", face: true, c: [["u_outer_est"]], ref: 0, cur: true },
   { s: "struct", t: "Signed radial Mach number", c: [["radial_mach", "u / cₛ"]], ref: 0, cur: true },
   { s: "struct", t: "Density and temperature across each face", face: true, cur: true, log: true, abs: true, leg: true,
     c: [["face_dlnrho", "Δln ρ", false, false, "--run-a"], ["face_dlnT", "Δln T", false, false, "--run-b"],
@@ -1138,6 +1140,27 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
     fields:["h2_rate_neutral","h2_rate_net"]};
 }
 const shellVelocity = "Mean of inner and outer face velocities [km/s], positive outward. Momentum terms use the outer face.";
+const outerSpeedNotes = {
+  u_outer_est: "Outer face velocity [km/s], positive outward. Starting at zero at the origin, subtract the signed inner face velocity from twice the shell mean. Check u_outer_width before interpreting a reversal.",
+  u_outer_width: "Accumulated Float32 rounding half-width [km/s] for u_outer_est, assuming a stationary centre. The sign is uncertain when the magnitude is within this width. Any centre speed error propagates with alternating sign."
+};
+function faceSpeeds(means) {
+  let inner = 0, width = 0;
+  const widths = new Float64Array(means.length);
+  const speeds = mapZones(means,(v,k)=>{
+    // Twice the maximum distance to a Float32 rounding boundary.
+    // At powers of two take the larger spacing. Zero and subnormals
+    // have the same spacing. A missing mean affects every later face.
+    if (!finite(v)) v = NaN;
+    const spacing = 2 ** Math.max(-149, Math.floor(Math.log2(Math.abs(v)))-23);
+    width += spacing + Number.EPSILON*(2*Math.abs(v)+Math.abs(inner)+width);
+    widths[k] = width;
+    inner = 2*v-inner;
+    return inner;
+  });
+  return {u_outer_est:speeds,u_outer_width:widths};
+}
+const speedAtFace = field => field==="u_outer" || field==="u_outer_est" || field==="u_outer_width";
 for (const [key,label] of [["max_shell_u","Maximum signed shell velocity (km/s)"],
                            ["max_shell_u_zone","Zone at maximum signed shell velocity"]]) {
   siteTracks[key] = {label:[label,false], fields:["u"],
@@ -2052,6 +2075,10 @@ async function loadRun(e, retry=true) {
     // for the schema that records the momentum terms on shell boundaries.
     if (desc.u === "u [km/s]" && desc.mom_pressure?.includes("at zone outer face"))
       desc.u = shellVelocity;
+    const estimateSpeed = e.regular_sphere===true && desc.u===shellVelocity &&
+      desc.logr_o?.includes("[R_sun]") && !("u_outer" in desc) &&
+      Object.keys(outerSpeedNotes).every(k=>!(k in desc));
+    if (estimateSpeed) Object.assign(desc,outerSpeedNotes);
     if (desc.Mdot === "Mdot = -4 pi r^2 rho u [M_sun/yr] (rho of the zone outside the interface)")
       desc.Mdot = "Mean of inner and outer face estimates −4πr²ρu [M☉/yr]. Each uses the exterior shell density, repeating the last density at the boundary. Positive inward. The absolute value plot hides the sign. The surface history uses a separate estimator.";
     if (desc.xH2 === "x(H2) (per H nucleus)") desc.xH2 = "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
@@ -2216,6 +2243,7 @@ async function loadRun(e, retry=true) {
       }
       const a = new Float32Array(buf, fr.off, fr.n * nf), f = Object.create(null), s = Object.create(null);
       names.forEach((k, j) => f[k] = a.subarray(j * fr.n, (j + 1) * fr.n));
+      if (estimateSpeed) Object.assign(f,faceSpeeds(f.u));
       for (const k of rateKeys) {
         const exponent = f["exp2_"+k];
         f[k] = mapZones(f["frac_"+k],(m,j)=>m * 2 ** exponent[j]);
@@ -3404,7 +3432,7 @@ function massSample(fr,track) {
       const f=(track.mass-inner)/(outer-inner);
       const radius=Math.cbrt((1-f)*a*a*a+f*b*b*b);
       let value=q[k];
-      if (track.field==="u_outer") {
+      if (speedAtFace(track.field)) {
         const left=k ? q[k-1] : 0;
         value=f===1 ? q[k] : left+(q[k]-left)*(radius-a)/(b-a);
       }
@@ -3465,7 +3493,7 @@ function drawTrack() {
   $("zoneNote").hidden = !track;
   if (track) {
     const sampling = track.mass ? " Fixed enclosed mass. Radius assumes uniform density within each shell. " +
-      (track.field==="u_outer" ? "Velocity is linear in radius between faces, with zero velocity at the origin." :
+      (speedAtFace(track.field) ? "Interpolate linearly in radius between faces, starting at zero at the origin." :
         "Values use the containing zone unchanged, including its outer face for face fields. A zone switch can cause a jump.") +
       " Float32 log coordinates limit accuracy in narrow shells. Mixing can change which material is present." :
       " The zone number stays fixed as the mesh changes. It may sample different gas and radii over time or across runs.";
@@ -4051,7 +4079,8 @@ function probe() {
   $("trackMass").disabled = !(probeMass()>0);
   const v = fr.f[k][z - 1];
   $("sample").textContent = !Number.isInteger(z) || z < 1 ? "Choose a zone from 1 to " + fr.n :
-    finite(v) ? v.toPrecision(9) : "Unavailable";
+    finite(v) ? v.toPrecision(9) + (k==="u_outer_est" && finite(fr.f.u_outer_width?.[z-1]) ?
+      " ± " + fr.f.u_outer_width[z-1].toExponential(2) + " km/s" : "") : "Unavailable";
   $("definition").textContent = R.desc[k];
   const segment = solverSegment(R,fr.s.step);
   const e = segment ? {...R.source,...segment} : R.source;

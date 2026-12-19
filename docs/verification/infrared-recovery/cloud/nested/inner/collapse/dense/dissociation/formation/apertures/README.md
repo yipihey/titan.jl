@@ -6,6 +6,10 @@ changes the phase of this event enough to reverse the sign of the measured
 mass change in a fixed sphere. Neither the central temperature maximum nor
 this temporary expansion demonstrates nuclear ignition.
 
+The [integrated momentum comparison](impulse/README.md) separates
+force and timing differences, tests both solver stages and checks
+the new outer-face velocity estimate in the explorer.
+
 ## Comparing the same spheres
 
 The two runs begin independently at z = 19. Their solver trees differ in
