@@ -1,4 +1,5 @@
-// Compare the adjacent-face reconstruction to all six checkpoint fluxes.
+// Compare the adjacent-face reconstruction to checkpoint radiation and
+// (when supplied) convection at the two faces bracketing the switch.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {chromium} = require("playwright");
@@ -38,21 +39,27 @@ const {download} = require("./explorer_numeric_csv.cjs");
       return calls.join()==="M0,L1,M2,P1,P2";
     }));
     const table=new Map((await download(page,"#trackCSV")).map(s=>[s.step,s]));
-    for (let i=1;i<rows.length;i++) {
-      const a=rows[i-1], b=rows[i], s=table.get(b.step);
-      const key="L_face_"+Math.max(a.face,b.face);
-      const fixed=b[key]-a[key], change=b.L_ph-a.L_ph;
-      assert.equal(s.L_ph_change,change);
-      assert(Math.abs(s.L_ph_fixed-fixed)<=s.L_ph_error);
-      assert(Math.abs(s.L_ph_shift-(change-fixed))<=s.L_ph_error);
-      if (a.face===b.face) assert.equal(s.L_ph_error,0);
-      else console.log(path,b.step,s.L_ph_change,s.L_ph_fixed,s.L_ph_shift,s.L_ph_error);
-    }
-    for (const key of ["L_ph_change","L_ph_fixed","L_ph_shift"]) {
-      await page.tap('[data-phot="'+key+'"]');
-      assert.equal(await page.inputValue("#ty"),key);
-      assert.match(await page.textContent("#chemNote"),/Rosseland/);
-      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    const channels=header.includes("L_conv_face_") ? ["L","L_conv"] : ["L"];
+    for (const channel of channels) {
+      const prefix=channel+"_ph";
+      for (let i=1;i<rows.length;i++) {
+        const a=rows[i-1], b=rows[i], s=table.get(b.step);
+        const key=channel+"_face_"+Math.max(a.face,b.face);
+        const fixed=b[key]-a[key], change=b[prefix]-a[prefix];
+        const error=s[prefix+"_error"];
+        assert.equal(s[prefix+"_change"],change);
+        assert(Math.abs(s[prefix+"_fixed"]-fixed)<=error);
+        assert(Math.abs(s[prefix+"_shift"]-(change-fixed))<=error);
+        if (a.face===b.face) assert.equal(error,0);
+        else console.log(path,b.step,channel,change,fixed,change-fixed,error);
+      }
+      for (const part of ["change","fixed","shift"]) {
+        const key=prefix+"_"+part;
+        await page.tap('[data-phot="'+key+'"]');
+        assert.equal(await page.inputValue("#ty"),key);
+        assert.match(await page.textContent("#chemNote"),/Rosseland/);
+        assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      }
     }
     assert(await page.evaluate(()=>{
       const sample=(step,r_ph,L_ph)=>({s:{step,r_ph,L_ph,time_s:step,time_lo_s:0,dt_s:1},
@@ -61,12 +68,23 @@ const {download} = require("./explorer_numeric_csv.cjs");
                     sample(5,100,8),sample(6,10,4),sample(7,100,8)];
       frames[5].f.L[2]=NaN;
       photosphereHistory(frames);
+      for (const frame of frames) frame.s.L_conv_ph=frame.s.L_ph;
+      photosphereHistory(frames,"L_conv_ph","L_conv");
       const [a,b,c,d,e,f,g]=frames.map(fr=>fr.s);
-      return Number.isNaN(a.L_ph_change) && b.L_ph_fixed===2 && b.L_ph_shift===2 &&
+      return Number.isNaN(b.L_conv_ph_fixed) && b.L_conv_ph_change===4 &&
+        Number.isNaN(a.L_ph_change) && b.L_ph_fixed===2 && b.L_ph_shift===2 &&
         c.L_ph_fixed===-2 && c.L_ph_shift===-2 && d.L_ph_change===5 &&
         Number.isNaN(d.L_ph_fixed) && Number.isNaN(e.L_ph_change) &&
         Number.isNaN(f.L_ph_shift) && Number.isNaN(g.L_ph_fixed);
     }));
+    if (channels.includes("L_conv")) {
+      target.searchParams.set("view","photosphere-convection");
+      if (html) await page.route(target.href,route=>route.fulfill({path:html,contentType:"text/html"}));
+      await page.goto(target.href);
+      await page.waitForFunction(()=>window.__ready);
+      assert.equal(await page.inputValue("#ty"),"L_conv_ph_fixed");
+      assert.equal(await page.evaluate(()=>RUNS[ST.run].frames[ST.i].s.step),jump.step);
+    }
     assert.deepEqual(errors,[]);
     console.log(path,rows.length-1,"intervals verified");
   } finally { await browser.close(); }

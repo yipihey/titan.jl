@@ -448,9 +448,12 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <p class="note">Optical depth is integrated inward from zero at the mesh boundary. A group with no face above 2/3 leaves a gap. Negative luminosities are drawn dotted as their magnitude.</p>
     <div id="photControls" hidden>
       <strong>Grey photosphere · luminosity per step</strong>
-      <button type="button" data-phot="L_ph_change">Total change</button>
-      <button type="button" data-phot="L_ph_fixed">Fixed-radius change</button>
-      <button type="button" data-phot="L_ph_shift">Change of face</button>
+      <button type="button" data-phot="L_ph_change">Radiation · total</button>
+      <button type="button" data-phot="L_ph_fixed">Radiation · fixed radius</button>
+      <button type="button" data-phot="L_ph_shift">Radiation · face switch</button>
+      <button type="button" data-phot="L_conv_ph_change">Convection · total</button>
+      <button type="button" data-phot="L_conv_ph_fixed">Convection · fixed radius</button>
+      <button type="button" data-phot="L_conv_ph_shift">Convection · face switch</button>
     </div>
   </section>
 
@@ -1489,29 +1492,33 @@ function surfaceInterval(a,b) {
   const rate = (right-left)*31557600/b.dt_s;
   if (finite(rate) && finite(shift)) return {radius,rate,shift,flow:right-left,left,right};
 }
-const photLabels = {
-  L_ph_change:["Grey photosphere · luminosity change per step (L☉)",false],
-  L_ph_fixed:["Grey photosphere · change at fixed radius (L☉)",false],
-  L_ph_shift:["Grey photosphere · change from selecting a new face (L☉)",false],
-  L_ph_error:["Grey photosphere · face reconstruction uncertainty (L☉)",false]
-};
-const photNote = "The grey photosphere is the outermost face with Rosseland optical depth above 2/3. Its signed luminosity sums continuum fluxes at that face. Selecting a different face can cause a jump.";
-couplingNotes.L_ph = couplingNotes.r_ph = photNote;
-for (const key of Object.keys(photLabels))
-  couplingNotes[key] = photNote+" Compare consecutive steps at the larger of the two radii. The face term is the remaining change. A single face switch uses the intervening shell’s mean luminosity. Uncertainty covers Float32 export rounding only. Unresolved contributions or jumps across several shells leave gaps.";
-function photosphereHistory(frames) {
-  const keys=Object.keys(photLabels);
+const photLabels = {};
+const photNote = "The grey photosphere is the outermost face with Rosseland optical depth above 2/3. Selecting a different face can cause a jump.";
+couplingNotes.r_ph = photNote;
+for (const [key,kind,definition] of [
+  ["L_ph","Radiation","Signed luminosity sums continuum fluxes at that face."],
+  ["L_conv_ph","Convection","Signed convective luminosity measures enthalpy transport there. It can be large inside the accretion shock."]]) {
+  couplingNotes[key]=photNote+" "+definition;
+  for (const [part,title] of [["change","change per step"],["fixed","change at fixed radius"],
+       ["shift","change from selecting a new face"],["error","face reconstruction uncertainty"]]) {
+    const field=key+"_"+part;
+    photLabels[field]=["Grey photosphere · "+kind+" · "+title+" (L☉)",false];
+    couplingNotes[field]=couplingNotes[key]+" Compare consecutive steps at the larger of the two radii. The face term is the remaining change. A single face switch uses the intervening shell’s mean luminosity. Uncertainty covers Float32 export rounding only. Unresolved contributions or jumps across several shells leave gaps.";
+  }
+}
+function photosphereHistory(frames,key="L_ph",profile="L") {
+  const change=key+"_change", atRadius=key+"_fixed", fromFace=key+"_shift", uncertainty=key+"_error";
   for (let i=0;i<frames.length;i++) {
     const b=frames[i].s;
-    for (const key of keys) b[key]=NaN;
+    b[change]=b[atRadius]=b[fromFace]=b[uncertainty]=NaN;
     if (!i) continue;
     const a=frames[i-1].s;
     if (b.step!==a.step+1 || !validAdvance(a,b,b.dt_s) || !(a.r_ph>0 && b.r_ph>0) ||
-        ![a.L_ph,b.L_ph,a.r_ph,b.r_ph].every(finite)) continue;
-    b.L_ph_change=b.L_ph-a.L_ph;
+        ![a[key],b[key],a.r_ph,b.r_ph].every(finite)) continue;
+    b[change]=b[key]-a[key];
     if (a.r_ph===b.r_ph) {
-      b.L_ph_fixed=b.L_ph_change;
-      b.L_ph_shift=b.L_ph_error=0;
+      b[atRadius]=b[change];
+      b[fromFace]=b[uncertainty]=0;
       continue;
     }
     const outward=b.r_ph>a.r_ph;
@@ -1520,17 +1527,17 @@ function photosphereHistory(frames) {
     const hi=Math.fround(Math.log10(Math.max(a.r_ph,b.r_ph)));
     const j=f.logr_o.indexOf(lo);
     if (j<0 || !(hi>lo) || f.logr_o[j+1]!==hi || f.logr_o[j+2]===hi) continue;
-    // L[j+1] averages the two adjacent face powers. Recover the outer
+    // The shell averages the two adjacent face powers. Recover the outer
     // power at the epoch where the inner face was selected.
-    const mean=f.L[j+1];
+    const mean=f[profile]?.[j+1];
     if (!finite(mean)) continue;
-    const outer=2*mean-s.L_ph;
-    const fixed=outward ? b.L_ph-outer : outer-a.L_ph;
-    const shift=outward ? outer-a.L_ph : b.L_ph-outer;
+    const outer=2*mean-s[key];
+    const fixed=outward ? b[key]-outer : outer-a[key];
+    const shift=outward ? outer-a[key] : b[key]-outer;
     const error=2*(Math.abs(mean)*float32Relative+2**-150);
-    b.L_ph_error=error;
-    if (Math.abs(fixed)>error) b.L_ph_fixed=fixed;
-    if (Math.abs(shift)>error) b.L_ph_shift=shift;
+    b[uncertainty]=error;
+    if (Math.abs(fixed)>error) b[atRadius]=fixed;
+    if (Math.abs(shift)>error) b[fromFace]=shift;
   }
 }
 const fuelLabels = {
@@ -2378,6 +2385,8 @@ async function loadRun(e, retry=true) {
         desc.L?.includes("L [L_sun]") && desc.L.includes("interface values averaged onto the cells") &&
         Object.keys(photLabels).every(k=>!meta.scalars.includes(k))) {
       photosphereHistory(frames);
+      if (desc.L_conv?.includes("L_conv [L_sun]") && desc.L_conv.includes("TDC enthalpy flux"))
+        photosphereHistory(frames,"L_conv_ph","L_conv");
       for (const key of Object.keys(photLabels)) if (frames.some(fr=>finite(fr.s[key]))) derived.push(key);
     }
     if (e.regular_sphere===true && desc.logm_o?.includes("[M_sun]") &&
@@ -4732,6 +4741,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     ["dissociation","destruction_mass"],["molecular","molecular_mass"],["h2-front","h2_front_radius"],
     ["deuterium","surface_D_mass"],["deuterium-step","surface_D_fixed"],
     ["photosphere-step","L_ph_fixed"],
+    ["photosphere-convection","L_conv_ph_fixed"],
     ["wave","max_shell_u"],["hd","centre_hd_fractionation"],
     ["hd-exchange","centre_h2_hd_share"],
     ["h2-net","centre_h2_net_fraction"],["line-step","centre_line_step"],

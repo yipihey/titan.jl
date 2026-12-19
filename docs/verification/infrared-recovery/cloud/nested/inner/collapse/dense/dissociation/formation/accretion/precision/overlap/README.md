@@ -10,6 +10,8 @@ The [Run 103 endpoint and Run 104 handoff](native.md) include the
 first curvature measurements recorded directly by the solver.
 The [step 1822 refinement](refinement/README.md) tests the largest
 optical residual and identifies a separate IR flux convergence issue.
+The [Run 104 photosphere audit](photosphere/README.md) separates the
+change of sampling radius from changes in convection at the shock.
 
 ## Solver work and radiation balance
 
