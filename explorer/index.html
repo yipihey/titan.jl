@@ -559,6 +559,8 @@ const PANELS = [
     c: [["relative_momentum"]], none: "No nonzero ratios here. Probe a face for zeros or missing data." },
   { s: "struct", t: "Static force imbalance / |gravity|", face: true, cur: true, ref: 0,
     c: [["static_imbalance", "outward positive"]] },
+  { s: "struct", t: "Estimated gas work by shell |L| (L☉)", log: true, abs: true, leg: true, cur: true,
+    c: [["gravity_work_est", "gravity correction"], ["compression_est", "gas compression"]] },
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
@@ -928,6 +930,62 @@ function pressurePrecision(f) {
     previousR=r; previousMass=m; previousP=p;
   }
   return out;
+}
+const gasWorkNote = "Instantaneous estimate in L☉ on a fixed spherical grid. Positive heats gas. Dotted segments cool. Float32 logs and reconstructed speeds can obscure cancellation. Missing inputs or uncertain velocity signs leave gaps.";
+const gasWorkNotes = {
+  gravity_work_est: "Gravity correction to gas energy from the difference between binding power and momentum work. Uses van Leer mass flux, with each face shared by shell mass. Requires both faces inside the known halo core. " + gasWorkNote,
+  compression_est: "Gas pressure times inner minus outer volume flux. Uses P = 3ρcₛ²/5 with the saved Mach number and mean velocity. Excludes turbulent pressure and viscosity. " + gasWorkNote
+};
+
+function shellWork(f,core) {
+  const n=f.logrho.length, solar=3.828e33;
+  const r=mapZones(f.logr_o,x=>R_SUN_CM*10**x);
+  const rho=mapZones(f.logrho,x=>10**x);
+  const u=mapZones(f.u_outer_est,(x,i)=>Math.abs(x)>f.u_outer_width[i] ? x*1e5 : NaN);
+  const inner=i=>i===0 ? 0 : r[i-1];
+  const volume=mapZones(r,(b,i)=>{
+    const a=inner(i);
+    return b>a ? 4*Math.PI/3*(b-a)*(b*b+a*b+a*a) : NaN;
+  });
+  // Match the solver's midpoint spacing, including the boundary donors.
+  function faceDensity(i) {
+    const k=u[i]<0 ? i+1 : i;
+    if (k===0 || k===n-1) return rho[k];
+    const l=(rho[k]-rho[k-1])/(r[k]-inner(k-1));
+    const h=(rho[k+1]-rho[k])/(r[k+1]-inner(k));
+    if (!finite(l) || !finite(h)) return NaN;
+    const slope=l*h>0 ? 2*l*h/(l+h) : 0;
+    return rho[k]+slope*(k===i ? 1 : -1)*(r[k]-inner(k));
+  }
+  const compression_est=mapZones(r,(b,i)=>{
+    const cs=gasSoundSpeed(f,i);
+    const flow=4*Math.PI*((i===0 ? 0 : r[i-1]**2*u[i-1])-b*b*u[i]);
+    const power=0.6*rho[i]*cs*cs*flow/solar;
+    return volume[i]>0 && finite(power) ? power : NaN;
+  });
+  // The binding gradient jump uses the enclosed mass inside the left
+  // shell plus both shell masses. Factor reciprocal differences to
+  // avoid subtracting large nearly equal potentials on narrow grids.
+  let mass=0, carry=0;
+  const gravity_work_est=mapZones(r,(x,i)=>{
+    const a=inner(i), b=r[i+1], left=rho[i]*volume[i], right=rho[i+1]*volume[i+1];
+    const dual=(left+right)/2;
+    const before=mass;
+    mass+=left;
+    if (!(x>a && b>x && dual>0 && (core.rho===0 || b<=core.r))) {
+      carry=NaN;
+      return NaN;
+    }
+    const g=G_CGS*(mass/(x*x)+4*Math.PI/3*core.rho*x);
+    const jump=G_CGS*((a===0 ? 0 : before*(b-a)/(2*a*b))+
+      dual*(b-x)/(x*b)+Math.PI/3*core.rho*(b-a)*(b+a));
+    const density=faceDensity(i);
+    const specific=density>0 ? 0.5*u[i]*(g-4*Math.PI*x*x*density*jump/dual) : NaN;
+    const power=left*(specific+carry)/solar;
+    carry=specific;
+    return finite(power) ? power : NaN;
+  });
+  return {gravity_work_est,compression_est};
 }
 // Estimate instantaneous first-face work on a fixed grid. Use ratios of
 // radii and densities to avoid multiplying large volume and power terms.
@@ -2206,6 +2264,8 @@ async function loadRun(e, retry=true) {
       desc.mom_gravity?.includes("[cm s^-2] at zone outer face") &&
       !("pressure_precision" in desc) && !meta.scalars.includes("centre_pressure_precision");
     if (precision) desc.pressure_precision = pressurePrecisionNote;
+    const gasWork = work && estimateSpeed && Object.keys(gasWorkNotes).every(k=>!(k in desc));
+    if (gasWork) Object.assign(desc,gasWorkNotes);
     const cloud = e.regular_sphere === true && desc.logr_o?.includes("[R_sun]") &&
       ["neutral","hm","net"].every(k=>desc["h2_rate_"+k]?.includes("[molecules cm⁻³ s⁻¹]")) &&
       Object.keys(cloudLabels).every(k=>!meta.scalars.includes(k));
@@ -2322,6 +2382,7 @@ async function loadRun(e, retry=true) {
       if (deriveRatio) f.binding_over_lines = mapZones(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f,lineBudget ? s : null) : NaN;
       if (work) Object.assign(s,centralWork(f,e.central_work));
+      if (gasWork) Object.assign(f,shellWork(f,e.central_work));
       if (precision) {
         f.pressure_precision = pressurePrecision(f);
         s.centre_pressure_precision = f.pressure_precision[0];
@@ -4277,14 +4338,14 @@ function openGasResidual(index) {
   $("pcard"+k).scrollIntoView({block:"center"});
 }
 $("energyShell").addEventListener("click",()=>openGasResidual(ST.i));
-function openFace(section, fallback) {
+function openProfile(section, fallback, face) {
   const R = RUNS[ST.run], field = QS.get("field");
-  const panel = key => PANELS.findIndex(p=>p.face && p.s===section && p.c.some(([name])=>name===key));
+  const panel = key => PANELS.findIndex(p=>!!p.face===face && p.s===section && p.c.some(([name])=>name===key));
   const key = panel(field)>=0 ? field : fallback;
   if (!R.fin.has(key)) return;
   const index = QS.has("step") ? R.frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) : ST.i;
   const zone = QS.has("zone") ? Number(QS.get("zone")) : 1;
-  if (index < 0 || !Number.isInteger(zone) || zone < 1 || zone >= R.frames[index].n) return;
+  if (index < 0 || !Number.isInteger(zone) || zone < 1 || zone > R.frames[index].n-Number(face)) return;
   seek(index);
   $("field").value = key;
   $("zone").value = zone;
@@ -4828,8 +4889,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   }
   if (requested===ST.run && ["accretion","accretion-step"].includes(QS.get("view")))
     openAccretion(QS.get("view")==="accretion-step",QS.has("step") ? Number(QS.get("step")) : null);
-  if (requested===ST.run && QS.get("view")==="convection") openFace("cv","parcel_over_thermal");
-  if (requested===ST.run && QS.get("view")==="lw") openFace("mg","lw_flux_ratio");
+  if (requested===ST.run && QS.get("view")==="convection") openProfile("cv","parcel_over_thermal",true);
+  if (requested===ST.run && QS.get("view")==="lw") openProfile("mg","lw_flux_ratio",true);
   if (requested===ST.run && QS.get("view")==="gas-residual") {
     const frames=RUNS[ST.run].frames;
     openGasResidual(QS.has("step") ? frames.findIndex(fr=>fr.s.step===Number(QS.get("step"))) :
@@ -4859,8 +4920,9 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     if (index>=0) seek(index);
     openStepTrack(historyKey);
   }
-  if (requested===ST.run && QS.get("view")==="forces") openFace("struct","pressure_support");
-  if (requested===ST.run && QS.get("view")==="contrasts") openFace("struct","face_dlnrhoT");
+  if (requested===ST.run && QS.get("view")==="forces") openProfile("struct","pressure_support",true);
+  if (requested===ST.run && QS.get("view")==="contrasts") openProfile("struct","face_dlnrhoT",true);
+  if (requested===ST.run && QS.get("view")==="gas-work") openProfile("struct","gravity_work_est",false);
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();

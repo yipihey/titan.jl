@@ -111,6 +111,50 @@ Temperatures are in K. Times are in seconds. The columns ending in
 `_h2_adv` use each trial mass flux with the original fraction
 reconstruction. The first row has no previous interval.
 
+## Explore gravity work at other radii
+
+In the live explorer select Run 104, step 2191 and zone 32. The
+**Estimated gas work by shell** chart under Structure compares
+`gravity_work_est` with `compression_est` in L☉. Either field can
+be probed, tracked or exported. Appending
+`?run=run104&view=gas-work&step=2191&zone=32` to the explorer root
+opens that comparison directly. Dotted segments cool the gas.
+The plot leaves a gap for zero on a log axis. Read the signed value
+in the probe.
+
+These are estimates from the stored Float32 profiles. The explorer
+selects fixed, regular Eulerian spheres with the compatible Newtonian
+work prescription and the coupled gas EOS. The [outer velocity estimate](../../../../../apertures/impulse/README.md)
+supplies the direction of transport. An unresolved velocity sign
+leaves gaps at the adjacent shells. The gravity estimate ends where
+the face stencil leaves the uniform part of the supplied halo.
+Pressure uses the solver's diagnostic sound speed cₛ² = (5/3)P/ρ,
+recovered from the mean speed and Mach number. This is separate from
+the adiabatic exponent used in the convection model.
+
+For an interior face at x with neighbours a and b, let M be the
+enclosed mass at a and D be half the sum of the adjacent shell
+masses. The explorer sums mass from the centre. It computes the
+potential jump without subtracting nearly equal values of m/r.
+
+    ΔΦ = G [ M(b−a)/(2ab) + D(b−x)/(xb) + πρhalo(b−a)(b+a)/3 ]
+
+The first term vanishes at a = 0. With radial velocity u and positive
+inward acceleration magnitude g, each adjacent shell receives a
+specific power u(g − 4πx²ρface ΔΦ/D)/2. Multiplying by shell mass and
+summing the two face contributions gives the displayed power.
+
+A phone-sized browser test compared 1,095 gravity estimates (73 shells
+at 15 times) with an independent evaluation using checkpoint masses,
+radii, densities and velocities. All signs agreed. Maximum absolute
+and relative differences were 0.00401 L☉ and 0.00112% or less. In
+shell 32 the largest difference from the independent pressure work
+above was below 0.000036 L☉. These limits apply to this sample.
+Differences of nearly equal powers can lose significant digits.
+The test also covers uniform contraction and expansion, unresolved
+face velocities, halo limits, the profile and history CSVs, refresh,
+and the existing forces view.
+
 ## Reproduce
 
 Use the [parent environment](../README.md) and the managed Run 104.
@@ -134,4 +178,14 @@ cmp "$d/step_errors.csv" "$w/input/pin/step_errors.csv"
 python3 -B -m unittest test_upstream_work test_formation_work test_formation_density
 python3 -B test/check_upstream_work.py "$w/input" "$w/powers.csv" 2185 2199 31 32
 cmp "$d/powers.csv" "$w/powers.csv"
+```
+
+For the browser check, keep the input slice from the preceding
+commands. Set URL to the local explorer root serving Run 104. Use
+Node with Playwright and Chromium.
+
+```sh
+python3 -B test/gas_work_reference.py "$w/input" "$w/reference.csv" 2185 2199
+node test/explorer_gas_work.cjs "$URL" "$w/reference.csv" "$d/powers.csv"
+node test/explorer_hover.cjs "${URL}?run=run104"
 ```
