@@ -28,7 +28,7 @@ using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_M
 using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..State: density_tail, density_length
-using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, upwind_face
+using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, graded_face, upwind_face
 using ..Gravity: add_gravity_work!, binding_quadratic, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 import ..TimeRays

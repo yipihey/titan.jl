@@ -62,6 +62,28 @@ end
     @test all(isfinite,ForwardDiff.gradient(face,x))
 end
 
+@testset "Material advection across unequal shells during infall" begin
+    # Inward flow, radius in cm. Reconstruct from the middle cell.
+    # The EOS permits both signs of specific energy (step 998, face 15).
+    r = [35798240552.326385,46352423716.009674,60018234170.13937,77713054552.90594]
+    rc = (r[1:end-1]+r[2:end])/2
+    energy = [1.555573997762727e10,-1.6994081404035784e10,-1.788764782676401e12]
+    @test vanleer_face(energy,r,rc,-1.,2,3)>energy[1]
+    face(q) = graded_face(q,r,rc,-1.,2,3)
+    @test energy[2]<face(energy)<energy[1]
+    @test face(energy) ≈ 1.4968543379974146e10
+    @test all(isfinite,ForwardDiff.gradient(face,energy))
+
+    # Trace helium-3 (step 1944, face 8). The weighted increment underflows,
+    # so the representable face value equals the downstream abundance.
+    r = [5866597885.009305,7596212180.872832,9835758411.921436,12735576789.347569]
+    rc = (r[1:end-1]+r[2:end])/2
+    he3 = [1.e-250,1.9200004010368923e-221,1.0000000082696295e-30]
+    @test vanleer_face(he3,r,rc,-1.,2,3)<0
+    @test face(he3)==he3[1]
+    @test all(isfinite,ForwardDiff.gradient(face,he3))
+end
+
 @testset "Mass in the multicomponent isotope flux" begin
     r = [0.,1.,2.,4.,8.,16.]
     rc = (r[1:end-1].+r[2:end])./2

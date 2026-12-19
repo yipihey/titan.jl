@@ -66,6 +66,38 @@ given advection velocity `v_adv = u_rel[j] = u[j] - u_grid[j]`.
 end
 
 """
+Bounded van Leer reconstruction for material advection on graded grids.
+The harmonic slope in `vanleer_face` assumes equal distances to the face
+for its bound. Here the reconstruction weights use the actual distances.
+For monotone data and an interior face between the centres, both weights
+have the same sign. Their normalized ratio interpolates the two averages.
+Source cell k, downstream neighbour d, upstream neighbour u.
+"""
+@inline function graded_face(q,r,rc,v,j,n)
+    direction = value(v)>=0 ? 1 : -1
+    k = direction==1 ? j-1 : j
+    (k==1 || k==n) && return q[k]
+    d,u = k+direction,k-direction
+    upstream = (q[k]-q[u])/(rc[k]-rc[u])
+    downstream = (q[d]-q[k])/(rc[d]-rc[k])
+    a,b = value(upstream),value(downstream)
+    ((a>0 && b>0) || (a<0 && b<0)) || return q[k]
+    # Multiply both weights by a common scale by taking the ratio
+    # of the smaller to the larger. Avoid forming a product of slopes.
+    left = r[j]-rc[k]
+    right = rc[d]-r[j]
+    if abs(a)<=abs(b)
+        x,y = left*(upstream/downstream),right
+    else
+        x,y = left,right*(downstream/upstream)
+    end
+    # Both have the same sign. Evaluate from the nearer endpoint in
+    # abundance to retain a small complement when x/(x+y) rounds to 1.
+    delta = q[d]-q[k]
+    abs(value(x))<=abs(value(y)) ? q[k]+delta*(x/(x+y)) : q[d]-delta*(y/(x+y))
+end
+
+"""
 First-order upwind face value at interface `j ∈ 2:nz` (useful for high-Mach tests
 or momentum advection where monotonicity is critical).
 """
@@ -158,6 +190,6 @@ function adaptive_grid_velocity(r::AbstractVector{Float64}, rho::AbstractVector{
     return ug
 end
 
-export is_spherical, face_area, zone_volume, vanleer_slope, vanleer_face, upwind_face, adaptive_monitor, adaptive_grid_velocity
+export is_spherical, face_area, zone_volume, vanleer_slope, vanleer_face, graded_face, upwind_face, adaptive_monitor, adaptive_grid_velocity
 
 end # module MeshMotion

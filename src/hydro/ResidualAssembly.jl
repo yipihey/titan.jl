@@ -607,9 +607,9 @@ end
             dmdt[j]   = zero(T)
             e_face[j] = zero(T)
         else
-            rho_f     = vanleer_face(dθ, rθ, rcθ, ur[j], j, nz)
+            rho_f     = graded_face(dθ, rθ, rcθ, ur[j], j, nz)
             dmdt[j]   = Aθ[j] * ur[j] * rho_f
-            e_face[j] = vanleer_face(eθ, rθ, rcθ, ur[j], j, nz)
+            e_face[j] = graded_face(eθ, rθ, rcθ, ur[j], j, nz)
         end
     end
     if bc.outer_kind == :inflow
@@ -1386,7 +1386,7 @@ end
             fm_row[1] = zero(T)
             @inbounds for j in 2:nz
                 Yf_row[j] = joint ? R[(j-1)*neqn+iy] :
-                    cfg.mesh.mode == :lagrangian ? zero(T) : vanleer_face(Ys_row, rθ, rcθ, ur[j], j, nz)
+                    cfg.mesh.mode == :lagrangian ? zero(T) : graded_face(Ys_row, rθ, rcθ, ur[j], j, nz)
                 fm_row[j] = ltdc ? (-C_mix[j] * (Ys_row[j] - Ys_row[j - 1])) : zero(T)
             end
             Yf_row[nb] = (bc.outer_kind == :inflow && value(ur[nb]) < 0.0 && bc.Y_outer !== nothing && i <= length(bc.Y_outer)) ?
