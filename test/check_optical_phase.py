@@ -57,8 +57,8 @@ def events(rows):
 
 
 def measure(root,first,last):
-    attempts=list(interval(root,first-1,last))
-    accepted=[p for p in attempts if p["accepted"]]
+    # Validate the original ledger from its first row even for a late window.
+    accepted=[p for p in interval(root,1862,last) if p["accepted"] and p["step"]>=first]
     check([p["step"] for p in accepted]==list(range(first,last+1)),"Missing accepted step")
     grid=None
     for p,(frame,step,s) in zip(accepted,checkpoint_frames(root,first,last),strict=True):
@@ -72,8 +72,8 @@ def measure(root,first,last):
                    component=p["component"],zone=p["k"])
 
 
-def report(root,last,out):
-    rows=list(measure(root,1863,last))
+def report(root,last,out,*,first=1863):
+    rows=list(measure(root,first,last))
     out.mkdir()
     save(out/"events.csv",events(rows))
     def periods():
@@ -88,4 +88,11 @@ def report(root,last,out):
 
 
 if __name__=="__main__":
-    report(Path(sys.argv[1]),int(sys.argv[2]),Path(sys.argv[3]))
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run",type=Path)
+    parser.add_argument("last",type=int)
+    parser.add_argument("out",type=Path)
+    parser.add_argument("--first",type=int,default=1863)
+    args=parser.parse_args()
+    report(args.run,args.last,args.out,first=args.first)

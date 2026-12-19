@@ -19,7 +19,7 @@ EV_ERG=1.602176634e-12
 H_PLANCK=6.62607015e-27
 
 
-def alpha_depth(line,dr,speed):
+def doppler_depth(line,dr,speed):
     """Thermal profile at line centre, with stimulated emission subtracted.
 
     Titan's AtomTables uses the Einstein relation for the oscillator
@@ -58,7 +58,7 @@ def lines(data,m,dr,speed):
             balmer.append(r["full"])
             if r["upper_n"]==3:
                 alpha.append(r["full"])
-                depth.append(alpha_depth(r,dr,speed))
+                depth.append(doppler_depth(r,dr,speed))
                 centres.add(r["ev"])
     check(len(alpha)==3 and len(centres)==1 and sum(parts)==m["direct"] and sum(rounded)==m["high"],
           "Incomplete atomic reconstruction")

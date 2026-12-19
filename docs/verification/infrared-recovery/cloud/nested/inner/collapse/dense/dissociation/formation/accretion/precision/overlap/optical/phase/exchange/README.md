@@ -1,5 +1,8 @@
 # Optical exchange and Balmer opacity at the accretion shock
 
+The [single-shell transfer benchmark](shell/README.md) tests the effect
+of resolving Hα and the other Balmer lines at these same populations.
+
 Two different balances produce the [paired optical peaks](../README.md).
 In the hotter gas, hydrogen lines transfer substantial energy to group 2
 (0.7551–11.2 eV). At the later peak in the next, cooler shell, net

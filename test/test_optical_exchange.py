@@ -2,7 +2,7 @@ from math import exp, fsum, pi, sqrt
 import unittest
 
 from check_optical_exchange import secant
-from check_optical_lines import alpha_depth, doppler_factor, C, H_PLANCK, EV_ERG
+from check_optical_lines import doppler_depth, doppler_factor, C, H_PLANCK, EV_ERG
 
 
 class OpticalExchange(unittest.TestCase):
@@ -34,11 +34,11 @@ class OpticalExchange(unittest.TestCase):
         a=8*pi**2*charge**2/(mass*C**3)*freq**2*f/3
         cross=sqrt(pi)*charge**2/(mass*C)*f/(freq*v/C)
         row=dict(ev=ev,pref=ev*EV_ERG*a,g_ratio=3,w=1.,nl=4.,nu=0.,l=2)
-        self.assertAlmostEqual(alpha_depth(row,1e12,v)/(4e12*cross),1.,places=14)
-        self.assertEqual(alpha_depth(dict(row,nu=12.),1e12,v),0.)
-        self.assertLess(alpha_depth(dict(row,nu=13.),1e12,v),0.)
+        self.assertAlmostEqual(doppler_depth(row,1e12,v)/(4e12*cross),1.,places=14)
+        self.assertEqual(doppler_depth(dict(row,nu=12.),1e12,v),0.)
+        self.assertLess(doppler_depth(dict(row,nu=13.),1e12,v),0.)
         with self.assertRaises(ValueError):
-            alpha_depth(dict(row,l=1),1e12,v)
+            doppler_depth(dict(row,l=1),1e12,v)
 
 
 if __name__=="__main__":
