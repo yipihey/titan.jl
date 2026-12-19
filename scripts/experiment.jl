@@ -367,11 +367,16 @@ end
 
 # Only widen the numerical representation of a fresh state or an independent
 # branch. The saved IR low word is part of the physical energy. Never clear it.
-function widen_storage(prob,exchange,density)
+function widen_storage(prob,exchange,density;atomic_lines=false)
     (;st,cfg) = prob
     Titan.State.check_ir_storage(st,cfg)
     Titan.State.check_density_storage(st,cfg)
     d = Titan.Config.config_to_dict(cfg)
+    if atomic_lines
+        exchange = true
+        d["solver"]["correct_thermal_groups"] = true
+        d["solver"]["compensated_atomic_lines"] = true
+    end
     exchange && (d["radiation"]["compensated_exchange"] = true)
     density && (d["hydro"]["compensated_density"] = true)
     settings = Titan.Config.config_from_dict(d)
@@ -397,11 +402,13 @@ function main(args)
     end
     balanced = "--balanced-isotopes" in options
     exchange = "--compensated-exchange" in options
+    atomic_lines = "--compensated-atomic-lines" in options
     density = "--compensated-density" in options
     rings = filter(startswith("--ir-rings="),options)
     has_rings = !isempty(rings)
     ir_rings = has_rings ? parse(Int,split(only(rings),'=';limit=2)[2]) : 1
-    length(options)==balanced+exchange+density+has_rings || error("Unknown or repeated experiment option")
+    length(options)==balanced+exchange+density+has_rings+atomic_lines || error("Unknown or repeated experiment option")
+    exchange |= atomic_lines
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
     (exchange || density) && !(action=="branch" || (action=="run" && source in ("eulerian","z19") &&
         mode in ("default","eulerian"))) && error("Storage changes require a new fixed cloud or branch")
@@ -413,6 +420,7 @@ function main(args)
     isnothing(h2_spectrum) || (action=="run" && !isempty(args[13])) ||
         error("H₂ spectrum selection requires a fresh cloud and H₂ tables")
     path,threshold,gravity = length(args) >= 15 ? args[13:15] : ("","","false")
+    atomic_lines && isempty(path) && error("Compensated atomic lines require coupled H₂ tables")
     diffusion = length(args) >= 16 ? args[16] : ""
     core_cells = length(args) >= 17 ? parse(Int,args[17]) : 1
     spacing = length(args) >= 18 ? Symbol(args[18]) : :log
@@ -478,7 +486,7 @@ function main(args)
         prob = (;prob...,cfg=Titan.Config.config_from_dict(d))
     end
     if exchange || density
-        prob = widen_storage(prob,exchange,density)
+        prob = widen_storage(prob,exchange,density;atomic_lines)
     end
     CIAInputs.prepare(path,prob.cfg,tables)
     if action == "run" && lines !== nothing

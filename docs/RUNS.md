@@ -1046,6 +1046,26 @@ groups 2 and above. Runs without transient IR use only this latter
 proposal. Failed proposals leave the Newton state intact.
 H₂ transfer, stage acceptance and time error checks still apply.
 
+Use `--compensated-atomic-lines` to test higher precision in the IR
+and optical atomic powers. This experimental option requires the
+default six primordial groups and verified H₂ tables. It enables
+compensated exchange and thermal group correction. A fresh fixed
+cloud starts with transient IR. A branch needs the existing transient
+IR history. Resume inherits the saved choice. The solver field
+`compensated_atomic_lines` defaults to false and is omitted when false.
+
+Direct emission and absorption can nearly cancel, so the calculation
+retains the radiation occupation and their difference in two words
+before rounding each line power. The populations still use the rounded
+stage energy. After the cache lookup the fixed-population derivative
+accounts for the energy remainder. The reverse two-photon term omits
+the square of that remainder. No molecule or atomic transition is
+added to any group. A successful gas check can still hide a large
+individual radiation residual. When an ordinary Newton step leaves
+room for a correction, the solver therefore tries one further
+reduction with the same acceptance conditions. Both mandatory and
+optional attempts count toward the thermal counters.
+
 In `status.toml`, `thermal_trials_this_process` counts attempted
 corrections and `thermal_accepted_this_process` counts those applied.
 Both include work on discarded steps and reset with a new process.

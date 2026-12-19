@@ -32,6 +32,27 @@ end
     _continuum_exchange(w.kap_E[g,k],w.Eθ[g,k],w.emiss[g,k],w.En[g,k],old.E[g,k],θ,tail)
 end
 
+# Apply after every chemistry cache lookup so a sub-spacing update of
+# the radiation energy cannot reuse stale line power. At fixed populations
+# this is exact for single photons. The quadratic reverse rate omits only
+# the square of the fractional energy remainder for positive energy.
+@inline function _atomic_remainder(E,lo,prior,prior_lo,mean,θ)
+    W = Base.TwicePrecision{Float64}
+    current = W(E,lo)
+    stage = θ==1 ? current : θ*current+(1-θ)*W(prior,prior_lo)
+    Float64(stage-mean)
+end
+
+function _correct_atomic_lines!(w,old,θ)
+    # The validated MG6 experiment targets the IR and optical bands.
+    for k in axes(w.En,2), g in COMPENSATED_LINE_GROUPS
+        tail = _atomic_remainder(value(w.En[g,k]),w.E_lo[g,k],old.E[g,k],
+                                 old.ir.energy_lo[g,k],value(w.Eθ[g,k]),θ)
+        w.Λ_line[g,k] += w.cr_trips[k].line_slope[g]*tail
+    end
+    nothing
+end
+
 # Radiation force work in the energy row, shared with the formal solver.
 @inline function _force_work(wk,k,nz,dm,u,χ,F,g,bc)
     if k > 1
@@ -700,6 +721,7 @@ end
             _sink!(diag_out,key,data)
         end
     end
+    cfg.solver.compensated_atomic_lines && _correct_atomic_lines!(rws,old,θ)
     line_loss = if old.lines !== nothing
         lchem && lrad && sph && cfg.microphysics.kinetics === :primordial_coupled ||
             throw(ArgumentError("H₂ line field requires coupled spherical radiation chemistry"))

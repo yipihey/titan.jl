@@ -120,13 +120,14 @@ class Supervisor(unittest.TestCase):
 
     def test_thermal_correction_requires_fixed_cloud_and_tables(self):
         out = self.root / "cloud"
-        argv = ["titan","run","z19","--correct-thermal-groups","--out",str(out)]
-        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"h2-tables"):
-            cli.main()
-        argv[2] = "abn02"
-        argv.extend(["--h2-tables",str(self.root)])
-        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"fixed"):
-            cli.main()
+        for option in ("--correct-thermal-groups", "--compensated-atomic-lines"):
+            argv = ["titan","run","z19",option,"--out",str(out)]
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"h2-tables"):
+                cli.main()
+            argv[2] = "abn02"
+            argv.extend(["--h2-tables",str(self.root)])
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"fixed"):
+                cli.main()
         self.assertFalse(out.exists())
 
     def test_spectrum_requires_fresh_verified_tables(self):

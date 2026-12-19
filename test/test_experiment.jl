@@ -39,6 +39,7 @@ using .Experiment
         args = [action,"unused","-","12","-1","default","0.03","0","1e6","1","1","1e15"]
         @test_throws ErrorException Experiment.main([args;"--compensated-exchange"])
         @test_throws ErrorException Experiment.main([args;"--compensated-density"])
+        @test_throws ErrorException Experiment.main([args;"--compensated-atomic-lines"])
     end
 end
 

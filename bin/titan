@@ -210,12 +210,14 @@ def launch(a):
         raise ValueError("--correct-thermal-groups requires --h2-tables")
     if a.ir_rings < 1:
         raise ValueError("--ir-rings must be positive")
-    if a.compensated_exchange or a.compensated_density:
+    if a.compensated_atomic_lines and not a.h2_tables:
+        raise ValueError("--compensated-atomic-lines requires --h2-tables")
+    if a.compensated_exchange or a.compensated_density or a.compensated_atomic_lines:
         if branch:
             parent = read(a.source / "config.toml")
             if parent["mesh"]["mode"] != "eulerian":
                 raise ValueError("Compensated storage requires a fixed Eulerian grid")
-            if a.compensated_exchange and not parent["radiation"].get("transient_ir", False):
+            if (a.compensated_exchange or a.compensated_atomic_lines) and not parent["radiation"].get("transient_ir", False):
                 raise ValueError("Compensated exchange requires an existing transient IR history on branch")
         elif source not in ("eulerian", "z19") or a.mesh not in ("default", "eulerian"):
             raise ValueError("Compensated storage requires a fixed Eulerian cloud")
@@ -354,6 +356,7 @@ def launch(a):
                 *(["--balanced-isotopes"] if a.balanced_isotopes else []),
                 *(["--compensated-exchange"] if a.compensated_exchange else []),
                 *(["--compensated-density"] if a.compensated_density else []),
+                *(["--compensated-atomic-lines"] if a.compensated_atomic_lines else []),
             )
         except BaseException as exc:
             emit(out / "failure.json", {"time": time.time(), "error": str(exc)})
@@ -432,12 +435,14 @@ def main():
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         cmd.set_defaults(precond_lw=False, correct_thermal_groups=False, h2_spectrum=None, h2_local_start=False)
         cmd.set_defaults(balanced_isotopes=False, ir_rings=1)
-        cmd.set_defaults(compensated_exchange=False, compensated_density=False)
+        cmd.set_defaults(compensated_exchange=False, compensated_density=False, compensated_atomic_lines=False)
         if name in ("run", "branch"):
             cmd.add_argument("--compensated-exchange", action="store_true",
                              help="Retain all group energy remainders (fresh runs enable transient IR)")
             cmd.add_argument("--compensated-density", action="store_true",
                              help="Retain fixed-grid density remainders in mass and gas energy storage")
+            cmd.add_argument("--compensated-atomic-lines", action="store_true",
+                             help="Experimental MG6 IR and optical line arithmetic with compensated exchange and thermal group correction")
         if name == "run":
             cmd.add_argument("--correct-thermal-groups", action="store_true",
                              help="Try a local continuum energy correction when the held H₂ gas check fails")
