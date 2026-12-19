@@ -10,9 +10,11 @@ import json
 from math import isfinite
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 import tomllib
 
 from cloud_prefix import collect, file_digest, performance_clock
+from cloud_slice import slice_frames
 from explorer_profiles import frame_size
 
 
@@ -87,7 +89,55 @@ def compare_checkpoint(left, right):
     subprocess.run(["h5diff","-q",left,right],check=True)
 
 
-def verify(full, split):
+def compare_work(source,trial,steps):
+    """Compare a direct branch with an equally warm prefix. Only timing may vary."""
+    reference=table(source)
+    candidate=table(trial)
+    for step in steps:
+        a,b=next(reference,None),next(candidate,None)
+        require(a and b and int(a["step"])==int(b["step"])==step,
+                f"Missing work record at {step}")
+        for row in (a,b):
+            require(isfinite(float(row.pop("wall_s"))),"Invalid elapsed time")
+        require(a==b,f"Changed {trial.name} at {step}")
+    require(next(candidate,None) is None,f"Extra work record in {trial.name}")
+
+
+def compare_prefix(reference,full,branch,start,stop,ledgers):
+    """Also require exact agreement across revisions from a common managed parent.
+
+    The reference can keep advancing. Read only the committed interval covered
+    by the finished direct branch. The restart check handles the cold cache.
+    """
+    other=json.loads((reference/"provenance.json").read_text())
+    for key in ("parent","parent_provenance_sha256","threads","julia"):
+        require(other[key]==branch[key],"Different reference "+key)
+    for name in ("config.toml","boundary.toml","Manifest.toml"):
+        require(file_digest(full/name)==file_digest(reference/name),"Different reference "+name)
+    saved=collect(reference,stop,start=start)
+    require({k for k in saved if k.endswith(".csv")}==ledgers,"Different reference ledgers")
+    for name in sorted(ledgers-{"solver.csv"}):
+        require((full/name).read_bytes()==saved[name],"Different reference "+name)
+    for name in ("solver.csv","export/perf.csv"):
+        compare_work(reference/name,full/name,range(start+1,stop+1))
+    track="export/track.csv"
+    data=(full/track).read_bytes()
+    with (reference/track).open("rb") as src:
+        require(data==saved["diagnostics.csv"]==src.read(len(data)),"Different explorer history")
+    clocks={int(float(r["step"])):(float(r["time_s"]),float(r.get("time_lo_s",0)))
+            for r in table(full/"diagnostics.csv")}
+    with TemporaryDirectory() as tmp:
+        for i,run in enumerate((reference,full)):
+            slice_frames(run/"export",Path(tmp)/str(i),start,stop,clocks)
+        for name in ("frames.f32","frames.json"):
+            require(file_digest(Path(tmp)/"0"/name)==file_digest(Path(tmp)/"1"/name),
+                    "Different reference "+name)
+    for step in range(start,stop+1):
+        name=f"ck/ck_{step:09d}.h5"
+        compare_checkpoint(reference/name,full/name)
+
+
+def verify(full, split, *, reference=None):
     a, runtime, (start, stop), original = history(full, ["branch"])
     b, other, (initial, cut, final), resumed_ledgers = history(split, ["branch","resume"])
     require((start,stop) == (initial,final) and start < cut < stop, "Different restart interval")
@@ -95,6 +145,8 @@ def verify(full, split):
     for key in ("parent", "parent_provenance_sha256", "git", "files", "patch_sha256", "threads", "julia"):
         require(a[key] == b[key], "Different provenance "+key)
     compare_ledgers(full, split, original, resumed_ledgers)
+    if reference is not None:
+        compare_prefix(reference,full,a,start,stop,original)
     for name in ("config.toml","boundary.toml","Manifest.toml","changes.patch",
                  "export/frames.json","export/frames.f32","export/track.csv"):
         require(file_digest(full/name) == file_digest(split/name), "Different "+name)
@@ -128,8 +180,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("full", type=Path)
     parser.add_argument("split", type=Path)
+    parser.add_argument("--reference",type=Path,
+                        help="Also match the direct branch against another revision from the same parent.")
     args = parser.parse_args()
-    rows = list(verify(args.full, args.split))
+    rows = list(verify(args.full, args.split, reference=args.reference))
     print("step,dt_s,newton,gmres,extra_transfers")
     for row in rows:
         print(*row, sep=",")

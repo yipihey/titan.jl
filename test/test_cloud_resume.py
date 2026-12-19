@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from check_cloud_resume import compare_ledgers, table
+from check_cloud_resume import compare_ledgers, compare_work, table
 from cloud_prefix import curvature
 
 
@@ -42,6 +42,20 @@ class LedgerTest(unittest.TestCase):
         missing = self.common - {"radiation_midpoints.csv"}
         with self.assertRaisesRegex(ValueError,"Missing ledgers"):
             self.compare(missing,missing)
+
+    def test_across_revisions_only_wall_time_may_change(self):
+        a,b = [root/"solver.csv" for root in (self.full,self.split)]
+        header = "step,wall_s,gmres,h2_transfers,h2_reuses\n"
+        a.write_text(header+"7,9.5,95,5,1\n8,8,60,5,1\n")
+        b.write_text(header+"7,6,95,5,1\n")
+        compare_work(a,b,[7])
+        for row in ("7,6,94,5,1","7,6,95,6,0","7,nan,95,5,1","8,6,95,5,1",""):
+            with self.subTest(row=row),self.assertRaises(ValueError):
+                b.write_text(header+row+"\n")
+                compare_work(a,b,[7])
+        b.write_bytes(a.read_bytes())
+        with self.assertRaisesRegex(ValueError,"Extra work"):
+            compare_work(a,b,[7])
 
 
 if __name__=="__main__":
