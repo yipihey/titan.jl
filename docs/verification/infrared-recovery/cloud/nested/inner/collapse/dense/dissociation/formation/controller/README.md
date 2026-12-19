@@ -13,6 +13,11 @@ The [time refinement and energy audit](refinement/README.md) follows
 the same interval at three resolutions and checks heating on both
 sides of the molecular transition.
 
+In [four later retries](retries/README.md), the limiting variable
+changes from infall velocity to molecular abundance. The replay
+separates time accuracy from the cost of repeating gas solves with
+the same H₂ field.
+
 ## Evidence
 
 The first 208 accepted advances of the branch, steps 1455–1662, span

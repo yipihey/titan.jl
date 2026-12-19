@@ -27,20 +27,25 @@ function gas_rows(s,L,dt,tol,phase;call=calls[])
     ok
 end
 
-function install_checks(;response=false)
+function install_checks(;response=false,refresh="")
     for (path,name,arguments,hash,source,phase) in (
         ("H2Coupling","_solve_stage!","lines::H2Coupling",
          "e1fee1f7f52f0a9cf920f9f96a8f70d14a880790b666033e72b5028600eee721","sink,L,dt,cfg.solver.newton_tol","held"),
         ("ThermalClosure","_check_thermal_trial!","",
          "c76f263f433caaa444891b3e95f785dc12573d49e8ba7ceb09fabd251ce02ca6","after,L,dt,tol","trial"))
-        if response && phase=="trial"
-            install_response()
+        if (response || !isempty(refresh)) && phase=="trial"
+            install_response(;save=response)
             continue
         end
         file,src=pinned_method(joinpath(pkgdir(Titan),"src/solver/$path.jl"),name;
                                arguments,supported=(hash,))
         marker="_held_gas_closed($source)"
         @assert count(marker,src)==1
+        if !isempty(refresh)
+            anchor="first_thermal = balance.first_thermal"
+            @assert count(anchor,src)==1
+            src=replace(src,anchor=>refresh*"\n        "*anchor)
+        end
         Base.include_string(Titan.Trbdf2,replace(src,marker=>"Main.gas_rows($source,:$phase)"),file)
     end
 end
@@ -54,12 +59,12 @@ function save_input(snapshot,trial,L,dt,theta,before,mask,tol,dmax,include_ir)
                      rows=copy(before[:residual]),mask=copy(mask),tol,dmax,include_ir))
 end
 
-function install_response()
+function install_response(;save=true)
     file,src=pinned_method(joinpath(pkgdir(Titan),"src/solver/ThermalClosure.jl"),"_thermal_candidate!";
         supported=("4fc75b1b5e6dcc56d3b0310992996686e80e66694c87c3f85ad1d77c000a8283",))
     marker="_held_gas_closed(sink,L,dt,tol)"
     @assert count(marker,src)==count("change = 0.0",src)==1
-    record="Main.save_input(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include_ir)"
+    record=save ? "Main.save_input(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include_ir)" : ""
     Base.include_string(Titan.Trbdf2,replace(src,
         "change = 0.0"=>record*"\n    change = 0.0",
         marker=>"Main.gas_rows(sink,L,dt,tol,pass==1 ? :trial : :second)"),file)
@@ -125,12 +130,18 @@ function replay_newton(lit,root,out,last,finish=nothing)
     end
 end
 
-@assert BLAS.get_num_threads()==Threads.nthreads()==1
-file,body=pinned_method(joinpath(pkgdir(Titan),"src/solver/NewtonKrylov.jl"),"newton_solve!";
-    supported=("466c42830a419370b1b5ddf352e0240889c6231e0deb300011c2aad62addeecb",))
-Base.include_string(Titan.NewtonKrylov,trace(body;observer="band_rows"),file)
-response=first(ARGS)=="--response"
-response && popfirst!(ARGS)
-@assert length(ARGS)==(response ? 5 : 4)
-install_checks(;response)
-Base.invokelatest(replay_newton,ARGS...)
+function install_newton(;kwargs...)
+    @assert BLAS.get_num_threads()==Threads.nthreads()==1
+    file,body=pinned_method(joinpath(pkgdir(Titan),"src/solver/NewtonKrylov.jl"),"newton_solve!";
+        supported=("466c42830a419370b1b5ddf352e0240889c6231e0deb300011c2aad62addeecb",))
+    Base.include_string(Titan.NewtonKrylov,trace(body;observer="band_rows"),file)
+    install_checks(;kwargs...)
+end
+
+if abspath(PROGRAM_FILE)==@__FILE__
+    response=first(ARGS)=="--response"
+    response && popfirst!(ARGS)
+    @assert length(ARGS)==(response ? 5 : 4)
+    install_newton(;response)
+    Base.invokelatest(replay_newton,ARGS...)
+end
