@@ -61,6 +61,29 @@ class Explorer(unittest.TestCase):
     def entry(self):
         return json.loads(self.get("data/runs.json"))["runs"][0]
 
+    def test_retry_breakdown_requires_all_attempts(self):
+        history = self.run_dir / "radiation_midpoints.csv"
+        table = ("step,check,dt_s,fraction,limit,retry\n"
+                 "2,1,8,0.02,0.01,true\n2,2,4,0.01,0.01,false\n2,3,3,0,0.01,false\n")
+
+        def parse(data, failures=0, mode="trbdf2"):
+            history.write_text(data)
+            frame = {"s": [2, 3, failures, 2]}
+            meta = {"scalars": ["step", "dt_s", "rejected_newton", "rejected_error"],
+                    "frames": [frame]}
+            viewer["join_retries"](meta, history, {2: mode})
+            return frame["s"][-2:]
+
+        self.assertEqual(parse(table), [8, 1])
+        # A partial last line can appear while the writer is appending.
+        self.assertEqual(parse(table[:-1]), [None, None])
+        self.assertEqual(parse(table, failures=1), [None, None])
+        self.assertEqual(parse(table, mode="be_fallback"), [None, None])
+        for bad in (table.replace("0.02", "0.0"), table.replace("2,2,4", "2,1,4"),
+                    table.replace("2,3,3", "2,3,2"), table.replace("2,2,4", "2,2,8")):
+            with self.assertRaises(ValueError):
+                parse(bad)
+
     def test_moving_replay_is_explicit_and_immutable(self):
         page=ROOT/"docs/verification/primordial-cell/stages/transport/lines/moving/turn/results/replay.html"
         raw=page.read_bytes()

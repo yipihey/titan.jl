@@ -44,6 +44,27 @@ if (fs.existsSync(stages)) {
   }
 }
 const gasKeys = ["h2_midpoint_solves","h2_endpoint_solves","h2_gas_solves","newton_per_h2_solve"];
+const proposals = new Map(), checks = path.join(dir,"radiation_midpoints.csv");
+if (fs.existsSync(checks)) {
+  const [head,...lines] = fs.readFileSync(checks,"utf8").trim().split("\n");
+  const groups = new Map();
+  for (const line of lines) {
+    const fields = line.split(","), get = name => fields[head.split(",").indexOf(name)];
+    const k = +get("step");
+    if (!groups.has(k)) groups.set(k,[]);
+    groups.get(k).push({dt:+get("dt_s"),retry:+get("fraction")>+get("limit")});
+  }
+  for (const line of records) {
+    const fields = line.split(","), get = name => fields[names.indexOf(name)];
+    const step = +get("step"), attempts = groups.get(step);
+    if (!times.has(step) || get("mode")!=="trbdf2" || +get("rej_newton")!==0 || !(+get("rej_err")>0)
+        || attempts?.length!==+get("rej_err")+1) continue;
+    assert.equal(attempts.at(-1).dt,+get("dt_s"));
+    const rad = attempts.filter(r=>r.retry).length;
+    proposals.set(step,[attempts[0].dt,rad,attempts.length-1-rad]);
+  }
+}
+const cutKeys = ["tr_first_dt_s","tr_midpoint_retries","tr_curvature_retries"];
 async function verifyData(page) {
   const [file] = await Promise.all([page.waitForEvent("download"),page.click("#stepsCSV")]);
   const [columns,...csv] = fs.readFileSync(await file.path(),"utf8").trim().split("\r\n");
@@ -56,7 +77,7 @@ async function verifyData(page) {
     ...([...newton.keys()].some(k=>times.has(k)) ? ["h2_midpoint_newton","h2_endpoint_newton"] : []),
     ...([...newton.keys()].some(k=>times.has(k) && linear.has(k)) ? ["gmres_per_h2_newton"] : []),
     ...([...newton.keys()].some(k=>times.has(k) && requests.get(k)>=2*(gas.get(k).midpoint?2:1)) ?
-       ["h2_unrefreshed_min"] : [])]);
+       ["h2_unrefreshed_min"] : []), ...(proposals.size ? cutKeys : [])]);
   assert.equal(csv.length,records.length);
   for (const [i,record] of records.entries()) {
     const row = csv[i].split(",").slice(3);
@@ -68,10 +89,14 @@ async function verifyData(page) {
     });
     const rho = +raw[names.indexOf("rho_c")], dt = +raw[names.indexOf("dt_s")];
     const rate = Math.sqrt(32*G*rho/(3*Math.PI));
-    const get = key => row[keys.indexOf(key)];
+    const get = key => row[keys.indexOf(key)], step = +raw[names.indexOf("step")];
+    if (proposals.size) {
+      const expected = proposals.get(step);
+      assert.deepEqual(cutKeys.map(get),expected ? expected.map(String) : ["","",""]);
+    }
     assert(Math.abs(Number(get("t_ff_s"))*rate-1)<8*Number.EPSILON);
     assert(Math.abs(Number(get("dt_over_t_ff"))/(dt*rate)-1)<8*Number.EPSILON);
-    const wall = +raw[names.indexOf("wall_s")], step = +raw[names.indexOf("step")];
+    const wall = +raw[names.indexOf("wall_s")];
     assert.equal(get("dt_over_wall"),wall>0 ? String(dt/wall) : "");
     const gmres = times.get(step)===+raw[names.indexOf("t_s")] && tails.get(step)===low(raw) ? counts.get(step) : NaN;
     assert.equal(get("gmres"),Number.isFinite(gmres) ? String(gmres) : "");
@@ -108,6 +133,16 @@ async function verifyData(page) {
     const clock = (+raw[names.indexOf("t_s")] - before) + (low(raw)-(consecutive ? low(prev) : tails.get(step-1)));
     assert.equal(get("clock_increment_s"), Number.isFinite(clock) ? String(clock) : "");
     assert.equal(get("clock_minus_dt_s"), Number.isFinite(clock) && dt>0 ? String(clock-dt) : "");
+  }
+  assert.equal(await page.isVisible("#attemptNote"),proposals.size>0);
+  if (proposals.size) {
+    const [step,[,rad,curve]] = [...proposals].at(-1);
+    await page.locator("#costStep").fill(String(step));
+    await page.locator("#costStep").press("Tab");
+    assert((await page.textContent("#pv2")).includes("first "));
+    assert((await page.textContent("#pv4")).endsWith("curvature "+curve+" · radiation "+rad));
+    for (const id of ["pv2","pv4"])
+      assert(await page.locator("#"+id).evaluate(v=>v.scrollHeight<=v.clientHeight+1));
   }
   if (keys.includes(gasKeys[0])) {
     const k = [...gas.keys()].reverse().find(k=>times.has(k) && gas.get(k).midpoint);

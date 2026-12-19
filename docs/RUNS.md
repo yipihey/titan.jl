@@ -881,6 +881,16 @@ repeat a stage with a rebuilt Jacobian. In those cases the recorded
 stage counts need not add up to the step totals. A predicted field
 always requires another gas solve using freshly transferred coefficients.
 
+Diamonds on the accepted Δt plot mark the first rejected proposal
+(`tr_first_dt_s`, in seconds). Select a step to read the first and
+accepted durations and the breakdown of accuracy retries. The step
+CSV gives `tr_midpoint_retries` for radiation midpoint rejections
+and `tr_curvature_retries` for time error rejections. This requires a
+TR-BDF2 step with a matching profile, at least one accuracy rejection,
+zero stage failures and one ordered record in `radiation_midpoints.csv`
+per attempt. A missing record leaves a gap. The midpoint history
+cannot identify the specific variable that limited a curvature test.
+
 The Steps plots and CSV separate `gmres_h2` (the sum over recorded
 accepted H₂ stages) from `gmres_outside_h2` (all attempts minus that
 sum). Both count linear iterations. The difference includes any

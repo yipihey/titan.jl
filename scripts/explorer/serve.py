@@ -137,6 +137,42 @@ def extend_frames(meta, columns):
     return frames
 
 
+def join_retries(meta, path, modes):
+    """Reconstruct accuracy cuts only when every attempt reached the TR check."""
+    if not modes or "dt_s" not in meta["scalars"]:
+        return
+    dt, failures, errors = (meta["scalars"].index(k) for k in
+                            ("dt_s", "rejected_newton", "rejected_error"))
+    frames = extend_frames(meta, ("tr_first_dt_s", "tr_midpoint_retries"))
+    previous = -1
+    with path.open() as file:
+        groups = csv.DictReader(line for line in file if line.endswith("\n"))
+        for step, group in groupby(groups, lambda r: int(r["step"])):
+            if step <= previous:
+                raise ValueError("Unordered TR checks")
+            previous = step
+            if step not in frames or modes.get(step) != "trbdf2":
+                continue
+            values = frames[step]["s"]
+            # Stage failures can precede the first recorded midpoint.
+            if values[failures] != 0 or not values[errors]:
+                continue
+            rows = list(group)
+            if len(rows) != values[errors] + 1:
+                continue
+            times = [float(row["dt_s"]) for row in rows]
+            if (times[-1] != values[dt] or rows[-1]["retry"] != "false"
+                    or not all(0 < t < math.inf for t in times)
+                    or not all(a > b for a, b in zip(times, times[1:]))):
+                raise ValueError("Inconsistent TR attempt history")
+            for i, r in enumerate(rows, 1):
+                fraction, limit = float(r["fraction"]), float(r["limit"])
+                if not (int(r["check"]) == i and 0 <= fraction < math.inf and 0 < limit < math.inf
+                        and r["retry"] == str(fraction > limit).lower()):
+                    raise ValueError("Invalid radiation midpoint check")
+            values[-2:] = [times[0], sum(r["retry"] == "true" for r in rows)]
+
+
 def join_stages(meta, path, modes):
     """Only publish complete accepted stages that have matching solver rows."""
     with path.open() as file:
@@ -502,7 +538,8 @@ class Run:
             raise ValueError(f"Expected a managed run or frame directory at {path}")
         self.files = {k: export / k for k in ("frames.json", "frames.f32", "perf.csv")}
         if self.managed or self.julia_output:
-            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv","central_h2.csv")})
+            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv",
+                                                          "radiation_midpoints.csv","central_h2.csv")})
         self.snapshot = None
         if export == self.root and (export / profiles.INDEX).exists():
             self.files["frames.f32"] = export / profiles.BINARY
@@ -729,6 +766,9 @@ class Run:
             stages = self.files["h2_stages.csv"]
             if stages.is_file():
                 join_stages(meta, stages, modes)
+            midpoints = self.files["radiation_midpoints.csv"]
+            if midpoints.is_file():
+                join_retries(meta, midpoints, modes)
             radiation = self.files["radiation_budget.csv"]
             if radiation.is_file():
                 join_radiation(meta, radiation, modes)

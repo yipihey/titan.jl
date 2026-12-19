@@ -494,6 +494,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf" hidden><div class="hd"><h3>GMRES in accepted H₂ stages</h3><div class="val" id="pv13"></div></div><canvas id="pf13"></canvas></div>
       <div class="card perf" hidden><div class="hd"><h3>GMRES outside accepted H₂ stages</h3><div class="val" id="pv14"></div></div><canvas id="pf14"></canvas></div>
     </div>
+    <p class="note" id="attemptNote" hidden>On the Δt plot, <span style="color:var(--c5)">diamonds</span> mark the first rejected proposal. The line shows the accepted duration. Select a step to see how many retries came from time curvature and how many came from the radiation midpoint test. This breakdown requires a saved profile and a complete sequence of midpoint checks with no stage failures.</p>
     <p class="note" id="retryNote">Stage failures count timestep retries triggered by Newton, the equation of state, or other stage checks such as H₂ convergence and infrared positivity. The counter alone cannot identify which check failed. Accuracy retries include the time error estimate and the radiation midpoint test.</p>
     <p class="note" id="solveNote" hidden>TR and end show accepted stages. Backward Euler has only an endpoint. A failed energy check can repeat a gas solve with the H₂ field held fixed. The lower bound adds guaranteed initial field requests to gas solves and subtracts all transfers and cache hits. A predicted endpoint can skip its initial request. Discarded attempts can lower the bound to zero. Both iteration averages use accepted stages only. “Other” includes extra work such as an endpoint retry. GMRES outside accepted stages also includes rejected attempts. Missing counts leave gaps.</p>
     <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. A failed TR-BDF2 solve followed by backward Euler at the same duration adds no extra retry. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
@@ -2491,6 +2492,13 @@ function parsePerf(txt, frames = []) {
     // An endpoint Jacobian retry can add Newton work to the numerator
     // without contributing a second accepted endpoint to the stage ledger.
     const tr = o.mode==="trbdf2", be = o.mode==="be" || o.mode==="be_fallback";
+    const cut = tr && matched && o.rej_newton===0 && s.rejected_newton===0 &&
+      Number.isSafeInteger(o.rej_err) && o.rej_err>0 && o.rej_err===s.rejected_error &&
+      finite(s.tr_first_dt_s) && s.tr_first_dt_s>o.dt_s &&
+      Number.isSafeInteger(s.tr_midpoint_retries) && s.tr_midpoint_retries>=0 && s.tr_midpoint_retries<=o.rej_err;
+    o.tr_first_dt_s = cut ? s.tr_first_dt_s : NaN;
+    o.tr_midpoint_retries = cut ? s.tr_midpoint_retries : NaN;
+    o.tr_curvature_retries = o.rej_err-o.tr_midpoint_retries;
     const count = n=>Number.isSafeInteger(n) && n>0;
     const complete = matched && count(s.h2_endpoint_solves) &&
       (tr ? count(s.h2_midpoint_solves) : be && !finite(s.h2_midpoint_solves));
@@ -3814,9 +3822,12 @@ function perfCursor(o) {
     $("costStep").value = o?.step ?? "";
     $("costStep").setCustomValidity("");
   }
-  const values = o ? [fmt(o.wall_s)+" s · "+fmt(o.dt_over_wall)+" sim s/s",fmt(o.dt_s)+" s · clock "+fmt(o.clock_increment_s)+" s",
+  const cut = finite(o?.tr_first_dt_s);
+  const values = o ? [fmt(o.wall_s)+" s · "+fmt(o.dt_over_wall)+" sim s/s",
+    (cut ? "first "+fmt(o.tr_first_dt_s)+" → " : "")+fmt(o.dt_s)+" s · clock "+fmt(o.clock_increment_s)+" s",
     stageReadout(o.newton_iters,o.h2_midpoint_newton,o.h2_endpoint_newton),
-    "stage "+fmt(o.rej_newton)+", accuracy "+fmt(o.rej_err),o.mode,
+    cut ? "curvature "+o.tr_curvature_retries+" · radiation "+o.tr_midpoint_retries :
+      "stage "+fmt(o.rej_newton)+", accuracy "+fmt(o.rej_err),o.mode,
     fmt(o.dt_over_t_ff)+" · t_ff "+fmt(o.t_ff_s)+" s",controllerReadout(o),finite(o.gmres) ? String(o.gmres) : "–",
     finite(o.T_c) && o.T_c>0 ? o.T_c+" K" : "–",finite(o.rho_c) && o.rho_c>0 ? o.rho_c+" g cm⁻³" : "–",
     stageReadout(o.h2_gas_solves,o.h2_midpoint_solves,o.h2_endpoint_solves),
@@ -3856,18 +3867,29 @@ function drawPerf() {
     ["mean Newton iterations on acceptance", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]]);
   $("perfkey").innerHTML = modes.map(m => `<span><i class="sw" style="background:${mcol[m]}"></i>${esc(m)}</span>`).join("");
   const panel = (cv, vid, ys, log, o) => {
-    const { g, w, h } = setup(cv), fy = ys.filter(finite).filter(v => !log || v > 0), L = fy.map(v => log ? Math.log10(v) : v);
+    const range = o.proposals ? ys.concat(o.proposals) : ys;
+    const { g, w, h } = setup(cv), fy = range.filter(finite).filter(v => !log || v > 0), L = fy.map(v => log ? Math.log10(v) : v);
     if (!L.length) { cv._A = null; note(g, o.none || (log ? "No positive values." : "No finite values.")); $(vid).textContent = ""; return null }
     let yl = mm(L); if (o.zero) yl[0] = Math.min(0, yl[0]); const p = 0.06 * (yl[1] - yl[0] || 1); yl = [yl[0] - (o.zero ? 0 : p), yl[1] + p];
     const A = axes(g, w, h, xl, yl, { ylog: log, xlabel: "step" }); cv._A = A;
     g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
     const Y = ys.map(v => log ? lgp(v) : v);
     if (o.dots || P.length === 1) { P.forEach((q, j) => { g.fillStyle = mcol[q.mode] || tok(o.c); if (finite(Y[j])) { g.beginPath(); g.arc(A.X(q.step), A.Y(Y[j]), 1.6, 0, 7); g.fill() } }) } else line(g, xs, Y, A.X, A.Y, tok(o.c), false, 1.2);
+    if (o.proposals) {
+      g.fillStyle = tok("--c5");
+      o.proposals.forEach((dt,i)=>{
+        if (!finite(dt)) return;
+        const x = A.X(xs[i]), y = A.Y(Math.log10(dt));
+        g.beginPath(); g.moveTo(x,y-3); g.lineTo(x+3,y); g.lineTo(x,y+3); g.lineTo(x-3,y); g.fill();
+      });
+    }
     if (o.ref !== undefined && o.ref >= yl[0] && o.ref <= yl[1]) { g.strokeStyle = tok("--faint"); g.setLineDash([2, 3]); g.beginPath(); g.moveTo(A.m.l, A.Y(o.ref)); g.lineTo(w, A.Y(o.ref)); g.stroke(); g.setLineDash([]) }
     g.restore(); return A;
   };
   panel(perfCharts[0], "pv1", P.map(o => o.wall_s), true, { c: "--run-a", dots: P.length < 400 });
-  panel(perfCharts[1], "pv2", P.map(o => o.dt_s), true, { c: "--run-b" });
+  const proposals = P.map(o => o.tr_first_dt_s);
+  $("attemptNote").hidden = !proposals.some(finite);
+  panel(perfCharts[1], "pv2", P.map(o => o.dt_s), true, { c: "--run-b", proposals });
   panel(perfCharts[2], "pv3", P.map(o => o.newton_iters), false, { c: "--c3", zero: true });
   {   // rejections: stacked bars
     const cv = perfCharts[3], { g, w, h } = setup(cv), tt = P.map(o => o.rej_newton + o.rej_err), top = Math.max(1, mm(tt)[1]), A = axes(g, w, h, xl, [0, top * 1.08], { xlabel: "step" }); cv._A = A;
@@ -4057,6 +4079,7 @@ $("stepsCSV").addEventListener("click",()=>{
   if (R.perf.some(o=>finite(o.h2_endpoint_newton))) keys.push("h2_midpoint_newton","h2_endpoint_newton");
   if (R.perf.some(o=>finite(o.gmres_per_h2_newton))) keys.push("gmres_per_h2_newton");
   if (R.perf.some(o=>finite(o.h2_unrefreshed_min))) keys.push("h2_unrefreshed_min");
+  if (R.perf.some(o=>finite(o.tr_first_dt_s))) keys.push("tr_first_dt_s","tr_midpoint_retries","tr_curvature_retries");
   downloadCSV(R,["run","source_sha256","provenance_sha256",...keys],
               R.perf.map(o=>keys.map(k=>o[k])),"-steps");
 });
