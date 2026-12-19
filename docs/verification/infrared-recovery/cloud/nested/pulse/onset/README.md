@@ -1,5 +1,9 @@
 # Where does the fine-grid cooling difference begin?
 
+The [later comparison](transport/README.md) follows the revised
+solver through the inversion and the 54.5 K crossing. It separates
+the enthalpy flux, H₂ exchange and temperature sensitivity.
+
 ## New solver at matched times
 
 [Grid histories](shared.csv.xz) · [Shell integrals](shells.csv.xz) · [Totals](totals.csv)
