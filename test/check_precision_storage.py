@@ -23,7 +23,8 @@ START = 1059
 TRIALS = ("factored", "shifted", "paired", "restored", "corrected")
 
 
-def samples(root,folder,probes,steps,*,start=START,name=None,managed=False,precisions=(128,192),shifted=None):
+def samples(root,folder,probes,steps,*,start=START,name=None,managed=False,precisions=(128,192),
+            shifted=None,prefix="trial-"):
     cfg,clock,initial = read(checkpoint(root,start),precise=True)
     bc = tomllib.loads((root/"boundary.toml").read_text())
     params = tomllib.loads((root/"config.toml").read_text())
@@ -39,7 +40,7 @@ def samples(root,folder,probes,steps,*,start=START,name=None,managed=False,preci
     prev = initial
     for row in steps:
         step = int(row["step"])
-        file = checkpoint(root,step) if managed else folder/f"trial-{step}.h5"
+        file = checkpoint(root,step) if managed else folder/f"{prefix}{step}.h5"
         c,t,s = read(file,precise=True)
         check(c==cfg and t==stamp(row,"time")==clock_after(clock,float(row["dt_s"])),"Changed time or config")
         cells = []

@@ -33,7 +33,8 @@ function define_reference(;install=false)
     @assert Experiment.digest(file) in ("45fa558b8aa3b8a812ea7cb7bf402efc5d496474893c2893b22d0950162807e6",
                                          "ea8e879dc680e604e686217d4d2d5dbfc45a69804d3c11c586374f3de9dfb6b2",
                                          "ffdd58f65137874f1b56e0aa07d536d81db1af0858b4477e21b69b771ca41a6b",
-                                         "26f064bd87bf19b58197aef4f48ccc4caef2af3ce2e23f9e12ecd9af3982ec96")
+                                         "26f064bd87bf19b58197aef4f48ccc4caef2af3ce2e23f9e12ecd9af3982ec96",
+                                         "31859f2fec22ec109ad00b51ce366bbbb071019ab2c350aff613350acc7646c1")
     source=read(file,String)
     names=install ? ("_eval_eos_cr","_eval_eos_cr_thermo") : ("_eval_eos_cr",)
     for name in names

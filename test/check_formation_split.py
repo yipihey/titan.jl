@@ -15,21 +15,21 @@ from compare_projection_window import records, save
 from refinement_cost import counts, stamp
 
 
-def collect(root,work,probes,out,names):
+def collect(root,work,probes,out,names,*,start=623,finish=627):
     cfg = tomllib.loads((root/"config.toml").read_text())
     offset = -CHI_H*cfg["microphysics"]["x_primordial"]/M_H
-    _,_,initial = read(checkpoint(root,623),precise=True)
-    _,stop,baseline = read(checkpoint(root,627),precise=True)
+    _,_,initial = read(checkpoint(root,start),precise=True)
+    _,stop,baseline = read(checkpoint(root,finish),precise=True)
     result,profiles = [],[]
     for name in names:
         folder = work/name
         sequence = list(records(folder/"sequence.csv"))
         check(stamp(sequence[-1],"time")==stop,"Different final clocks")
-        storage = samples(root,folder,probes,sequence,start=623,shifted=name!="control")
+        storage = samples(root,folder,probes,sequence,start=start,shifted=name!="control")
         native = rows(probes/f"{name}-native.csv")
         stages = iter(rows(probes/f"{name}-stages.csv"))
-        previous = counts(checkpoint(root,623))
-        for i,(s,r,p,n) in enumerate(zip(sequence,rows(folder/"radiation.csv"),storage,native,strict=True),624):
+        previous = counts(checkpoint(root,start))
+        for i,(s,r,p,n) in enumerate(zip(sequence,rows(folder/"radiation.csv"),storage,native,strict=True),start+1):
             check(i==r["step"]==p["step"]==n["step"] and float(s["dt_s"])==r["dt_s"],"Misaligned budget")
             file = folder/f"trial-{i}.h5"
             current = counts(file)
@@ -59,7 +59,7 @@ def collect(root,work,probes,out,names):
     save(out/"profiles.csv",profiles)
 
 
-def summarize(data):
+def verified_groups(data):
     groups = {}
     for r in records(data):
         name = r.pop("path")
@@ -75,6 +75,11 @@ def summarize(data):
         scale = fsum(abs(row[k]) for k in ("dE_tot","flux_work","native_dE","native_flux","src_net"))
         closure([row["native"],row["native_gap"],-row["wide"]],scale)
         groups.setdefault(name,[]).append(row)
+    return groups
+
+
+def summarize(data):
+    groups = verified_groups(data)
     check("control" in groups and "split" in groups,"Missing control or trial")
     reference = groups["control"]
     scale = fsum(abs(r[k]) for r in reference for k in ("dE_tot","flux_work","src_net"))

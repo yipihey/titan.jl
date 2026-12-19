@@ -2,8 +2,9 @@
 # The comparison also freezes Y as an independent sensitivity check.
 include("check_hot_thermo.jl")
 
-function write_storage(dir,out,name,start,config,shifted;both=false,managed=false,precisions=(128,192))
-    ledger=managed ? joinpath(dir,"pin","solver.csv") : joinpath(dir,"sequence.csv")
+function write_storage(dir,out,name,start,config,shifted;both=false,managed=false,precisions=(128,192),
+                       table="sequence.csv",prefix="trial-")
+    ledger=managed ? joinpath(dir,"pin","solver.csv") : joinpath(dir,table)
     for bits in precisions
         setprecision(BigFloat,bits) do
             path=joinpath(out,"$name-$bits.csv")
@@ -14,7 +15,7 @@ function write_storage(dir,out,name,start,config,shifted;both=false,managed=fals
                 for (i,row) in enumerate(eachline(ledger))
                     i==1 && continue
                     step=start.step+i-1
-                    file=managed ? joinpath(dir,@sprintf("ck/ck_%09d.h5",step)) : joinpath(dir,"trial-$step.h5")
+                    file=managed ? joinpath(dir,@sprintf("ck/ck_%09d.h5",step)) : joinpath(dir,"$prefix$step.h5")
                     s,c=load_checkpoint(file)
                     @assert s.step==step==parse(Int,first(split(row,','))) && s.r==start.r && c==config
                     b=sample(s,c,start,shifted || both)

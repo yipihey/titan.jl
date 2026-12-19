@@ -20,17 +20,25 @@ function install_split(paired)
         "@noinline function _residual_core!(",edits)
 end
 
-function run_split(lit,root,out,mode)
+function run_split(lit,root,out,mode;start=623,finish=627,bins=1)
     pin = joinpath(root,"pin","prefix.sha256")
-    stop,cfg,bc = verified_replay_context(root,pin,623:627)
-    s = archived_cloud_state(root,cfg,623)
+    @assert start<finish && bins>0
+    stop,cfg,bc = verified_replay_context(root,pin,start:finish)
+    s = archived_cloud_state(root,cfg,start)
     @assert cfg.hydro.compatible_gravity_work && cfg.hydro.gravity===:newtonian
     @assert cfg.hydro.compensated_density && cfg.radiation.compensated_exchange
     @assert cfg.mesh.mode===:eulerian && cfg.mesh.regular_centre && s.r[1]==0
     @assert cfg.microphysics.include_deuterium && cfg.microphysics.include_nucnet
     @assert cfg.microphysics.eos===:free_energy && cfg.microphysics.kinetics===:primordial_coupled
     control = mode=="control"
-    goals = control ? [_clock(archived_cloud_state(root,cfg,i)) for i in 624:627] : [_clock(stop)]
+    goals = if bins>1
+        @assert finish==start+1 && !control
+        [Titan.State.clock_after(_clock(s)...,stop.dt*(i/bins)) for i in 1:bins]
+    elseif control
+        [_clock(archived_cloud_state(root,cfg,i)) for i in start+1:finish]
+    else
+        [_clock(stop)]
+    end
     mkdir(out)
     function record(mid,b,L,lines,res,ledger)
         save_checkpoint(joinpath(out,"tr-$(b.step).h5"),mid,cfg)
@@ -39,7 +47,7 @@ function run_split(lit,root,out,mode)
     advance_window(lit,root,out,s,cfg,bc,goals,_->control;balanced=true,
                    record_thermal=true,observe_stage=record)
     @assert _clock(s)==_clock(stop)
-    verify_cloud_inputs(root,pin,623:627)
+    verify_cloud_inputs(root,pin,start:finish)
 end
 
 if abspath(PROGRAM_FILE)==@__FILE__
@@ -48,5 +56,6 @@ if abspath(PROGRAM_FILE)==@__FILE__
     @assert mode in ("control","split","paired")
     mode!="control" && install_split(mode=="paired")
     observe_lines()
-    Base.invokelatest(run_split,ARGS...,mode)
+    opts=length(ARGS)==3 ? (;) : (;start=parse(Int,ARGS[4]),finish=parse(Int,ARGS[5]),bins=parse(Int,ARGS[6]))
+    Base.invokelatest(run_split,ARGS[1:3]...,mode;opts...)
 end

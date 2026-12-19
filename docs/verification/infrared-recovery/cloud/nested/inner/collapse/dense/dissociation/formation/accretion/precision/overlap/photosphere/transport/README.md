@@ -1,5 +1,9 @@
 # How the shock redistributes heat during step 1948
 
+See the [energy balance and isotope transport test](ledger/README.md)
+for the rising imbalance at short timesteps and the
+[Lyman–Werner test](lw/README.md) for the separate group residual.
+
 Four independent Run 104 replays start at step 1947 and span the same
 245594.90333677173 s with the same 101 shells. The single-step control
 reproduces the original state, controller and solver counts. We held

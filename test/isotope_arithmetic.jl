@@ -1,4 +1,4 @@
-# Pinned, process-local arithmetic experiments for Run 93 and Run 98.
+# Pinned, process-local isotope transport experiments.
 include("fixed_reference.jl")
 using Titan.Trbdf2: B_BDF
 
@@ -24,9 +24,12 @@ end
 # A constant reference offset in gas storage must not alter the
 # radiation weighting of a comparison at the same physical state.
 function restore_error_reference()
-    change_method(Titan.Trbdf2,"src/solver/ErrorControl.jl",
-        ("bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b",),
-        "function estimate_error(",[
+    path="src/solver/ErrorControl.jl"
+    digest=Experiment.digest(joinpath(pkgdir(Titan),path))
+    peak="36e1e37fc1bc526a26291c82f0a31cba4ae91a1e83066fa6e52e83fc69c275c9"
+    change_method(Titan.Trbdf2,path,
+        ("bedefb4152c51647b76c2739b2e91a11be1f28a67743d8b10f8d54f33be0742b",peak),
+        digest==peak ? "function error_peak(" : "function estimate_error(",[
             "ρk * eint_z[k]" =>
             "ρk * (eint_z[k] + Main.E0_H*cfg.microphysics.x_primordial/Main.Titan.Constants.M_H)"])
 end
@@ -51,7 +54,8 @@ function install_factored(extra=Pair{String,String}[])
         ("fec71132b27e1c045e33c4283cbfca4f8a4428c3e23863198ecca2c68fab03f7",
          "245683830694da8c96c02b5450115f652057c8de850836299760430803280905",
          "ab99813c5e85e0c77ba8e10ca8a8fe4ff95ccf799107ad8219a04f8ed4df6f50",
-         "7e488dfb5af5743429208859c5c1d89c7e7f5e25f86445a7d41f5ae661f24c3e"),
+         "7e488dfb5af5743429208859c5c1d89c7e7f5e25f86445a7d41f5ae661f24c3e",
+         "051b0994a0d74d8a4554285b327b4200132e6e5794343c6853544112e46d6dbf"),
         "@noinline function _residual_core!(",[
         "(dmn[k] * Yn[i, k] - old.dm[k] * old.Y_nuc[i, k]) / dt +\n                              (dmdt[k + 1] * Yf_row[k + 1] - dmdt[k] * Yf_row[k])" =>
         "Main.conservative_y(dmn[k], Yn[i,k], old.Y_nuc[i,k], dt, Yf_row[k], Yf_row[k+1], dmdt[k], dmdt[k+1], R[off+L.id])",
