@@ -840,9 +840,9 @@ kinetics="primordial_coupled"
             audit.write_text(header+text)
             return viewer["scalar_history"](root,pin,audit)
         replay = load(row)
-        def joined(lo):
+        def joined(lo,n=2):
             meta = dict(scalars=["step","time_s","time_lo_s","dt_s"],
-                        frames=[dict(n=2,s=[k,k,lo,1]) for k in range(3)])
+                        frames=[dict(n=n,s=[k,k,lo,1]) for k in range(3)])
             viewer["join_scalar_history"](meta,replay)
             return meta
         result = joined(-1e-19)
@@ -927,6 +927,20 @@ kinetics="primordial_coupled"
                 viewer["ir_fields"]([*viewer["IR_COOLING"],extra])
         with self.assertRaises(ValueError):
             viewer["ir_fields"](viewer["IR_COOLING"][:-1])
+        inner = viewer["IR_INNER"]
+        header = "prefix_sha256,step,time_s,time_lo_s,dt_s,"+",".join(inner)+"\n"
+        sample = digest+",1,1,-1e-19,1,100,-2,3\n"
+        replay = load(sample)
+        with self.assertRaisesRegex(ValueError,"outside"):
+            joined(-1e-19)
+        result = joined(-1e-19,36)
+        self.assertEqual(result["frames"][1]["s"][4:],[100.,-2.,3.])
+        self.assertEqual(result["frames"][2]["s"][4:],[None]*3)
+        for bad in (inner[1:],inner+viewer["IR_HD"],inner+viewer["IR_COOLING"],inner+viewer["IR_FIELDS"]):
+            with self.assertRaises(ValueError):
+                viewer["ir_fields"](bad)
+        with self.assertRaisesRegex(ValueError,"radius"):
+            load(sample+digest+",2,2,0,1,101,-2,3\n")
         names_hd = viewer["IR_HD"]
         header = "prefix_sha256,step,time_s,time_lo_s,dt_s,"+",".join(names_hd)+"\n"
         def hd_row(**override):

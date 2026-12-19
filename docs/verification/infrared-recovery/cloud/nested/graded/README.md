@@ -1,5 +1,9 @@
 # Comparing the early molecular cloud at equal central density
 
+The [HD and H₂ power comparison](hd/README.md) evaluates the two
+gas losses separately, brackets the change in the dominant coolant
+and provides a replay for both runs in the Explorer.
+
 [Startup checks](../inner/collapse/dense/dissociation/formation/accretion/precision/overlap/front/retry/material/origin/restart/README.md) ·
 [Brackets and interpolation](brackets.csv) · [Earlier mesh comparison](../inner/collapse/README.md)
 

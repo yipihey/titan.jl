@@ -434,6 +434,7 @@ IR_SIGNED = ("solver_excess","excess_gap")
 IR_STORAGE = ("angular_excess","storage_gap")
 IR_COOLING = ("HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s",
               "compression_erg_g_s","gas_total_erg_g_s")
+IR_INNER = ("inner36_cm","inner36_HD_erg_s","inner36_H2_erg_s")
 HD_RATES = ("thin","vacuum","bridge","fit_emit","fit")
 IR_HD = (tuple(f"centre_{k}_erg_g_s" for k in HD_RATES) +
          tuple(f"{k}_erg_s" for k in HD_RATES) +
@@ -444,14 +445,12 @@ IR_HD = (tuple(f"centre_{k}_erg_g_s" for k in HD_RATES) +
 def ir_fields(names):
     if len(names)!=len(set(names)):
         raise ValueError("Duplicate IR columns")
-    if set(IR_HD).intersection(names):
-        if not set(IR_HD).issubset(names) or set(IR_COOLING+IR_FIELDS+IR_SIGNED+IR_STORAGE).intersection(names):
-            raise ValueError("Incomplete or mixed HD level comparison")
-        return IR_HD
-    if set(IR_COOLING).intersection(names):
-        if not set(IR_COOLING).issubset(names) or set(IR_FIELDS+IR_SIGNED+IR_STORAGE).intersection(names):
-            raise ValueError("Incomplete or mixed central cooling replay")
-        return IR_COOLING
+    attached = [group for group in (IR_HD,IR_COOLING,IR_INNER) if set(group).intersection(names)]
+    if attached:
+        if (len(attached)!=1 or not set(attached[0]).issubset(names) or
+                set(IR_FIELDS+IR_SIGNED+IR_STORAGE).intersection(names)):
+            raise ValueError("Incomplete or mixed molecular replay")
+        return attached[0]
     if not set(IR_FIELDS).issubset(names):
         raise ValueError("Missing shell 2 IR comparison")
     fields = IR_FIELDS
@@ -501,6 +500,9 @@ def scalar_history(root,manifest,path,*,depth=False):
             raise ValueError("Nonfinite replay")
         if depth:
             check_depth(values)
+        elif fields==IR_INNER:
+            if values[0]<=0 or (rows and values[0]!=rows[0][2][0]):
+                raise ValueError("Expected a fixed positive radius at face 36")
         elif fields==IR_HD:
             hd = dict(zip(fields,values))
             bounds = [hd[f"tau_{j}_bound"] for j in range(1,10)]
@@ -533,6 +535,8 @@ def join_scalar_history(meta,replay,kind="ir"):
             raise ValueError("H₂ escape luminosity differs from the frame")
         if fields==IR_HD and values[fields.index("slow_shell")]>frames[step]["n"]:
             raise ValueError("HD relaxation shell outside the grid")
+        if fields==IR_INNER and frames[step]["n"]<36:
+            raise ValueError("Molecular comparison outside the grid")
         frames[step]["s"][-len(fields):] = values
     meta[kind+"_replay_id"] = replay["sha256"]
 

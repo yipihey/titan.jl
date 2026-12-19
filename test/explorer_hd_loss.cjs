@@ -12,11 +12,12 @@ function rows(path) {
   return lines.map(line=>Object.fromEntries(line.split(",").map((v,i)=>[header[i],v])));
 }
 const ref=rows(file);
-const levels="tau_bound" in ref[0];
-url.searchParams.set("view",levels?"hd-cooling":"cooling");
-const keys=levels ? Object.keys(ref[0]).filter(k=>!["prefix_sha256","step","time_s","time_lo_s","dt_s","centre_K","centre_rho"].includes(k))
+const levels="tau_bound" in ref[0],inner="inner36_cm" in ref[0];
+const paired=levels || inner;
+url.searchParams.set("view",inner?"inner-lines":levels?"hd-cooling":"cooling");
+const keys=paired ? Object.keys(ref[0]).filter(k=>!["prefix_sha256","step","time_s","time_lo_s","dt_s","centre_K","centre_rho"].includes(k))
   : ["HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s","compression_erg_g_s","gas_total_erg_g_s"];
-assert.equal(keys.length,levels?25:5);
+assert.equal(keys.length,inner?3:levels?25:5);
 (async()=>{
   const browser=await chromium.launch({headless:true,args:["--disable-gpu","--renderer-process-limit=1",
     "--js-flags=--single-threaded","--disable-background-networking"]});
@@ -29,19 +30,20 @@ assert.equal(keys.length,levels?25:5);
     await p.goto(url.href);
     await p.waitForFunction(()=>window.__ready);
     assert.equal(await p.inputValue("#run"),run);
-    assert.equal(await p.inputValue("#ty"),levels?"@hd":"@cooling");
+    assert.equal(await p.inputValue("#ty"),inner?"@inner-lines":levels?"@hd":"@cooling");
     assert.equal(await p.inputValue("#frame"),String(ref.length));
-    assert.match(await p.textContent(levels?"#hdRange":"#coolingRange"),new RegExp("step "+ref.length+"\\."));
+    assert.match(await p.textContent(paired?"#hdRange":"#coolingRange"),new RegExp("step "+ref.length+"\\."));
+    if (inner) assert.match(await p.textContent("#hdRange"),/Radius .* cm/);
     const plot=p.locator("#track");
     await plot.scrollIntoViewIfNeeded();
     const rect=await plot.boundingBox();
-    for (const step of [0,1,55,56,69,ref.length+1]) {
+    for (const step of inner?[1,55,56,69,192,193,ref.length]:[0,1,55,56,69,ref.length+1]) {
       const x=await plot.evaluate((cv,k)=>cv._map.A.X(k),step);
       await p.mouse.move(rect.x+x,rect.y+40);
       const label=await p.textContent("#trv");
       assert.match(label,new RegExp("^step "+step+" ·"));
       assert.match(label,step>0 && step<=ref.length ?
-        (levels ? /Fit .*levels .*ratio/ : /HD .*H₂ .*work/) :
+        (inner ? /HD .*H₂ .*ratio/ : levels ? /Fit .*levels .*ratio/ : /HD .*H₂ .*work/) :
         (levels ? /no HD comparison/ : /no cooling replay/));
       assert.equal((await plot.boundingBox()).y,rect.y);
       if (step===56) {
@@ -83,7 +85,7 @@ assert.equal(keys.length,levels?25:5);
     }
     for (const key of keys) {
       await p.selectOption("#ty","ir_replay_"+key);
-      assert.match(await p.textContent("#chemNote"),levels?/Offline comparison/:/Shell 1/);
+      assert.match(await p.textContent("#chemNote"),inner?/Shells 1–36/:levels?/Offline comparison/:/Shell 1/);
     }
     const download=p.waitForEvent("download");
     await p.tap("#trackCSV");

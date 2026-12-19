@@ -1821,6 +1821,14 @@ for (const [name,label,log=false] of [
 const hdLoss = "ir_replay_HD_erg_g_s", h2Loss = "ir_replay_H2_erg_g_s";
 const compression = "ir_replay_compression_erg_g_s";
 const hdTrack = "ir_replay_centre_fit_erg_g_s";
+const innerLines = ["ir_replay_inner36_cm","ir_replay_inner36_HD_erg_s","ir_replay_inner36_H2_erg_s"];
+const innerNote = "Shells 1–36 from the origin. HD exchanges energy with the infrared group. H₂ uses explicit lines with continuum return included once. The powers are instantaneous. Solid curves cool the gas, dashed curves heat it. Zero and missing powers have no log value.";
+couplingTracks["@inner-lines"] = ["HD and H₂ inside face 36 (erg s⁻¹)",true];
+couplingNotes["@inner-lines"] = innerNote;
+for (const [i,title] of ["Outer radius (cm)","HD net loss (erg s⁻¹)","H₂ net loss (erg s⁻¹)"].entries()) {
+  couplingTracks[innerLines[i]] = ["Shells 1–36 · "+title,i!==0];
+  couplingNotes[innerLines[i]] = innerNote;
+}
 const hdLevelNote = "Offline comparison at saved gas states. Positive values cool the gas. The ten-level calculation uses HD rotations J = 0–9, collisions with atomic H and optically thin lines. The gas does not respond to the comparison.";
 const hdPairs = {
   "@hd":["Central HD loss (erg g⁻¹ s⁻¹)","centre_fit_erg_g_s","centre_thin_erg_g_s"],
@@ -1860,6 +1868,7 @@ for (const [key,[title]] of Object.entries(hdPairs)) {
     "Titan uses the stored infrared group. The reference uses the incident blackbody. ") + hdLevelNote;
 }
 function irView(R) {
+  if (R?.scalars?.includes(innerLines[0])) return [innerLines[0],"@inner-lines","Compare HD and H₂ cooling"];
   if (R?.scalars?.includes(hdTrack)) return [hdTrack,"@hd","Compare HD cooling models"];
   if (R?.scalars?.includes(hdLoss)) return [hdLoss,"@cooling","Compare HD, H₂ and compression"];
   return [irTrack,irTrack,"Compare shell 2 IR"];
@@ -2165,13 +2174,15 @@ async function loadRun(e, retry=true) {
     }
     const coolingCount = coolingTracks.filter(([k])=>meta.scalars.includes(k)).length;
     const hdCount = hdFields.filter(k=>meta.scalars.includes(k)).length;
+    const innerCount = innerLines.filter(k=>meta.scalars.includes(k)).length;
     if (e.depth_replay_id !== meta.depth_replay_id ||
         depthFields.filter(k=>meta.scalars.includes(k)).length !== (e.depth_replay_id ? depthFields.length : 0))
       throw Error("Different H₂ depth replay");
     const rays = meta.scalars.includes(irTrack);
     if (e.ir_replay_id !== meta.ir_replay_id || (coolingCount && coolingCount!==coolingTracks.length) ||
         (hdCount && hdCount!==hdFields.length) ||
-        Number(!!e.ir_replay_id) !== [rays,coolingCount,hdCount].filter(Boolean).length)
+        (innerCount && innerCount!==innerLines.length) ||
+        Number(!!e.ir_replay_id) !== [rays,coolingCount,hdCount,innerCount].filter(Boolean).length)
       throw Error("Different IR replay");
     if (e.tracer_replay_id && e.tracer_replay_id !== meta.tracer_replay_id)
       throw Error("Different central H₂ replay");
@@ -3576,6 +3587,7 @@ function fillTrackSel() {
   if (R?.source?.depth_replay_id) keys.unshift("@depth");
   if (R?.scalars?.includes(hdLoss)) keys.unshift("@cooling");
   if (R?.scalars?.includes(hdTrack)) keys.unshift(...Object.keys(hdPairs));
+  if (R?.scalars?.includes(innerLines[0])) keys.unshift("@inner-lines");
   const sig = keys.join(",") + "|" + (track?.label || ""); if (sel.dataset.sig === sig) return; sel.dataset.sig = sig;
   sel.replaceChildren(...keys.map(k => new Option(k === "@zone" ? track.label : (SLAB[k] || [k])[0], k)));
   sel.value = keys.includes(cur) ? cur : (keys.includes("T_c") ? "T_c" : keys[0]);
@@ -3631,7 +3643,7 @@ function drawTrack() {
   $("trv").classList.toggle("stepBudget",perStep);
   $("accretionInfo").hidden = !accretion;
   const cooling = yk==="@cooling";
-  const hdPair = Object.hasOwn(hdPairs,yk);
+  const innerPair = yk==="@inner-lines", hdPair = innerPair || Object.hasOwn(hdPairs,yk);
   const depth = yk==="@depth";
   $("depthInfo").hidden = !depth;
   $("hdPairInfo").hidden = !hdPair;
@@ -3684,15 +3696,17 @@ function drawTrack() {
     return;
   }
   if (hdPair) {
-    const [,a,b] = hdPairs[yk], left = "ir_replay_"+a, right = "ir_replay_"+b;
-    const vacuum = yk==="@hd-vacuum", label = vacuum ? "Limits" : "Fit";
-    $("hdLeft").textContent = vacuum ? "Interpolated limits" : "Titan fit";
-    $("hdRight").textContent = vacuum ? "Ten levels" : "Ten levels with background";
+    const [left,right] = innerPair ? innerLines.slice(1) : hdPairs[yk].slice(1).map(k=>"ir_replay_"+k);
+    const vacuum = yk==="@hd-vacuum", label = innerPair ? "HD" : vacuum ? "Limits" : "Fit";
+    $("hdLeft").textContent = innerPair ? "HD" : vacuum ? "Interpolated limits" : "Titan fit";
+    $("hdRight").textContent = innerPair ? "H₂" : vacuum ? "Ten levels" : "Ten levels with background";
     const last = RUNS[ST.run].frames.findLast(f=>finite(f.s[left]));
     $("hdRange").textContent = last ? "Checkpoint comparison through step "+last.s.step+"." : "No HD comparison.";
-    const chart = scalarChart(cv,[{k:left,c:tok("--run-a")},{k:right,c:tok("--run-b")}],{none:"No HD comparison."});
+    if (innerPair && last) $("hdRange").textContent += " Radius "+last.s[innerLines[0]].toPrecision(6)+" cm.";
+    const chart = scalarChart(cv,[{k:left,c:tok("--run-a")},{k:right,c:tok("--run-b")}],
+      {none:"No HD comparison.",trim:innerPair,log:innerPair,abs:innerPair});
     historyMap(cv,chart && {...chart,label:q=>xdesc(q,xk)+(finite(q[left]) && finite(q[right]) ?
-      " · "+label+" "+fmt(q[left])+" · levels "+fmt(q[right])+
+      " · "+label+" "+fmt(q[left])+(innerPair ? " · H₂ " : " · levels ")+fmt(q[right])+
       (q[right]!==0 ? " · ratio "+fmt(q[left]/q[right]) : "") : " · no HD comparison at this step")});
     return;
   }
@@ -4922,6 +4936,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   }
   if (requested===ST.run && QS.get("view")==="cooling" && RUNS[ST.run]?.scalars.includes(hdLoss)) replayComparison();
   if (requested===ST.run && QS.get("view")==="hd-cooling" && RUNS[ST.run]?.scalars.includes(hdTrack)) replayComparison();
+  if (requested===ST.run && QS.get("view")==="inner-lines" && RUNS[ST.run]?.scalars.includes(innerLines[0])) replayComparison();
   if (requested===ST.run && QS.get("view")==="steps" && RUNS[ST.run]?.perf.length) {
     if (QS.has("step")) selectCost(RUNS[ST.run].perf.find(o=>o.step===Number(QS.get("step"))));
     $("sec_perf").scrollIntoView();
