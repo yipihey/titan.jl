@@ -18,11 +18,14 @@ from compare_cloud_forces import matched, face_rows, verify_gravity, region_rows
 from compare_cloud_states import shell_volume, differences
 
 
-def endpoint(root,step,snap,*,integrals=False):
-    with (root/"diagnostics.csv").open() as file:
+def endpoint(root,step,snap,*,integrals=False,pinned=False):
+    ledger = root/"pin" if pinned else root
+    with (ledger/"diagnostics.csv").open() as file:
         rec = next((row for row in csv.DictReader(file) if float(row["step"]) == step),None)
     if rec is None:
         raise ValueError(f"Missing diagnostics for step {step}")
+    if pinned and float(rec["time_lo_s"]) != snap.time_lo:
+        raise ValueError("Inconsistent pinned diagnostic clock")
     dt = float(rec["dt_s"])
     expected = checkpoint_clock(root/"ck"/f"ck_{step:09d}.h5")
     if not (0 < dt < math.inf and float(rec["time_s"]) == snap.time and

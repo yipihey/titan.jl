@@ -9,7 +9,7 @@ from check_pulse_drive import fixed_gas
 from check_supported_grid import support_pair
 from cloud_enthalpy import measure
 from cloud_face import A_RAD
-from cloud_prefix import clock_after, history as prefix_rows, pinned_provenance, valid_advance
+from cloud_prefix import history as prefix_rows, pinned_provenance, valid_advance
 from cloud_spectrum import check
 from compare_cloud_forces import snapshot
 from compare_projection_window import records, save
@@ -69,8 +69,7 @@ def history(root,last,face,*,core=None,live=False):
         else:
             row=next(steps)
             dt=float(row["dt_s"])
-            advanced=valid_advance(prev[0],time,dt) if live else time==clock_after(prev[0],dt)
-            check(int(row["step"])==step and time==stamp(row,"time") and advanced,
+            check(int(row["step"])==step and time==stamp(row,"time") and valid_advance(prev[0],time,dt),
                   "Wrong step or time")
             travel.append((prev[1]+rate)*dt/2)
         prev=time,rate

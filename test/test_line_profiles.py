@@ -26,12 +26,23 @@ class LineProfiles(unittest.TestCase):
         self.snap = Snapshot(dict(convection=dict(alpha_t=1.)),dict(r=[0.,1.,2.]),
                              10.,self.frame,[1.,2.],dict(r=[0.,1.,2.]))
 
-    def read(self):
+    def read(self, **kwargs):
         fields = dict(channel_error=0.,rho=1.,T_K=100.,xH2=.1,
                       neutral=1.,hm=2.,net=3.,dt_over_chem=.1)
         with (patch("compare_line_profiles.measure",return_value=fields),
               patch("compare_line_profiles.checkpoint_clock",return_value=(1,10.,10.))):
-            return list(endpoint(self.root,1,self.snap))
+            return list(endpoint(self.root,1,self.snap,**kwargs))
+
+    def test_slice_clock(self):
+        pin = self.root/"pin"
+        pin.mkdir()
+        for tail in (0,1e-17):
+            (pin/"diagnostics.csv").write_text("step,time_s,dt_s,h2_escape,time_lo_s\n1,10,10,0,"+str(tail)+"\n")
+            if tail:
+                with self.assertRaisesRegex(ValueError,"pinned diagnostic clock"):
+                    self.read(pinned=True)
+            else:
+                self.assertEqual(self.read(pinned=True),self.read())
 
     def test_emission_and_absorption(self):
         first,last = self.read()
