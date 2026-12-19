@@ -24,6 +24,23 @@ def reconstruct(row):
     return original, graded
 
 
+def steady_flux(r,ratio,background):
+    """Inward flux magnitude / exact value for rho = background + r^-2.
+
+    The dimensionless face velocity is -1/(1 + background*r^2).
+    On concentric spheres r^2 rho |v| is identically one.
+    """
+    r,ratio,background=map(Fraction,(r,ratio,background))
+    edges=[r*ratio**i for i in range(-2,3)]
+    speed=1/(1+background*r*r)
+    site=dict(r=r,u=-speed)
+    for i,(a,b) in enumerate(zip(edges,edges[1:])):
+        site[f"c{i}"]=(a+b)/2
+        # Integrate against r^2 dr before taking the shell mean.
+        site[f"q{i}"]=background+3/(a*a+a*b+b*b)
+    return tuple(r*r*speed*q for q in reconstruct(site))
+
+
 def samples(stream):
     data = {}
     for raw in csv.DictReader(stream):

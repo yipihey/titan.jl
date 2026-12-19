@@ -82,3 +82,7 @@ The separate solver trial at 471c4992f6764ec7adf0d98cc9ce6da837f76fbd
 uses the graded formula for material quantities and the corresponding
 mass flux in the gravity diagnostic. Radiation advection retains its
 own limiter. The archived fixed-state comparison uses B throughout.
+
+The [coupled replay](replay/README.md) follows the change in shell
+mass, temperature and H₂ under this revision. Its [steady spherical
+test](replay/mass.md) checks the accuracy of mass transport separately.

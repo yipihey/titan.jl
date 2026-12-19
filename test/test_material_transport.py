@@ -1,16 +1,43 @@
 """Independent material flux checks on the saved collapse stencils."""
 import csv
+from fractions import Fraction
 import io
 import math
 import unittest
 
-from material_transport import reconstruct, samples
+from material_transport import reconstruct, samples, steady_flux
 from test_accretion_retry import REPORT
 
 ROOT = REPORT/"material"
 
 
 class Transport(unittest.TestCase):
+    def test_spherical_continuity(self):
+        # Original aspect ratio at face 33, compared over one fixed shell.
+        with (ROOT/"stencils.csv").open() as stream:
+            row=next(r for r in csv.DictReader(stream) if r["step"]=="2332" and r["field"]=="rho")
+        outer=float(row["r"])
+        ratio=outer/(2*float(row["c1"])-outer)
+        previous=None
+        for n in (1,2,4,8):
+            q=ratio**(1/n)
+            inner=steady_flux(1.,q,0.)
+            edge=steady_flux(ratio,q,0.)
+            transition=steady_flux(1.,q,1.)
+            end=steady_flux(ratio,q,1.)
+            errors=[]
+            for a,b,c,d in zip(inner,edge,transition,end,strict=True):
+                # A power law gives the same bias at each logarithmic
+                # face. A uniform addition leaves the slope unchanged.
+                self.assertEqual(a,b)
+                self.assertEqual(d-c,(1-a)*(Fraction(1,2)-1/(1+Fraction(ratio)**2)))
+                errors.extend((abs(1-a),abs(d-c)))
+            if previous:
+                # Require improvement over first order under bisection.
+                for old,new in zip(previous,errors):
+                    self.assertLess(2*new,old)
+            previous=errors
+
     def test_audit(self):
         with (ROOT/"cloud.csv").open() as stream:
             rows = list(csv.DictReader(stream))
