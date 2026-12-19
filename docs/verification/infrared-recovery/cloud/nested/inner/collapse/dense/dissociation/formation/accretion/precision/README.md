@@ -79,8 +79,9 @@ Face 25 encloses the first 24 shells, at 6.14017 × 10¹¹ cm. Its
 enclosed mass from the two density words and shell volumes is
 0.05689817 M☉ in the baseline and an estimated 0.05689815 M☉ in the
 trial. The face selection remained unchanged in this interval.
-A longer comparison across the next surface change and independent
-time refinement are still needed. The trial is a separate trajectory.
+The [full overlap comparison](overlap/README.md) follows the next
+surface change. Independent time refinement is still needed. The
+trial is a separate trajectory.
 
 ## Replay
 
