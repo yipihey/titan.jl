@@ -1,10 +1,70 @@
+# Smooth C∞ slab-attenuation mean `(1 - exp(-τ)) / τ` for `τ ≥ 0`, bounding single-pass
+# pure-absorption optical depth across a half-zone to `τ * _atten_mean(τ) = 1 - exp(-τ) ≤ 1`.
+@inline function _atten_mean(tau)
+    tv = value(tau)
+    tv <= 0.0 && return one(tau)
+    if tv < 1.0e-4
+        return one(tau) - tau * (0.5 - tau * ((1.0 / 6.0) - (1.0 / 24.0) * tau))
+    end
+    return -expm1(-tau) / tau
+end
+
+# Effective interface opacity across face `j` between zones `j-1` and `j`:
+# preserves `interface_chi` (`SLABFLUX`) identically in diffusive interiors (`|h| ≤ 0.10`),
+# optically thin cavities, pure-scattering jumps, and outgoing photospheres (`χ_up ≥ χ_dn`),
+# while attenuating an unresolved downstream cold absorption wall (`χ_dn > χ_up`, `|h| > 0.10`)
+# over its exponential absorption skin `1 - exp(-τ_{a,dn}) ≤ 1` so free-streaming ionizing photons
+# deposit single-scattering momentum `≤ L_g / c` without damming upstream radiation energy.
+@inline function _absorbing_front_chi(chi_m, chi_p, sig_m, sig_p, dm_m, dm_p, A_j, h, slab_flux::Bool)
+    chi_slab = interface_chi(chi_m, chi_p, dm_m, dm_p, A_j, slab_flux)
+    hv = value(h)
+    abs(hv) <= 0.10 && return chi_slab
+    ln_ratio = log(chi_p / chi_m)
+    s_out = smooth_ramp(h,  0.10, 0.40) * smooth_ramp(ln_ratio,  0.0, 1.0)
+    s_in  = smooth_ramp(-h, 0.10, 0.40) * smooth_ramp(-ln_ratio, 0.0, 1.0)
+    w_tot = s_out + s_in
+    value(w_tot) <= 0.0 && return chi_slab
+    m_tot = dm_m + dm_p
+    if value(s_out) > 0.0
+        M_p     = 0.5 * dm_p / A_j
+        kap_a_p = value(chi_p) > value(sig_p) ? (chi_p - sig_p) : zero(chi_p)
+        chi_p_e = sig_p + kap_a_p * _atten_mean(kap_a_p * M_p)
+        chi_att = (dm_m * chi_m + dm_p * chi_p_e) / m_tot
+        u       = log(chi_att / chi_slab)
+        u_neg   = 0.5 * (u - sqrt(u * u + 1.0e-6))
+        return chi_slab * exp(s_out * u_neg)
+    else
+        M_m     = 0.5 * dm_m / A_j
+        kap_a_m = value(chi_m) > value(sig_m) ? (chi_m - sig_m) : zero(chi_m)
+        chi_m_e = sig_m + kap_a_m * _atten_mean(kap_a_m * M_m)
+        chi_att = (dm_m * chi_m_e + dm_p * chi_p) / m_tot
+        u       = log(chi_att / chi_slab)
+        u_neg   = 0.5 * (u - sqrt(u * u + 1.0e-6))
+        return chi_slab * exp(s_in * u_neg)
+    end
+end
+
 # At an internal face the thin constraint already uses ray power.
 # Transfer the complementary fraction of the moment discrepancy to
 # the outgoing hemisphere. Keep the inward solution and ray turning
-# conditions unchanged. No new optical depth scale enters this split.
+# conditions unchanged. When radiation streams directionally (`|h| > 0.10`),
+# weight by the upstream cell's optical depth so an optically thin upstream
+# cavity streams freely into an optically thick absorber without upstream damming,
+# while an opaque upstream photosphere (`τ_up ≫ 1`) remains diffusive (`wt = 0`).
 @inline function _face_tie(w,g,j,radiation)
-    depth(k) = w.dθ[k]*w.chi_m[g,k]*(w.rθ[k+1]-w.rθ[k])
-    flux_tie_weight((depth(j-1)+depth(j))/2,radiation.flux_tie_lo,radiation.flux_tie_hi)
+    dm = w.dθ[j-1]*w.chi_m[g,j-1]*(w.rθ[j]-w.rθ[j-1])
+    dp = w.dθ[j]*w.chi_m[g,j]*(w.rθ[j+1]-w.rθ[j])
+    wt_pair = flux_tie_weight(0.5*(dm+dp),radiation.flux_tie_lo,radiation.flux_tie_hi)
+    if (g == 1 && radiation.transient_ir) || !hasproperty(w, :h_edd)
+        return wt_pair
+    end
+    h = w.h_edd[g,j]
+    abs(value(h)) <= 0.10 && return wt_pair
+    s_out = smooth_ramp(h,  0.10, 0.40)
+    s_in  = smooth_ramp(-h, 0.10, 0.40)
+    wt_m  = flux_tie_weight(dm, radiation.flux_tie_lo, radiation.flux_tie_hi)
+    wt_p  = flux_tie_weight(dp, radiation.flux_tie_lo, radiation.flux_tie_hi)
+    return (one(wt_pair) - s_out - s_in) * wt_pair + s_out * wt_m + s_in * wt_p
 end
 
 # Both the conservative energy row and the angular iteration must use

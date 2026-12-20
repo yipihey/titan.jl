@@ -912,8 +912,9 @@ end
             chi_mom[g, 1]  = avchi[g, 1]
             chi_mom[g, nb] = avchi[g, nb]
             for j in 2:nz
-                avchi[g, j] = interface_chi(chi_m[g, j - 1], chi_m[g, j],
-                                            dmθ[j - 1], dmθ[j], Aθ[j], cfg.radiation.slab_flux)
+                avchi[g, j] = _absorbing_front_chi(
+                    chi_m[g, j - 1], chi_m[g, j], sig_s_m[g, j - 1], sig_s_m[g, j],
+                    dmθ[j - 1], dmθ[j], Aθ[j], h_edd[g, j], cfg.radiation.slab_flux)
                 chi_mom[g, j] = avchi[g, j]
             end
         end
