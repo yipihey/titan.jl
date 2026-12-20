@@ -33,7 +33,7 @@ using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, graded_f
 using ..Gravity: add_gravity_work!, binding_quadratic, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 import ..TimeRays
-using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
+using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, smooth_ramp, flux_tie_weight,
                        electron_conduction_flux, inv_kappa_cond
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
