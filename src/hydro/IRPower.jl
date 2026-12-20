@@ -10,18 +10,21 @@
 end
 
 # Effective interface opacity across face `j` between zones `j-1` and `j`:
-# preserves `interface_chi` (`SLABFLUX`) identically in diffusive interiors (`|h| ≤ 0.10`),
-# optically thin cavities, pure-scattering jumps, and outgoing photospheres (`χ_up ≥ χ_dn`),
-# while attenuating an unresolved downstream cold absorption wall (`χ_dn > χ_up`, `|h| > 0.10`)
-# over its exponential absorption skin `1 - exp(-τ_{a,dn}) ≤ 1` so free-streaming ionizing photons
+# preserves `interface_chi` (`SLABFLUX`) identically in diffusive interiors (`|h| ≤ 0.10` or
+# optically thick upstream `τ_up ≥ 1`), optically thin cavities, pure-scattering jumps, and
+# outgoing photospheres (`χ_up ≥ χ_dn`), while attenuating an unresolved downstream cold
+# absorption wall (`χ_dn > χ_up`, `|h| > 0.10`, optically thin upstream `τ_up < 1`) over its
+# exponential absorption skin `1 - exp(-τ_{a,dn}) ≤ 1` so free-streaming ionizing photons
 # deposit single-scattering momentum `≤ L_g / c` without damming upstream radiation energy.
 @inline function _absorbing_front_chi(chi_m, chi_p, sig_m, sig_p, dm_m, dm_p, A_j, h, slab_flux::Bool)
     chi_slab = interface_chi(chi_m, chi_p, dm_m, dm_p, A_j, slab_flux)
     hv = value(h)
     abs(hv) <= 0.10 && return chi_slab
     ln_ratio = log(chi_p / chi_m)
-    s_out = smooth_ramp(h,  0.10, 0.40) * smooth_ramp(ln_ratio,  0.0, 1.0)
-    s_in  = smooth_ramp(-h, 0.10, 0.40) * smooth_ramp(-ln_ratio, 0.0, 1.0)
+    tau_m = chi_m * dm_m / A_j
+    tau_p = chi_p * dm_p / A_j
+    s_out = smooth_ramp(h,  0.10, 0.40) * smooth_ramp(ln_ratio,  0.0, 1.0) * flux_tie_weight(tau_m, 0.10, 1.0)
+    s_in  = smooth_ramp(-h, 0.10, 0.40) * smooth_ramp(-ln_ratio, 0.0, 1.0) * flux_tie_weight(tau_p, 0.10, 1.0)
     w_tot = s_out + s_in
     value(w_tot) <= 0.0 && return chi_slab
     m_tot = dm_m + dm_p

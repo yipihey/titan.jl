@@ -181,7 +181,8 @@ function _trial_merit!(st_try::SimState, st::SimState, nk::NKWorkspace, δ_zero:
                        sc_it::NewtonScales, old::OldStageData, cfg::TitanConfig, bc::BoundarySpec,
                        L::EqLayout, dt::Float64, θ::Float64, α::Float64, underflow_guard::Float64,
                        u_grid_prescribed, tpre_it, row_mer::Vector{Float64}, w_row::Vector{Float64};
-                       remap_x::Bool = false)
+                       remap_x::Bool = false,
+                       exp_drain_x::Bool = true)
     copyto!(st_try, st)
     apply_update!(st_try, nk.δ, sc_it, L; α = α, underflow_guard = underflow_guard)
     if remap_x && L.ns >= 2
@@ -191,13 +192,16 @@ function _trial_merit!(st_try::SimState, st::SimState, nk::NKWorkspace, δ_zero:
             off = (k - 1) * L.neqn
             d1, d2 = _remap_simplex_pair(st.x_chem[1, k], st.x_chem[2, k],
                                          α * nk.δ[off + L.ix0 + 1], α * nk.δ[off + L.ix0 + 2],
-                                         fmask[off + L.ix0 + 1], fmask[off + L.ix0 + 2])
+                                         fmask[off + L.ix0 + 1], fmask[off + L.ix0 + 2];
+                                         underflow_guard = underflow_guard, exp_drain = exp_drain_x)
             d3, d4 = L.ns >= 4 ? _remap_simplex_pair(st.x_chem[3, k], st.x_chem[4, k],
                                                      α * nk.δ[off + L.ix0 + 3], α * nk.δ[off + L.ix0 + 4],
-                                                     fmask[off + L.ix0 + 3], fmask[off + L.ix0 + 4]) : (0.0, 0.0)
+                                                     fmask[off + L.ix0 + 3], fmask[off + L.ix0 + 4];
+                                                     underflow_guard = underflow_guard, exp_drain = exp_drain_x) : (0.0, 0.0)
             d5, d6 = inc_D ? _remap_simplex_pair(st.x_chem[5, k], st.x_chem[6, k],
                                                  α * nk.δ[off + L.ix0 + 5], α * nk.δ[off + L.ix0 + 6],
-                                                 fmask[off + L.ix0 + 5], fmask[off + L.ix0 + 6]) : (0.0, 0.0)
+                                                 fmask[off + L.ix0 + 5], fmask[off + L.ix0 + 6];
+                                                 underflow_guard = underflow_guard, exp_drain = exp_drain_x) : (0.0, 0.0)
             sp = unpack_species_softmax(view(st.x_chem, :, k), (d1, d2, d3, d4, d5, d6), inc_D)
             st_try.x_chem[I_HP, k], st_try.x_chem[I_H2, k] = _clamp_simplex_pair(sp.xHp, sp.xH2, underflow_guard)
             if L.ns >= 4
@@ -887,7 +891,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             # distorts small-α slopes), trials `4..12` fall back to `posmap(α * δ_raw)` with exact tangent `δ_raw`.
             copyto!(nk.gdir, nk.δ)
             has_ny_pm = L.ny > 0 && st.nnuc == L.ny
-            did_pm_remap = false
+            did_pm_remap = L.ns >= 2
             if L.ng > 0 || has_ny_pm
                 @inbounds for k in 1:st.nz
                     off = (k - 1) * L.neqn
@@ -915,7 +919,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
 
             dmax, dmax_exp = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0, sc_it;
-                                                θdt = θ * dt, fmask = nk.floor_mask, remap_x = true)
+                                                θdt = θ * dt, fmask = nk.floor_mask, remap_x = true,
+                                                underflow_guard = underflow_guard)
             if !isfinite(dmax) || !isfinite(dmax_exp)
                 used_reuse && continue
                 return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
@@ -994,7 +999,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 ls_thr = used_reuse ? (0.5 * merit0) : ((1.0 - 1e-4 * α) * merit0)
                 merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                        α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row;
-                                       remap_x = (α == 1.0 && did_pm_remap))
+                                       remap_x = true, exp_drain_x = (α == 1.0 && did_pm_remap))
                 α_last = α
                 merit_last = merit1
                 polish_ok = (tr_ls == 1) && (dmax < 0.5 * prev_polish_dmax) &&
@@ -1057,7 +1062,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     end
                     dmax_acc, _, dmax_qs_acc = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it;
                                                                   θdt = θ * dt, fmask = nk.floor_mask,
-                                                                  remap_x = (α == 1.0 && did_pm_remap))
+                                                                  remap_x = true, exp_drain_x = (α == 1.0 && did_pm_remap),
+                                                                  underflow_guard = underflow_guard)
                     if !used_reuse && α < 0.125 && cfg.solver.use_krylov && L.iw > 0 &&
                        cfg.convection.enabled && cfg.convection.fb_eps == 0.0
                         @inbounds for j in 2:st.nz
@@ -1160,7 +1166,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                             end
                             _restrict_grid_step!(nk.δ, st, old, cfg, bc, L)
                             copyto!(nk.gdir, nk.δ)
-                            did_pm_shut = false
+                            did_pm_shut = L.ns >= 2
                             if L.ng > 0 || has_ny_pm
                                 @inbounds for k in 1:st.nz
                                     off = (k - 1) * L.neqn
@@ -1187,7 +1193,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                 end
                             end
                             dmax_s, dmax_exp_s = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, 1.0, sc_it;
-                                                                    θdt = θ * dt, fmask = nk.floor_mask, remap_x = true)
+                                                                    θdt = θ * dt, fmask = nk.floor_mask, remap_x = true,
+                                                                    underflow_guard = underflow_guard)
                             if isfinite(dmax_s) && isfinite(dmax_exp_s)
                                 dmax = dmax_s; dmax_exp = dmax_exp_s
                                 α = min(1.0, 4.0 / max(dmax_exp, 4.0))
@@ -1201,7 +1208,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                     ls_thr = has_crumb_shut_w ? min((1.0 - 1e-4 * α) * merit0, merit1_acc) : ((1.0 - 1e-4 * α) * merit0)
                                     merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                                            α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row;
-                                                           remap_x = (α == 1.0 && did_pm_shut))
+                                                           remap_x = true, exp_drain_x = (α == 1.0 && did_pm_shut))
                                     if !has_crumb_shut_w
                                         α_last = α
                                         merit_last = merit1
@@ -1215,7 +1222,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                         end
                                         dmax_acc, _, dmax_qs_acc = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it;
                                                                                       θdt = θ * dt, fmask = nk.floor_mask,
-                                                                                      remap_x = (α == 1.0 && did_pm_shut))
+                                                                                      remap_x = true, exp_drain_x = (α == 1.0 && did_pm_shut),
+                                                                                      underflow_guard = underflow_guard)
                                         copyto!(st, st_try)
                                         accepted = true
                                         shut_improved = true
@@ -1281,7 +1289,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 if n_cr > 0 && sqrt(m2_nocr) <= (1.0 - 1.0e-4 * α_last) * merit0 &&
                    merit_last <= max(4.0 * merit0, 1.0e-3)
                     dmax_acc, _, dmax_qs_acc = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α_last, sc_it;
-                                                                  θdt = θ * dt, fmask = nk.floor_mask, remap_x = true)
+                                                                  θdt = θ * dt, fmask = nk.floor_mask, remap_x = true,
+                                                                  exp_drain_x = false, underflow_guard = underflow_guard)
                     copyto!(st, st_try)
                     accepted = true
                     did_crease = true
