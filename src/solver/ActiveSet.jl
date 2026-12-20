@@ -188,7 +188,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                                      trueres::Float64 = 0.0)
     underflow_guard > 0.0 || return false
     q_thr = 1.01 * underflow_guard
-    c_thr = 1.01 * SIMPLEX_COMP_MIN
+    c_thr = 1.01 * SIMPLEX_COMP_WALL
     fmask = nk.floor_mask
     has_ny = L.ny > 0 && st.nnuc == L.ny
     has_ext = (old !== nothing) && (w_row !== nothing) && (row_mer !== nothing) && (tol > 0.0)
@@ -293,7 +293,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         return false
     end
     q_thr = underflow_guard > 0.0 ? 1.01 * underflow_guard : -1.0
-    c_thr = underflow_guard > 0.0 ? 1.01 * SIMPLEX_COMP_MIN : -1.0
+    c_thr = underflow_guard > 0.0 ? 1.01 * SIMPLEX_COMP_WALL : -1.0
     has_cand = false
     has_ny = L.ny > 0 && st.nnuc == L.ny
     @inbounds for k in 1:st.nz

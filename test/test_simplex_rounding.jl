@@ -66,3 +66,55 @@ end
         @test all(abs.(got .- expected) .<= 12 .* eps.(expected))
     end
 end
+
+@testset "Simplex common-mode decoupling at small neutral complement and ceiling wall" begin
+    remap = Titan.NewtonKrylov._remap_simplex_pair
+    wall  = Titan.NewtonKrylov.SIMPLEX_COMP_WALL
+    clamp_pair = Titan.Residuals._clamp_simplex_pair
+
+    # 1. Exact zero and 1e-15 tiny-step preservation
+    @test remap(1.0e-4, 0.9998, 0.0, 0.0, false, false) == (0.0, 0.0)
+    d1_tiny, d2_tiny = remap(0.25, 0.5, 1.0e-15, -2.0e-15, false, false)
+    @test isapprox(d1_tiny, 1.0e-15; rtol = 1.0e-12)
+    @test isapprox(d2_tiny, -2.0e-15; rtol = 1.0e-12)
+
+    # 2. Exact α -> 0+ ForwardDiff tangent consistency across interior c0 down to 1e-13
+    for c0 in (0.5, 1.0e-4, 1.0e-9, 1.0e-13)
+        x1 = 1.0e-4 * (1.0 - c0)
+        x2 = (1.0 - c0) - x1
+        x0_vec = [x1, x2, x1, x2]
+        J0 = ForwardDiff.jacobian(d -> begin
+            sp = unpack_species_softmax(x0_vec, d, false)
+            [sp.xHep, sp.xHepp]
+        end, zeros(4))[:, 3:4]
+        for (δ1, δ2) in ((15.0, 15.00024), (-50.0, -49.9), (0.3, -1.2))
+            α = 1.0e-7
+            r1, r2 = remap(x1, x2, α * δ1, α * δ2, false, false)
+            sp = unpack_species_softmax(x0_vec, (0.0, 0.0, r1, r2), false)
+            slope_num = ([sp.xHep, sp.xHepp] .- [x1, x2]) ./ α
+            slope_ad  = J0 * [δ1, δ2]
+            @test isapprox(slope_num, slope_ad; rtol = 1.0e-5, atol = 10.0 * eps(1.0) / α)
+        end
+    end
+
+    # 3. SIMPLEX_COMP_WALL ceiling: unfeasible common-mode ionization push dbar >> 1
+    #    must not crush the He+ <-> He++ ratio mode δ2 - δ1.
+    x1_w, x2_w = clamp_pair(1.0165e-4, 1.0 - 1.0165e-4, 1.0e-250)
+    @test 1.0 - x1_w - x2_w == wall
+    Δ = 2.4e-4
+    for d_common in (12.0, 3000.0)
+        r1, r2 = remap(x1_w, x2_w, d_common - Δ, d_common, false, false)
+        sp = unpack_species_softmax([0.5, 0.1, x1_w, x2_w], (0.0, 0.0, r1, r2), false)
+        x1_n, x2_n = clamp_pair(sp.xHep, sp.xHepp, 1.0e-250)
+        @test isapprox((x1_n / x2_n) / (x1_w / x2_w), exp(-Δ); rtol = 1.0e-5)
+        @test wall <= (1.0 - x1_n - x2_n) <= wall + 2.0 * eps(1.0)
+    end
+
+    # 4. Multi-decade recombination wake-up out of SIMPLEX_COMP_WALL preserves both
+    #    linear c0 wake-up and uncrushed He+ <-> He++ ratio update.
+    dbar_rec = -1.0e9
+    r1_rec, r2_rec = remap(x1_w, x2_w, dbar_rec + 0.10, dbar_rec, false, false)
+    sp_rec = unpack_species_softmax([0.5, 0.1, x1_w, x2_w], (0.0, 0.0, r1_rec, r2_rec), false)
+    @test isapprox(sp_rec.xHe, wall * (1.0 + 1.0e9); rtol = 1.0e-4)
+    @test isapprox((sp_rec.xHep / sp_rec.xHepp) / (x1_w / x2_w), Titan.Residuals.posmap(0.10); rtol = 1.0e-4)
+end

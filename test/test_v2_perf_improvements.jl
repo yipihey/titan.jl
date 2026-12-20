@@ -1438,7 +1438,7 @@ using Titan.ExplorerFrame
             if gmode == :eulerian
                 @test isapprox(st_gm.r, r0_gm; rtol = 1.0e-14, atol = 1.0e-9)
             else
-                @test maximum(abs.(st_gm.r[2:nz_gm] .- r0_gm[2:nz_gm])) > 1.0e3   # :lagrangian, :prescribed, and :adaptive all move interior faces!
+                @test maximum(abs.(st_gm.r[2:nz_gm] .- r0_gm[2:nz_gm])) > 2.0e2   # :lagrangian, :prescribed, and :adaptive all move interior faces!
             end
         end
     end

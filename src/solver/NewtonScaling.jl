@@ -40,42 +40,79 @@ for `δ_lin < -0.9`.
     end
 end
 
+const SIMPLEX_COMP_WALL = 1.0 - (1.0 - SIMPLEX_COMP_MIN)
+
 @inline function _simplex_lin_mult(d::Float64; ratio_min::Float64 = 1.0e-12)::Float64
     d == 0.0 && return 1.0
     return d >= 0.0 ? (1.0 + d) : max(exp(max(d, -40.0)), ratio_min)
 end
 
+@inline function _simplex_lin_inc(d::Float64; ratio_min::Float64 = 1.0e-12,
+                                  exp_drain::Bool = true)::Float64
+    d == 0.0 && return 0.0
+    if exp_drain
+        return d >= 0.0 ? d : max(expm1(max(d, -40.0)), ratio_min - 1.0)
+    elseif d >= 0.0
+        r = d / (1.0 + d)
+        return d + 0.5 * r * r
+    else
+        u = -d
+        r = u / (1.0 + u)
+        q = u + 0.5 * r * r
+        return max(-q / (1.0 + q), ratio_min - 1.0)
+    end
+end
+
+@inline function _simplex_ratio_posmap_inv(inc_num::Float64, inc_den::Float64)::Float64
+    inc_num == inc_den && return 0.0
+    if inc_num >= inc_den
+        return _posmap_inv_increment((inc_num - inc_den) / (1.0 + inc_den))
+    else
+        return -_posmap_inv_increment((inc_den - inc_num) / (1.0 + inc_num))
+    end
+end
+
 """
 Map scaled linearized 3-state simplex tangent `(α δ1_lin, α δ2_lin)` of `unpack_species_softmax`
 (`(c0, x1_0, x2_0)`) at trial step size `α ∈ (0, 1]` to `posmap` coordinates `(δ1_eff, δ2_eff)` so
-`unpack_species_softmax(x0, (δ1_eff, δ2_eff))` delivers exact linear wake-up `1 + d_i(α)` for `d_i(α) >= 0`
-and `C¹` exponential draining `exp(d_i(α))` down to `ratio_min = 1e-12` for `d_i(α) < 0` (`f(0) = 1, f'(0) = 1`,
-preserving the exact ForwardDiff Jacobian tangent as `α -> 0⁺` without `1 / (1 + d)` draining singularity).
+`unpack_species_softmax(x0, (δ1_eff, δ2_eff))` decouples the neutral-complement mode `d0 = -dbar`
+from the ionized-pair ratio mode `d1 - d2` across all `c0 > 0` (preventing `posmap` common-mode
+step crushing `1 / (1 + |dbar|)` when `c0 ≪ 1` or on the `SIMPLEX_COMP_WALL` ceiling), while
+delivering exact linear wake-up `1 + d_i(α)` for `d_i(α) >= 0` and `C¹` exponential draining
+`exp(d_i(α))` down to `ratio_min = 1e-12` for `d_i(α) < 0` (`f(0) = 1, f'(0) = 1`).
 """
 @inline function _remap_simplex_pair(x1_0::Float64, x2_0::Float64,
                                      δ1::Float64, δ2::Float64,
                                      fm1::Bool, fm2::Bool;
-                                     ratio_min::Float64 = 1.0e-12)::Tuple{Float64,Float64}
+                                     ratio_min::Float64 = 1.0e-12,
+                                     underflow_guard::Float64 = 1.0e-250,
+                                     exp_drain::Bool = true)::Tuple{Float64,Float64}
     (fm1 && fm2) && return (δ1, δ2)
     (δ1 == 0.0 && δ2 == 0.0) && return (0.0, 0.0)
     (!isfinite(δ1) || !isfinite(δ2)) && return (δ1, δ2)
     c0 = max(1.0 - x1_0 - x2_0, 1.0e-300)
     d1_in = fm1 ? 0.0 : δ1
     d2_in = fm2 ? 0.0 : δ2
-    c0 <= 1.0e-6 && return (d1_in, d2_in)
     b1 = max(x1_0, 1.0e-300)
     b2 = max(x2_0, 1.0e-300)
     S0 = c0 + b1 + b2
     dbar = (b1 * d1_in + b2 * d2_in) / S0
-    abs(dbar) > 20.0 && return (d1_in, d2_in)
     d0 = -dbar
     d1 = d1_in - dbar
     d2 = d2_in - dbar
-    y0 = clamp(_simplex_lin_mult(d0; ratio_min = ratio_min), ratio_min, 1.0e80)
-    y1 = fm1 ? y0 : clamp(_simplex_lin_mult(d1; ratio_min = ratio_min), ratio_min, 1.0e80)
-    y2 = fm2 ? y0 : clamp(_simplex_lin_mult(d2; ratio_min = ratio_min), ratio_min, 1.0e80)
-    return (fm1 ? 0.0 : _posmap_inv(y1 / y0),
-            fm2 ? 0.0 : _posmap_inv(y2 / y0))
+    (!isfinite(d0) || !isfinite(d1) || !isfinite(d2)) && return (d1_in, d2_in)
+    exp0 = exp_drain && (c0 > 1.0e-6) && (abs(dbar) <= 20.0)
+    expi = exp_drain && (abs(dbar) <= 20.0)
+    rmin0 = exp0 ? ratio_min : 1.0e-15
+    rmini = expi ? ratio_min : 1.0e-15
+    inc0 = clamp(_simplex_lin_inc(d0; ratio_min = rmin0, exp_drain = exp0), rmin0 - 1.0, 1.0e290)
+    if underflow_guard > 0.0 && d0 < 0.0
+        inc0 = max(inc0, min(0.0, SIMPLEX_COMP_WALL / c0 - 1.0))
+    end
+    inc1 = fm1 ? inc0 : clamp(_simplex_lin_inc(d1; ratio_min = rmini, exp_drain = expi), rmini - 1.0, 1.0e290)
+    inc2 = fm2 ? inc0 : clamp(_simplex_lin_inc(d2; ratio_min = rmini, exp_drain = expi), rmini - 1.0, 1.0e290)
+    return (fm1 ? 0.0 : _simplex_ratio_posmap_inv(inc1, inc0),
+            fm2 ? 0.0 : _simplex_ratio_posmap_inv(inc2, inc0))
 end
 
 @inline function _is_draining_E(g::Int, k::Int, nz::Int, old::OldStageData, nk::NKWorkspace,
@@ -113,7 +150,9 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                             sc::Union{Nothing,NewtonScales} = nothing;
                             θdt::Float64 = 0.0,
                             fmask::Union{Nothing,Vector{Bool}} = nothing,
-                            remap_x::Bool = false)
+                            remap_x::Bool = false,
+                            exp_drain_x::Bool = true,
+                            underflow_guard::Float64 = 1.0e-250)
     dmax = 0.0
     dmax_exp = 0.0
     dmax_qs = 0.0
@@ -154,12 +193,14 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                     fm1 = fmask !== nothing && fmask[off + L.ix0 + 1]
                     fm2 = fmask !== nothing && fmask[off + L.ix0 + 2]
                     d1, d2 = _remap_simplex_pair(st.x_chem[1, j], st.x_chem[2, j],
-                                                 α * δ[off + L.ix0 + 1], α * δ[off + L.ix0 + 2], fm1, fm2)
+                                                 α * δ[off + L.ix0 + 1], α * δ[off + L.ix0 + 2], fm1, fm2;
+                                                 underflow_guard = underflow_guard, exp_drain = exp_drain_x)
                     d3, d4 = if L.ns >= 4
                         fm3 = fmask !== nothing && fmask[off + L.ix0 + 3]
                         fm4 = fmask !== nothing && fmask[off + L.ix0 + 4]
                         _remap_simplex_pair(st.x_chem[3, j], st.x_chem[4, j],
-                                            α * δ[off + L.ix0 + 3], α * δ[off + L.ix0 + 4], fm3, fm4)
+                                            α * δ[off + L.ix0 + 3], α * δ[off + L.ix0 + 4], fm3, fm4;
+                                            underflow_guard = underflow_guard, exp_drain = exp_drain_x)
                     else
                         (0.0, 0.0)
                     end
@@ -167,7 +208,8 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                         fm5 = fmask !== nothing && fmask[off + L.ix0 + 5]
                         fm6 = fmask !== nothing && fmask[off + L.ix0 + 6]
                         _remap_simplex_pair(st.x_chem[5, j], st.x_chem[6, j],
-                                            α * δ[off + L.ix0 + 5], α * δ[off + L.ix0 + 6], fm5, fm6)
+                                            α * δ[off + L.ix0 + 5], α * δ[off + L.ix0 + 6], fm5, fm6;
+                                            underflow_guard = underflow_guard, exp_drain = exp_drain_x)
                     else
                         (0.0, 0.0)
                     end

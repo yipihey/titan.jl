@@ -45,6 +45,11 @@ using Titan.Residuals: _absorbing_front_chi, _face_tie
         c_es_new = _absorbing_front_chi(0.34, 3.40, 0.34, 3.40, dm_m, dm_p, A_j, 0.95, true)
         c_es_old = interface_chi(0.34, 3.40, dm_m, dm_p, A_j, true)
         @test isapprox(c_es_new, c_es_old; rtol = 1.0e-3)
+
+        # 6. Optically thick upstream interior (tau_up >= 1.0, e.g. steep Wien-tail |h| > 0.10): bit-identical to SLABFLUX
+        c_th_old = interface_chi(0.40, 40.0, 1.0e32, 1.0e32, 1.0e25, true)
+        c_th_new = _absorbing_front_chi(0.40, 40.0, 0.34, 0.34, 1.0e32, 1.0e32, 1.0e25, 0.65, true)
+        @test c_th_new === c_th_old
     end
 
     @testset "Directional upstream _face_tie prevents cavity damming while preserving photosphere" begin
