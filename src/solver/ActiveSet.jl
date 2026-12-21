@@ -25,7 +25,8 @@ column/row weights and transient `x_Hep < S_p x_Hepp` slope inversions on shock/
 """
 function _lift_waking_floor_guesses!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                      L::EqLayout, dt::Float64, underflow_guard::Float64;
-                                     fresh_band::Bool = true)
+                                     fresh_band::Bool = true,
+                                     spherical::Bool = true)
     underflow_guard > 0.0 || return false
     has_ny = L.ny > 0 && st.nnuc == L.ny
     if !fresh_band
@@ -90,8 +91,10 @@ function _lift_waking_floor_guesses!(st::SimState, old::OldStageData, nk::NKWork
                             lifted = true
                         end
                     elseif st.E[g, k] <= 1.0e-18 * escl
+                        A_esc  = face_area(st.r[k + 1], spherical)
                         e_dd   = nk.E[3][eq_e, eq_e, k]
-                        diag_e = (st.E[g, k] > 1.0e-290 && e_dd > 0.0) ? (e_dd / st.E[g, k]) : 0.0
+                        diag_e = max((st.E[g, k] > 1.0e-290 && e_dd > 0.0) ? (e_dd / st.E[g, k]) : 0.0,
+                                     0.25 * A_esc * C_LIGHT)
                         dE     = (-r_e) / max(dv_dt, diag_e)
                         if dE > max(1.0e-18 * escl, 100.0 * st.E[g, k])
                             st.E[g, k] = clamp(dE, 1.0e-18 * escl, 1.0e-12 * escl)
@@ -194,7 +197,8 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                                      w_row::Union{Nothing,Vector{Float64}} = nothing,
                                      row_mer::Union{Nothing,Vector{Float64}} = nothing,
                                      tol::Float64 = 0.0,
-                                     trueres::Float64 = 0.0)
+                                     trueres::Float64 = 0.0,
+                                     spherical::Bool = true)
     underflow_guard > 0.0 || return false
     q_thr = 1.01 * underflow_guard
     c_thr = 10.0 * SIMPLEX_COMP_WALL
@@ -207,18 +211,19 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
     added = false
     @inbounds for k in 1:st.nz
         off = (k - 1) * L.neqn
+        A_esc = face_area(st.r[k + 1], spherical)
         for g in 1:L.ng
             eq = L.iE0 + 2 * g - 1; idx = off + eq
             fmask[idx] && continue
             d = nk.δ[idx]
             rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
             wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
-            e_dd = nk.E[3][eq, eq, k]
+            e_dd = max(nk.E[3][eq, eq, k], 0.25 * A_esc * C_LIGHT * st.E[g, k])
             can_wake_e = isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 &&
                          !(e_dd > 0.0 && d > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
             if (st.E[g, k] <= q_thr && d < 0.0) ||
                (has_ext && !can_wake_e && nk.R0[idx] > 0.0 && d < -2.0 && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-               (has_ext && !can_wake_e && w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_tol * rm)
+               (has_ext && !can_wake_e && w_row[idx] <= w_tr_cap && abs(d) > 50.0 && wr <= res_cap * rm)
                 fmask[idx] = true; added = true
             end
         end
@@ -243,7 +248,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             if (xs <= q_thr && d < 0.0) ||
                ceil_push ||
                (has_ext && !can_wake && nk.R0[idx] > 0.0 && d < -2.0 && old.x_chem[s, k] <= 0.0 && wr <= res_tol * rm) ||
-               (has_ext && !can_wake && w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_tol * rm)
+               (has_ext && !can_wake && w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_cap * rm)
                 fmask[idx] = true; added = true
             end
         end
@@ -258,7 +263,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                 can_wake_y = isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && d > 50.0)
                 if (st.Y_nuc[i, k] <= q_thr && d < 0.0) ||
                    (has_ext && extended_isotopes && !can_wake_y && nk.R0[idx] > 0.0 && d < -2.0 && old.Y_nuc[i, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext && extended_isotopes && !can_wake_y && w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_tol * rm)
+                   (has_ext && extended_isotopes && !can_wake_y && w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_cap * rm)
                     fmask[idx] = true; added = true
                 end
             end
@@ -299,7 +304,8 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                                          w_row::Union{Nothing,Vector{Float64}} = nothing,
                                          row_mer::Union{Nothing,Vector{Float64}} = nothing,
                                          tol::Float64 = 0.0,
-                                         trueres::Float64 = 0.0)
+                                         trueres::Float64 = 0.0,
+                                         spherical::Bool = true)
     fmask = nk.floor_mask
     fill!(fmask, false)
     n_proj = 0
@@ -354,6 +360,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         n_added = 0
         @inbounds for k in 1:st.nz
             off = (k - 1) * L.neqn
+            A_esc = face_area(st.r[k + 1], spherical)
             for g in 1:L.ng
                 eq = L.iE0 + 2 * g - 1; idx = off + eq
                 fmask[idx] && continue
@@ -362,12 +369,12 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 d_neg = (d_bad && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
-                e_dd = nk.E[3][eq, eq, k]
+                e_dd = max(nk.E[3][eq, eq, k], 0.25 * A_esc * C_LIGHT * st.E[g, k])
                 can_wake_e = isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 &&
                              !(e_dd > 0.0 && gd > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                 if (st.E[g, k] <= q_thr && (d_neg || gd <= 0.0)) ||
                    (has_ext && !can_wake_e && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext && !can_wake_e && w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_tol * rm)
+                   (has_ext && !can_wake_e && w_row[idx] <= w_tr_cap && (d_bad || abs(gd) > 50.0) && wr <= res_cap * rm)
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
             end
@@ -395,7 +402,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 if (xs <= q_thr && (d_neg || gd <= 0.0)) ||
                    ceil_push ||
                    (has_ext && !can_wake && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.x_chem[s, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext && !can_wake && w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_tol * rm)
+                   (has_ext && !can_wake && w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_cap * rm)
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
             end
@@ -412,7 +419,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                     can_wake_y = isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && gd > 50.0)
                     if (st.Y_nuc[i, k] <= q_thr && (d_neg || gd <= 0.0)) ||
                        (has_ext && extended_isotopes && !can_wake_y && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.Y_nuc[i, k] <= 0.0 && wr <= res_tol * rm) ||
-                       (has_ext && extended_isotopes && !can_wake_y && w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_tol * rm)
+                       (has_ext && extended_isotopes && !can_wake_y && w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_cap * rm)
                         fmask[idx] = true; n_proj += 1; n_added += 1
                     end
                 end

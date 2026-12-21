@@ -191,23 +191,43 @@ end
               old = old_rad, w_row = w_rad, row_mer = rm_rad, tol = 1.0e-6, trueres = 1.0e-3)
     @test nk_rad.floor_mask[ie3]
 
-    # (d) Genuine QSS wake-up (d_qss = +1.0e5, δ = +1.2e5 <= 20 * d_qss) remains unmasked:
+    # (d) Genuine free-streaming/QSS wake-up (d_qss = +1.0e5 >= δ/20) remains unmasked, whereas optically thin
+    #     storage-only false wake-up (e_dd = 1.0 << 0.25*A*c*E, d_stream = 5.3e-4 << δ = 1.2e5) is projected:
     fill!(nk_rad.floor_mask, false); fill!(nk_rad.δ, 0.0)
+    A_esc_1 = 4.0 * π * st_rad.r[2]^2
+    e_esc_1 = 0.25 * A_esc_1 * Titan.Constants.C_LIGHT * st_rad.E[3, 1]
+    rm_rad[ie3] = 1.0e18
     nk_rad.E[3][ie3, ie3, 1] = 1.0
-    nk_rad.R0[ie3] = -1.0e5
+    nk_rad.R0[ie3] = -1.0e5 * e_esc_1
     nk_rad.δ[ie3]  = 1.2e5
     @test !Titan.NewtonKrylov._augment_active_floor_mask!(nk_rad, st_rad, L_rad, 1.0e-250;
                old = old_rad, w_row = w_rad, row_mer = rm_rad, tol = 1.0e-6, trueres = 1.0e-3)
     @test !nk_rad.floor_mask[ie3]
+    nk_rad.R0[ie3] = -1.0e5
+    @test Titan.NewtonKrylov._augment_active_floor_mask!(nk_rad, st_rad, L_rad, 1.0e-250;
+              old = old_rad, w_row = w_rad, row_mer = rm_rad, tol = 1.0e-6, trueres = 1.0e-3)
+    @test nk_rad.floor_mask[ie3]
+    rm_rad[ie3] = 1.0e8
 
-    # (e) QSS pothole wake-lift heals 1e-100*escl < E_g <= 1e-18*escl potholes without waking dead Wien-tail groups:
+    # (e) Near convergence (trueres = 3e-6 -> w_tr_cap = 1.5e-7 < w_rad[ie3] = 6.67e-7), semi-active coupled
+    #     (E_g, F_g) cells remain unmasked so flux redistribution cannot deadlock Armijo line search:
+    fill!(nk_rad.floor_mask, false); fill!(nk_rad.δ, 0.0)
+    nk_rad.E[3][ie3, ie3, 1] = 1.0e5
+    nk_rad.R0[ie3] = 40.0
+    nk_rad.δ[ie3]  = -80.0
+    @test !Titan.NewtonKrylov._augment_active_floor_mask!(nk_rad, st_rad, L_rad, 1.0e-250;
+               old = old_rad, w_row = w_rad, row_mer = rm_rad, tol = 1.0e-6, trueres = 3.0e-6)
+    @test !nk_rad.floor_mask[ie3]
+
+    # (f) QSS pothole wake-lift heals 1e-100*escl < E_g <= 1e-18*escl potholes without waking dead Wien-tail groups:
     st_rad.E[3, 1] = 2.0e-31                     # pothole (~6.7e-25 * escl)
     st_rad.E[6, 1] = 5.0e-39                     # dead Wien tail
     ie6 = L_rad.iE0 + 11
-    nk_rad.E[3][ie3, ie3, 1] = 2.0e-31 * 1.0e27  # diag_e = 1.0e27 -> dE = 1.0e5 / 1.0e27 = 1.0e-22
-    nk_rad.R0[ie3] = -1.0e5
-    nk_rad.E[3][ie6, ie6, 1] = 5.0e-39 * 1.0e27
-    nk_rad.R0[ie6] = -5.0e-12                    # dE = 5.0e-39 (not waking)
+    diag_esc = max(1.0e27, 0.25 * A_esc_1 * Titan.Constants.C_LIGHT)
+    nk_rad.E[3][ie3, ie3, 1] = 2.0e-31 * diag_esc
+    nk_rad.R0[ie3] = -1.0e-22 * diag_esc         # dE = 1.0e-22
+    nk_rad.E[3][ie6, ie6, 1] = 5.0e-39 * diag_esc
+    nk_rad.R0[ie6] = -5.0e-39 * diag_esc         # dE = 5.0e-39 (not waking)
     @test Titan.NewtonKrylov._lift_waking_floor_guesses!(st_rad, old_rad, nk_rad, L_rad, 1.0e10, 1.0e-250; fresh_band = true)
     @test isapprox(st_rad.E[3, 1], 1.0e-22; rtol = 1.0e-12)
     @test st_rad.E[6, 1] == 5.0e-39
