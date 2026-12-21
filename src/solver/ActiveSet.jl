@@ -79,13 +79,22 @@ function _lift_waking_floor_guesses!(st::SimState, old::OldStageData, nk::NKWork
             escl = max(Etot_k, 1.0e-30)
             dv_dt = max(old.dV[k], 1.0e-30) / dt
             for g in 1:L.ng
-                if st.E[g, k] <= 1.0e-100 * escl
-                    eq_e = L.iE0 + 2 * g - 1
-                    r_e  = nk.R0[off + eq_e]
-                    if r_e < 0.0
+                eq_e = L.iE0 + 2 * g - 1
+                r_e  = nk.R0[off + eq_e]
+                if r_e < 0.0
+                    if st.E[g, k] <= 1.0e-100 * escl
                         dE = (-r_e) / dv_dt
                         if dE > 1.0e-16 * escl
                             st.E[g, k] = clamp(dE, 1.0e-15 * escl, 1.0e-12 * escl)
+                            g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
+                            lifted = true
+                        end
+                    elseif st.E[g, k] <= 1.0e-18 * escl
+                        e_dd   = nk.E[3][eq_e, eq_e, k]
+                        diag_e = (st.E[g, k] > 1.0e-290 && e_dd > 0.0) ? (e_dd / st.E[g, k]) : 0.0
+                        dE     = (-r_e) / max(dv_dt, diag_e)
+                        if dE > max(1.0e-18 * escl, 100.0 * st.E[g, k])
+                            st.E[g, k] = clamp(dE, 1.0e-18 * escl, 1.0e-12 * escl)
                             g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
                             lifted = true
                         end
@@ -199,15 +208,17 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
     @inbounds for k in 1:st.nz
         off = (k - 1) * L.neqn
         for g in 1:L.ng
-            idx = off + L.iE0 + 2 * g - 1
+            eq = L.iE0 + 2 * g - 1; idx = off + eq
             fmask[idx] && continue
             d = nk.δ[idx]
             rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
             wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
+            e_dd = nk.E[3][eq, eq, k]
+            can_wake_e = isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 &&
+                         !(e_dd > 0.0 && d > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
             if (st.E[g, k] <= q_thr && d < 0.0) ||
-               (has_ext && nk.R0[idx] > 0.0 && d < -2.0 && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-               (has_ext && ((nk.R0[idx] > 0.0 && w_row[idx] <= w_tr_cap && d < -50.0) ||
-                            (nk.R0[idx] >= 0.0 && w_row[idx] <= 1.0e-8 && d < -50.0)) && wr <= res_tol * rm)
+               (has_ext && !can_wake_e && nk.R0[idx] > 0.0 && d < -2.0 && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
+               (has_ext && !can_wake_e && w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_tol * rm)
                 fmask[idx] = true; added = true
             end
         end
@@ -351,10 +362,12 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 d_neg = (d_bad && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
+                e_dd = nk.E[3][eq, eq, k]
+                can_wake_e = isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 &&
+                             !(e_dd > 0.0 && gd > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                 if (st.E[g, k] <= q_thr && (d_neg || gd <= 0.0)) ||
-                   (has_ext && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext && ((nk.R0[idx] > 0.0 && w_row[idx] <= w_tr_cap && (d_neg || gd < -50.0)) ||
-                                (nk.R0[idx] >= 0.0 && w_row[idx] <= 1.0e-8 && (d_neg || gd < -50.0))) && wr <= res_tol * rm)
+                   (has_ext && !can_wake_e && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
+                   (has_ext && !can_wake_e && w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_tol * rm)
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
             end
