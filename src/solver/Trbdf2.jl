@@ -18,7 +18,7 @@ using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 using ..TDC: TDCPar, _tdc_par, tdc_pturb
 using ..NucNet: NS as NNUC_NS
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
-using ..Residuals: fixed_radius, BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, state_lyman_cols
+using ..Residuals: fixed_radius, BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, state_lyman_cols, compute_scales
 using ..Residuals: GasStorage
 using ..NewtonKrylov: NKWorkspace, newton_solve!
 using ..FreeEnergyEOS: EOSConvergenceError
@@ -319,8 +319,13 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         st2_it     = res2.niters
                         st2_cauchy = res2.ncauchy
                         # Retry from the untouched TR state with fresh
-                        # transport and no preconditioner reuse.
-                        if !res2.converged && ((allow_csr && nk.used_cross_stage_step) || line_seed !== nothing)
+                        # transport and no preconditioner reuse when `line_seed`
+                        # was held, `rad_therm` changed between stages, or Stage 2
+                        # failed immediately on the reused cross-stage band (`n_band_assem <= 2`).
+                        need_csr_retry = allow_csr && nk.used_cross_stage_step &&
+                                         (nk.n_band_assem <= 2 ||
+                                          nk.rad_therm_saved != compute_scales(st_g, cfg; dt = C2 * dt).rad_therm)
+                        if !res2.converged && (need_csr_retry || line_seed !== nothing)
                             copyto!(st, st_g)
                             _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                             res2_fb = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;

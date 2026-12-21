@@ -130,8 +130,10 @@ Interface effective opacity `avchi` [cm² g⁻¹] between zones `j-1` and `j`:
     M_p = 0.5 * dm_p / A_j
     tau_m = chi_m * M_m
     tau_p = chi_p * M_p
-    # Harmonic optical-depth mean across slab: τ_eff = (τ_m + τ_p) when smooth,
-    # Scharfetter-Gummel logarithmic mean across large opacity jumps
+    # Scharfetter–Gummel (n = ∞, exponential-in-τ) Bernoulli effective opacity across jumps:
+    #   χ_sg = ln(χ_m / χ_p) / (1/χ_p - 1/χ_m) = (χ_m * χ_p) / χ_lm,
+    # lying strictly between harmonic and geometric means so an opaque ionizing zone (χ_- ≫ χ_+)
+    # never dams its outgoing photospheric cooling flux (∂ln F / ∂ln T_- > 0).
     ratio = chi_p / chi_m
     u = ratio - 1.0
     # Smooth C∞ logarithmic mean χ_lm = (χ_p - χ_m) / ln(χ_p / χ_m) (4th-order Taylor series for |u| < 1e-4
@@ -141,10 +143,14 @@ Interface effective opacity `avchi` [cm² g⁻¹] between zones `j-1` and `j`:
     else
         (chi_p - chi_m) / log(ratio)
     end
-    # Blend toward arithmetic when optically thin (τ_m + τ_p ≪ 1) so thin radiation force is exact
+    chi_sg = (chi_m * chi_p) / chi_lm
+    # Blend toward arithmetic when optically thin (τ_m + τ_p ≤ 0.05) so thin radiation force is exact,
+    # reaching pure Scharfetter–Gummel χ_sg for τ_m + τ_p ≥ 0.50 with zero 1/(1+τ) arithmetic tail.
     tau_sum = tau_m + tau_p
-    w_thick = tau_sum / (1.0 + tau_sum)
-    return (1.0 - w_thick) * chi_arith + w_thick * chi_lm
+    value(tau_sum) <= 0.05 && return chi_arith
+    value(tau_sum) >= 0.50 && return chi_sg
+    w_thick = smooth_ramp(tau_sum, 0.05, 0.50)
+    return chi_arith * exp(w_thick * log(chi_sg / chi_arith))
 end
 
 """

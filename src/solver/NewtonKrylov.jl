@@ -1445,8 +1445,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         else
             n_stag_cauchy = 0
         end
-        if !did_crease && !did_cauchy && trueres > max(10.0 * tol, 1.0e-7) &&
-           (α_acc < 3.0e-3 && prev_merit_ratio > 0.985)
+        is_creeping_fold = !did_crease && trueres > max(10.0 * tol, 1.0e-7) &&
+                           ((did_cauchy  && (dmax_acc < 1.0e-3 || prev_merit_ratio > 0.985)) ||
+                            (!did_cauchy && α_acc < 3.0e-3 && prev_merit_ratio > 0.985))
+        if is_creeping_fold
             if !did_bleach_lift && it >= 2 &&
                _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard)
                 did_bleach_lift  = true
@@ -1459,7 +1461,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 end
                 continue
             end
-            if it >= 4 && α_acc < 1.0e-3 && dmax_acc < 1.0e-3 && prev_merit_ratio > 0.99
+            if it >= 4 && prev_merit_ratio > 0.985 && (did_cauchy || (α_acc < 1.0e-3 && dmax_acc < 1.0e-3))
                 n_stag_fold += 1
                 if n_stag_fold >= 3
                     return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
