@@ -188,7 +188,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                                      trueres::Float64 = 0.0)
     underflow_guard > 0.0 || return false
     q_thr = 1.01 * underflow_guard
-    c_thr = 1.01 * SIMPLEX_COMP_WALL
+    c_thr = 10.0 * SIMPLEX_COMP_WALL
     fmask = nk.floor_mask
     has_ny = L.ny > 0 && st.nnuc == L.ny
     has_ext = (old !== nothing) && (w_row !== nothing) && (row_mer !== nothing) && (tol > 0.0)
@@ -217,7 +217,11 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             d = nk.δ[idx]
             xs = st.x_chem[s, k]
             s_pair = isodd(s) ? (s + 1) : (s - 1)
-            at_ceil = (s_pair <= L.ns && st.x_chem[s_pair, k] <= q_thr && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
+            x_pair = s_pair <= L.ns ? st.x_chem[s_pair, k] : 0.0
+            is_dom = xs > x_pair || (xs == x_pair && isodd(s))
+            at_ceil = (s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)
+            d_pair = (s_pair <= L.ns && !fmask[off + L.ix0 + s_pair] && isfinite(nk.δ[off + L.ix0 + s_pair])) ? nk.δ[off + L.ix0 + s_pair] : 0.0
+            ceil_push = at_ceil && isfinite(d) && (xs * d + x_pair * d_pair > 0.0)
             dead_trace = ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) ||
                          ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
             rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
@@ -226,7 +230,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             qss_wake = nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && d > 50.0)
             can_wake = !dead_trace && xs <= 0.9999 && isfinite(d) && d > 0.0 && qss_wake
             if (xs <= q_thr && d < 0.0) ||
-               (at_ceil && d > 0.0) ||
+               ceil_push ||
                (has_ext && !can_wake && nk.R0[idx] > 0.0 && d < -2.0 && old.x_chem[s, k] <= 0.0 && wr <= res_tol * rm) ||
                (has_ext && !can_wake && w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_tol * rm)
                 fmask[idx] = true; added = true
@@ -293,7 +297,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         return false
     end
     q_thr = underflow_guard > 0.0 ? 1.01 * underflow_guard : -1.0
-    c_thr = underflow_guard > 0.0 ? 1.01 * SIMPLEX_COMP_WALL : -1.0
+    c_thr = underflow_guard > 0.0 ? 10.0 * SIMPLEX_COMP_WALL : -1.0
     has_cand = false
     has_ny = L.ny > 0 && st.nnuc == L.ny
     @inbounds for k in 1:st.nz
@@ -307,7 +311,9 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         for s in 1:L.ns
             xs = st.x_chem[s, k]
             s_pair = isodd(s) ? (s + 1) : (s - 1)
-            at_ceil = (c_thr > 0.0 && s_pair <= L.ns && st.x_chem[s_pair, k] <= q_thr && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
+            x_pair = s_pair <= L.ns ? st.x_chem[s_pair, k] : 0.0
+            is_dom = xs > x_pair || (xs == x_pair && isodd(s))
+            at_ceil = (c_thr > 0.0 && s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)
             if xs <= q_thr || at_ceil || (has_ext && (w_row[off + L.ix0 + s] < 1.0 || old.x_chem[s, k] <= 0.0))
                 has_cand = true; break
             end
@@ -361,7 +367,11 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 d_pos = (d_bad && nk.R0[idx] < 0.0 && nk.E[3][eq, eq, k] >= 0.0)
                 xs = st.x_chem[s, k]
                 s_pair = isodd(s) ? (s + 1) : (s - 1)
-                at_ceil = (c_thr > 0.0 && s_pair <= L.ns && st.x_chem[s_pair, k] <= q_thr && (1.0 - xs - st.x_chem[s_pair, k]) <= c_thr)
+                x_pair = s_pair <= L.ns ? st.x_chem[s_pair, k] : 0.0
+                is_dom = xs > x_pair || (xs == x_pair && isodd(s))
+                at_ceil = (c_thr > 0.0 && s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)
+                gd_pair = (s_pair <= L.ns && !fmask[off + L.ix0 + s_pair] && isfinite(nk.gdir[off + L.ix0 + s_pair])) ? nk.gdir[off + L.ix0 + s_pair] : 0.0
+                ceil_push = at_ceil && (d_pos || (isfinite(gd) && (xs * gd + x_pair * gd_pair >= 0.0)))
                 dead_trace = ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) ||
                              ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
@@ -370,7 +380,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 qss_wake = nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && gd > 50.0)
                 can_wake = !dead_trace && xs <= 0.9999 && isfinite(gd) && gd > 0.0 && qss_wake
                 if (xs <= q_thr && (d_neg || gd <= 0.0)) ||
-                   (at_ceil && (d_pos || gd >= 0.0)) ||
+                   ceil_push ||
                    (has_ext && !can_wake && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.x_chem[s, k] <= 0.0 && wr <= res_tol * rm) ||
                    (has_ext && !can_wake && w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_tol * rm)
                     fmask[idx] = true; n_proj += 1; n_added += 1

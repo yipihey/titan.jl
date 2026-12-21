@@ -117,4 +117,30 @@ end
     sp_rec = unpack_species_softmax([0.5, 0.1, x1_w, x2_w], (0.0, 0.0, r1_rec, r2_rec), false)
     @test isapprox(sp_rec.xHe, wall * (1.0 + 1.0e9); rtol = 1.0e-4)
     @test isapprox((sp_rec.xHep / sp_rec.xHepp) / (x1_w / x2_w), Titan.Residuals.posmap(0.10); rtol = 1.0e-4)
+
+    # 5. Active-set ceiling projection masks dominant vertex on 2-species ceiling push (5-10 ULPs)
+    #    so +1e7 common-mode spikes cannot pollute GMRES, while releasing immediately on recombination.
+    cfg_as = Titan.Config.TitanConfig(
+        radiation = Titan.Config.RadiationConfig(enabled = false, ngroups = 0),
+        microphysics = Titan.Config.MicrophysicsConfig(eos = :ideal, opacity = :constant, kinetics = :primordial_coupled,
+                                                       include_deuterium = false, include_h2_ali = false,
+                                                       include_nucnet = false, include_neutrinos = false),
+        convection = Titan.Config.ConvectionConfig(enabled = false),
+    )
+    L_as  = Titan.Residuals.EqLayout(cfg_as)
+    st_as = Titan.State.SimState(1, cfg_as)
+    st_as.x_chem[3, 1] = 8.4e-6
+    st_as.x_chem[4, 1] = 1.0 - 8.4e-6 - 7.0 * eps(0.5)   # 7 ULPs (~7.77e-16 <= 10 * wall)
+    nk_as = Titan.NewtonKrylov.NKWorkspace(L_as.neqn, 2; max_gmres = 10)
+    fill!(nk_as.floor_mask, false)
+    nk_as.δ[L_as.ix0 + 3] = 3.6e7
+    nk_as.δ[L_as.ix0 + 4] = 3.6e7
+    @test Titan.NewtonKrylov._augment_active_floor_mask!(nk_as, st_as, L_as, 1.0e-250)
+    @test !nk_as.floor_mask[L_as.ix0 + 3]
+    @test nk_as.floor_mask[L_as.ix0 + 4]
+    fill!(nk_as.floor_mask, false)
+    nk_as.δ[L_as.ix0 + 3] = -1.0e6
+    nk_as.δ[L_as.ix0 + 4] = -1.0e6
+    @test !Titan.NewtonKrylov._augment_active_floor_mask!(nk_as, st_as, L_as, 1.0e-250)
+    @test !nk_as.floor_mask[L_as.ix0 + 4]
 end
