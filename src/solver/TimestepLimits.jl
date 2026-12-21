@@ -97,9 +97,9 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
             end
         end
         cfg.radiation.enabled || continue
-        ρ1 >= 1.0e-12 || continue
+        ρ1 >= 5.0e-10 || continue
         drk = st_1.r[k + 1] - st_1.r[k]
-        (drk > 0.0 && ρ1 * drk >= 20.0) || continue
+        (drk > 0.0 && ρ1 * drk >= 0.8) || continue
         T0 = st_n.T[k]
         T1 = st_1.T[k]
         (T0 > 0.0 && T1 > 0.0) || continue
@@ -110,10 +110,10 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
             dt_k < dt_c && (dt_c = dt_k)
         end
         if st_1.nspecies >= 3
-            dx_rec = max(st_n.x_chem[1, k] - st_1.x_chem[1, k],
-                         st_n.x_chem[3, k] - st_1.x_chem[3, k])
-            if dx_rec > 0.22
-                dt_rec = max(0.22 * dt / dx_rec, 0.25 * dt)
+            dx_ph = max(abs(st_1.x_chem[1, k] - st_n.x_chem[1, k]),
+                        abs(st_1.x_chem[3, k] - st_n.x_chem[3, k]))
+            if dx_ph > 0.22
+                dt_rec = max(0.22 * dt / dx_ph, 0.25 * dt)
                 dt_rec < dt_c && (dt_c = dt_rec)
             end
         end

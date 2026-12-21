@@ -23,27 +23,27 @@ end
     ln_ratio = log(chi_p / chi_m)
     tau_m = chi_m * dm_m / A_j
     tau_p = chi_p * dm_p / A_j
-    s_out = smooth_ramp(h,  0.10, 0.40) * smooth_ramp(ln_ratio,  0.0, 1.0) * flux_tie_weight(tau_m, 0.10, 1.0)
-    s_in  = smooth_ramp(-h, 0.10, 0.40) * smooth_ramp(-ln_ratio, 0.0, 1.0) * flux_tie_weight(tau_p, 0.10, 1.0)
+    M_m = 0.5 * dm_m / A_j
+    M_p = 0.5 * dm_p / A_j
+    kap_a_p = value(chi_p) > value(sig_p) ? (chi_p - sig_p) : zero(chi_p)
+    kap_a_m = value(chi_m) > value(sig_m) ? (chi_m - sig_m) : zero(chi_m)
+    tau_a_p = kap_a_p * M_p
+    tau_a_m = kap_a_m * M_m
+    s_out = smooth_ramp(h,  0.10, 0.40) * smooth_ramp(ln_ratio,  0.0, 1.0) *
+            flux_tie_weight(tau_m, 0.10, 1.0) * smooth_ramp(tau_a_p, 0.50, 2.00)
+    s_in  = smooth_ramp(-h, 0.10, 0.40) * smooth_ramp(-ln_ratio, 0.0, 1.0) *
+            flux_tie_weight(tau_p, 0.10, 1.0) * smooth_ramp(tau_a_m, 0.50, 2.00)
     w_tot = s_out + s_in
     value(w_tot) <= 0.0 && return chi_slab
     m_tot = dm_m + dm_p
     if value(s_out) > 0.0
-        M_p     = 0.5 * dm_p / A_j
-        kap_a_p = value(chi_p) > value(sig_p) ? (chi_p - sig_p) : zero(chi_p)
-        chi_p_e = sig_p + kap_a_p * _atten_mean(kap_a_p * M_p)
+        chi_p_e = sig_p + kap_a_p * _atten_mean(tau_a_p)
         chi_att = (dm_m * chi_m + dm_p * chi_p_e) / m_tot
-        u       = log(chi_att / chi_slab)
-        u_neg   = 0.5 * (u - sqrt(u * u + 1.0e-6))
-        return chi_slab * exp(s_out * u_neg)
+        return chi_slab * exp(s_out * log(chi_att / chi_slab))
     else
-        M_m     = 0.5 * dm_m / A_j
-        kap_a_m = value(chi_m) > value(sig_m) ? (chi_m - sig_m) : zero(chi_m)
-        chi_m_e = sig_m + kap_a_m * _atten_mean(kap_a_m * M_m)
+        chi_m_e = sig_m + kap_a_m * _atten_mean(tau_a_m)
         chi_att = (dm_m * chi_m_e + dm_p * chi_p) / m_tot
-        u       = log(chi_att / chi_slab)
-        u_neg   = 0.5 * (u - sqrt(u * u + 1.0e-6))
-        return chi_slab * exp(s_in * u_neg)
+        return chi_slab * exp(s_in * log(chi_att / chi_slab))
     end
 end
 
