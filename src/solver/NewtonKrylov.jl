@@ -493,7 +493,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     nk.have_saved_band = false
                     return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
                 end
-                if it == 1 && !did_wake_lift && _lift_waking_floor_guesses!(st, old, nk, L, dt, underflow_guard; fresh_band = true)
+                if it == 1 && !did_wake_lift &&
+                   _lift_waking_floor_guesses!(st, old, nk, L, dt, underflow_guard;
+                                               fresh_band = true, spherical = is_spherical(cfg.mesh))
                     did_wake_lift = true
                     sc_it = compute_scales(st, cfg; dt = dt, rad_therm_fixed = rad_therm_solve, cs_cached = sc_it.cs)
                     sc_prev = sc_it
@@ -680,7 +682,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                                                  extended_isotopes = cfg.solver.isotope_projection === :extended,
                                                                  fb_eps = fb_eps_arg, old = old,
                                                                  w_row = w_row, row_mer = row_mer,
-                                                                 tol = tol, trueres = tr_assem)
+                                                                 tol = tol, trueres = tr_assem,
+                                                                 spherical = is_spherical(cfg.mesh))
                 if did_floor_proj
                     ok_lu = factorize!(nk.penta, nk.E)
                     if !ok_lu
@@ -732,7 +735,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         end
                         fb_wake_bad && continue
                     end
-                    if !did_wake_lift && _lift_waking_floor_guesses!(st, old, nk, L, dt, underflow_guard; fresh_band = false)
+                    if !did_wake_lift &&
+                       _lift_waking_floor_guesses!(st, old, nk, L, dt, underflow_guard;
+                                                   fresh_band = false, spherical = is_spherical(cfg.mesh))
                         continue
                     end
                 else
@@ -825,7 +830,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 if _augment_active_floor_mask!(nk, st, L, underflow_guard;
                                                extended_isotopes = cfg.solver.isotope_projection === :extended,
                                                old = old, w_row = w_row, row_mer = row_mer,
-                                               tol = tol, trueres = trueres)
+                                               tol = tol, trueres = trueres,
+                                               spherical = is_spherical(cfg.mesh))
                     used_reuse && continue
                     _decouple_floor_mask_band!(nk, L)
                     ok_lu = factorize!(nk.penta, nk.E)
