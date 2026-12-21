@@ -143,4 +143,72 @@ end
     nk_as.δ[L_as.ix0 + 4] = -1.0e6
     @test !Titan.NewtonKrylov._augment_active_floor_mask!(nk_as, st_as, L_as, 1.0e-250)
     @test !nk_as.floor_mask[L_as.ix0 + 4]
+
+    # 6. Symmetric trace-radiation (E_g) active-set spike projection & QSS pothole wake-lift:
+    cfg_rad = Titan.Config.TitanConfig(
+        radiation = Titan.Config.RadiationConfig(enabled = true, ngroups = 6),
+        microphysics = Titan.Config.MicrophysicsConfig(eos = :ideal, opacity = :constant, kinetics = :none,
+                                                       include_deuterium = false, include_h2_ali = false,
+                                                       include_nucnet = false, include_neutrinos = false),
+        convection = Titan.Config.ConvectionConfig(enabled = false),
+    )
+    L_rad  = Titan.Residuals.EqLayout(cfg_rad)
+    st_rad = Titan.State.SimState(1, cfg_rad)
+    st_rad.r .= [0.0, 1.0e10]
+    st_rad.rho[1] = 4.5e-16
+    st_rad.T[1]   = 650.0
+    st_rad.m .= [0.0, st_rad.rho[1] * (4.0 * π / 3.0) * 1.0e30]
+    st_rad.E[:, 1] .= [3.0e-7, 7.0e-14, 2.0e-23, 4.0e-25, 3.0e-29, 5.0e-39]
+    old_rad = Titan.Residuals.build_old_stage(st_rad, cfg_rad)
+    nk_rad  = Titan.NewtonKrylov.NKWorkspace(L_rad.neqn, 2; max_gmres = 10)
+    w_rad   = Titan.NewtonKrylov._row_weights(st_rad, L_rad, 1.0e-8)
+    rm_rad  = ones(Float64, nk_rad.n)
+    ie3     = L_rad.iE0 + 5
+    rm_rad[ie3] = 1.0e8
+    nk_rad.E[3][ie3, ie3, 1] = 1.0e5
+
+    # (a) Positive Krylov spike (+7.2e9) on equilibrated E3 with R0 > 0 is projected:
+    fill!(nk_rad.floor_mask, false); fill!(nk_rad.δ, 0.0)
+    nk_rad.R0[ie3] = 40.0
+    nk_rad.δ[ie3]  = 7.2e9
+    @test Titan.NewtonKrylov._augment_active_floor_mask!(nk_rad, st_rad, L_rad, 1.0e-250;
+              old = old_rad, w_row = w_rad, row_mer = rm_rad, tol = 1.0e-6, trueres = 1.0e-3)
+    @test nk_rad.floor_mask[ie3]
+
+    # (b) Positive Krylov spike (+4.6e11 >> 20 * d_qss) when d_qss = (-R0)/e_dd = 0.2 is projected:
+    fill!(nk_rad.floor_mask, false); fill!(nk_rad.δ, 0.0)
+    nk_rad.R0[ie3] = -2.0e4   # d_qss = 0.2, wr = 6.7e-7 * 2e4 = 1.33e-2 <= 0.05 * 1e-6 * 1e8 = 5.0
+    nk_rad.δ[ie3]  = 4.6e11
+    @test Titan.NewtonKrylov._augment_active_floor_mask!(nk_rad, st_rad, L_rad, 1.0e-250;
+              old = old_rad, w_row = w_rad, row_mer = rm_rad, tol = 1.0e-6, trueres = 1.0e-3)
+    @test nk_rad.floor_mask[ie3]
+
+    # (c) Wrong-sign negative spike (-5.2e4) when R0 < 0 on equilibrated E3 is projected:
+    fill!(nk_rad.floor_mask, false); fill!(nk_rad.δ, 0.0)
+    nk_rad.R0[ie3] = -10.0
+    nk_rad.δ[ie3]  = -5.2e4
+    @test Titan.NewtonKrylov._augment_active_floor_mask!(nk_rad, st_rad, L_rad, 1.0e-250;
+              old = old_rad, w_row = w_rad, row_mer = rm_rad, tol = 1.0e-6, trueres = 1.0e-3)
+    @test nk_rad.floor_mask[ie3]
+
+    # (d) Genuine QSS wake-up (d_qss = +1.0e5, δ = +1.2e5 <= 20 * d_qss) remains unmasked:
+    fill!(nk_rad.floor_mask, false); fill!(nk_rad.δ, 0.0)
+    nk_rad.E[3][ie3, ie3, 1] = 1.0
+    nk_rad.R0[ie3] = -1.0e5
+    nk_rad.δ[ie3]  = 1.2e5
+    @test !Titan.NewtonKrylov._augment_active_floor_mask!(nk_rad, st_rad, L_rad, 1.0e-250;
+               old = old_rad, w_row = w_rad, row_mer = rm_rad, tol = 1.0e-6, trueres = 1.0e-3)
+    @test !nk_rad.floor_mask[ie3]
+
+    # (e) QSS pothole wake-lift heals 1e-100*escl < E_g <= 1e-18*escl potholes without waking dead Wien-tail groups:
+    st_rad.E[3, 1] = 2.0e-31                     # pothole (~6.7e-25 * escl)
+    st_rad.E[6, 1] = 5.0e-39                     # dead Wien tail
+    ie6 = L_rad.iE0 + 11
+    nk_rad.E[3][ie3, ie3, 1] = 2.0e-31 * 1.0e27  # diag_e = 1.0e27 -> dE = 1.0e5 / 1.0e27 = 1.0e-22
+    nk_rad.R0[ie3] = -1.0e5
+    nk_rad.E[3][ie6, ie6, 1] = 5.0e-39 * 1.0e27
+    nk_rad.R0[ie6] = -5.0e-12                    # dE = 5.0e-39 (not waking)
+    @test Titan.NewtonKrylov._lift_waking_floor_guesses!(st_rad, old_rad, nk_rad, L_rad, 1.0e10, 1.0e-250; fresh_band = true)
+    @test isapprox(st_rad.E[3, 1], 1.0e-22; rtol = 1.0e-12)
+    @test st_rad.E[6, 1] == 5.0e-39
 end

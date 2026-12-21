@@ -773,12 +773,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             # GMRES uses `ω_gmres[i] = w_row[i] / row_jmax[i]` (keeping exact `w_row` Wien-tail/trace weights while
             # preventing `Fjmax / row_jmax ~ 10⁶` dilution on subsonic convective `L.iw` rows so `δ_w` converges cleanly!).
             if cfg.solver.use_krylov
-                rtol_gm = if trueres < 1.0e-2
-                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 1.0e-7, cfg.solver.gmres_tol))
+                rtol_gm = if trueres <= tol
+                    cfg.solver.gmres_tol
+                elseif trueres < 1.0e-2
+                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, used_reuse ? 5.0e-6 : 5.0e-7, cfg.solver.gmres_tol))
                 else
                     used_reuse ? min(cfg.solver.gmres_tol, 5.0e-4) : cfg.solver.gmres_tol
                 end
-                rtol_mer = max(rtol_gm, trueres < 1.0e-2 ? clamp(0.05 * trueres, 1.0e-6, 1.0e-3) : (used_reuse ? 5.0e-4 : 1.0e-3))
+                rtol_mer = max(rtol_gm, trueres <= tol ? 1.0e-3 : (trueres < 1.0e-2 ? clamp(0.05 * trueres, 1.0e-6, 1.0e-3) : (used_reuse ? 5.0e-4 : 1.0e-3)))
                 ω_gmres = nk.ωg
                 has_fm_r = any(nk.floor_mask)
                 norm_mer2 = 0.0
@@ -929,7 +931,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 max_raw_reuse = 0.0
                 @inbounds for i in 1:n
                     if !nk.floor_mask[i]
-                        ai = (nk.δ[i] > 0.0 || w_row[i] > 1.0e-4) ? max(w_row[i] * abs(nk.δ[i]), 0.1 * abs(nk.δ[i])) : (w_row[i] * abs(nk.δ[i]))
+                        ai = w_row[i] > 1.0e-4 ? max(w_row[i] * abs(nk.δ[i]), 0.1 * abs(nk.δ[i])) :
+                             (nk.δ[i] > 0.0 ? (1.0e3 * w_row[i] * abs(nk.δ[i])) : (w_row[i] * abs(nk.δ[i])))
                         ai > max_raw_reuse && (max_raw_reuse = ai)
                     end
                 end
@@ -1141,12 +1144,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                 norm_gm2  += rg * rg
                             end
                         end
-                        rtol_gm = if trueres < 1.0e-2
-                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 1.0e-7, cfg.solver.gmres_tol))
+                        rtol_gm = if trueres <= tol
+                            cfg.solver.gmres_tol
+                        elseif trueres < 1.0e-2
+                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 5.0e-7, cfg.solver.gmres_tol))
                         else
                             cfg.solver.gmres_tol
                         end
-                        rtol_mer = max(rtol_gm, trueres < 1.0e-2 ? clamp(0.05 * trueres, 1.0e-6, 1.0e-3) : 1.0e-3)
+                        rtol_mer = max(rtol_gm, trueres <= tol ? 1.0e-3 : (trueres < 1.0e-2 ? clamp(0.05 * trueres, 1.0e-6, 1.0e-3) : 1.0e-3))
                         mer_abs_t = (norm_gm2 > norm_mer2 && norm_mer2 > 0.0) ? (rtol_mer * sqrt(norm_mer2)) : 0.0
                         gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                             row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
