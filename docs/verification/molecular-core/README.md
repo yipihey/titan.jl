@@ -16,9 +16,20 @@ temperature excursion in the captured states. A flat unresolved core
 or a systematic error affecting multiple cells could pass this check.
 
 The molecular fraction of hydrogen nuclei rose from 0.26835 to 0.98994
-at step 385 and then declined to 0.98062. Determine the cause of this
-turnover from the individual rate and transport terms before attributing
-it to dissociation.
+at step 385 and then declined to 0.98062 by 399. The [central rates](rates.csv)
+extend through 404, when the fraction reached 0.97435 at 1691 K.
+In the saved source, `_neutral_h2` in `src/kinetics/PrimordialNet.jl`
+pairs three-body formation with its collisional reverse by detailed
+balance. This signed channel and the total chemical rate both switched
+sign between steps 384 and 385 and stayed negative through 404.
+At 404 neutral collisions contributed −4550.65 of the net −4553.40
+H₂ molecules cm⁻³ s⁻¹. The magnitude of Lyman–Werner destruction
+stayed below 8e−16 in those units throughout 380–404.
+
+These are endpoint chemical rates. A negative endpoint rate at the
+abundance maximum is compatible with formation earlier in the step.
+Closing the abundance change requires stage weights and transport.
+This check does not independently validate the equilibrium constant.
 
 The local free-fall reference time is √(3π/(32Gρ)) at the endpoint,
 using central gas density only. The logarithmic central density increase
@@ -48,7 +59,7 @@ when continuum absorption dominates.
 ## Reproduction
 
 Use a managed copy of the run with checkpoints and exported frames
-through step 399. The script checks the frame geometry, gas fields and
+through step 404. The script checks the frame geometry, gas fields and
 velocity against the checkpoint after Float32 rounding. It integrates
 using full-precision checkpoint radii and verifies each timestep with
 the compensated clock. Stored radiation profiles still have Float32
@@ -57,5 +68,6 @@ precision. Supply a new output file.
 ```sh
 python3 test/test_molecular_core.py
 python3 scripts/audit_molecular_core.py "$RUN106" 300 399 "$OUT/history.csv"
+python3 scripts/cloud_chemistry.py "$RUN106" 380 404 > "$OUT/rates.csv"
 bin/titan test h2
 ```
