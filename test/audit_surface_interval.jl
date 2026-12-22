@@ -11,17 +11,27 @@ include("../scripts/gravity_power.jl")
 
 const intervals = (132953820.54810907,79772292.328865439)
 
-function integrate(root,out,substeps=1)
+function integrate(root,out,substeps=1;newtonian_work=nothing,spans=intervals)
     mkdir(out)
     bc,snapshot = audit_inputs(root)
     @assert bytes2hex(sha256(read(checkpoint_path(root,3870)))) ==
         "dc042e8a16269691f11fecbce683f09a212c764a6522d12a33a1cfd318ec74a2"
     s,cfg = snapshot(3870)
+    if newtonian_work !== nothing
+        # Both controls use the supported Newtonian model. Do not enable
+        # compatible work with the checkpoint's post-Newtonian gravity.
+        params = Titan.Config.config_to_dict(cfg)
+        params["hydro"]["gravity"] = "newtonian"
+        params["hydro"]["compatible_gravity_work"] = newtonian_work
+        cfg = Titan.Config.config_from_dict(params)
+        Titan.Config.validate_config(cfg)
+        @show cfg.hydro.gravity cfg.hydro.compatible_gravity_work
+    end
     L = EqLayout(cfg)
     nk = NKWorkspace(L.neqn,s.nz+1; max_gmres=cfg.solver.gmres_max_iter)
     @show pkgdir(Titan) VERSION cfg.solver.dterr_rtol
     potential(x) = energy_snapshot(x,cfg;ext_halo=bc.ext_halo).E_grav
-    for interval in intervals, i in 1:substeps
+    for interval in spans, i in 1:substeps
         dt = interval/substeps
         start,mid = copy(s),copy(s)
         log = NamedTuple[]
@@ -82,7 +92,20 @@ function compare(a,b)
 end
 
 @assert Threads.nthreads() == BLAS.get_num_threads() == 1
-if ARGS[1] == "compare"
+if ARGS[1] == "gravity"
+    root,out = ARGS[2:3]
+    mkdir(out)
+    span = parse(Float64,ARGS[4])
+    @assert isfinite(span) && span > 0
+    a,b = [integrate(root,joinpath(out,string(flag));newtonian_work=flag,spans=(span,))
+           for flag in (false,true)]
+    @assert (a.time,a.time_lo) == (b.time,b.time_lo) && a.r == b.r
+    for f in (:rho,:T,:u,:w,:x_chem,:Y_nuc)
+        x,y = getfield(a,f),getfield(b,f)
+        errors = f in (:rho,:T) ? abs.((x .- y) ./ x) : abs.(x .- y)
+        println("Gravity ",f," ",findmax(errors))
+    end
+elseif ARGS[1] == "compare"
     compare(ARGS[2:3]...)
 elseif ARGS[1] == "refine"
     refine_interval(ARGS[2:3]...)

@@ -269,6 +269,46 @@ The final solver passed the smoke, workflow, solver and production gates,
 the isotope and surface checks, and a managed two-step, 12-shell run.
 The production gates alone do not detect the external energy discrepancy.
 
+## Compatible work on the 300-shell star
+
+Two offline controls start at 3870 with Newtonian gravity in place of
+the checkpoint's 1PN setting. Within each pair only the existing
+compatible work flag changes. The same initial state need not be in
+balance under the new force. These tests examine the short response
+and do not validate the post-Newtonian evolution.
+
+| Interval (s) | Control imbalance (erg) | Compatible imbalance (erg) | Max relative T change | Max relative density change |
+| ---: | ---: | ---: | ---: | ---: |
+| 1024 | +1.01154e42 | −7.32405e36 | 3.514e-4 | 1.522e-7 |
+| 8192 | +2.46201e42 | −8.35859e36 | 2.356e-3 | 6.106e-5 |
+
+At 8192 s the absolute imbalance falls from 5.18% to 0.0000176% of
+boundary work. The two largest relative gas changes are in shell 114.
+The greatest velocity difference is 10222 cm/s at face 115.
+The contiguous Mach < 0.1 core ends at face 113 throughout the paired
+endpoints. Within the common core the maximum speed difference divided
+by local control sound speed is 2.45e-6 at 1024 s and 2.04e-4 at 8192 s.
+
+At identical state the two configurations produce identical unrounded
+Explorer momentum terms. After 8192 s the maximum absolute net momentum
+RHS per unit face mass divided by gravitational acceleration in the core
+rises from 1.89e-5 at face 98 to 8.57e-4 at face 113. This includes
+advection. It is not the Eulerian velocity derivative. Test spatial
+convergence of this response before inferring improved stellar structure.
+
+At the initial state shells 108–116 contribute 75.9% of the signed
+correction. Shell 112 alone loses 2.413e38 erg/s. The shortest ratio
+of gas pressure times volume to positive correction power is 22000 s
+in shell 115. This is a diagnostic scale, not a timestep prescription.
+
+The [failed matched comparisons](work-attempts.csv) retain all stage
+attempts. At a proposed 16777216 s the control succeeded and the
+corrected run reached only 89686.41 s after nine attempts. At 65536 s
+the control itself shortened to 8192 s. Both experiments stopped on
+the equal-time assertion. The trial costs include compilation.
+Convergence is not monotone in step size. Do not infer a production
+step limit or enable the flag by default from these tests.
+
 ## Reproduction
 
 Use a local copy of the original performance CSV and checkpoint directory.
@@ -314,4 +354,12 @@ julia --project="$CANDIDATE" --startup-file=no --compiled-modules=existing -t1 -
   test/audit_surface_interval.jl compare "$OUT/original" "$OUT/candidate"
 julia --project=. --startup-file=no --compiled-modules=existing -t1 \
   test/audit_surface_interval.jl refine "$RUN" "$OUT/refine"
+julia --project=. --startup-file=no --compiled-modules=existing -t1 -O0 \
+  test/audit_surface_power.jl "$RUN" "$OUT/power.csv"
+for dt in 1024 8192; do
+  julia --project=. --startup-file=no --compiled-modules=existing -t1 \
+    test/audit_surface_interval.jl gravity "$RUN" "$OUT/work-$dt" "$dt"
+  julia --project=. --startup-file=no --compiled-modules=existing -t1 \
+    test/audit_surface_balance.jl "$RUN" "$OUT/work-$dt" 3871
+done
 ```
