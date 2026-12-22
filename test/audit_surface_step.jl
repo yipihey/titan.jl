@@ -2,10 +2,8 @@
 # Use one Julia and one BLAS thread. Supply upstream ErrorControl.jl for
 # comparison on the *same* converged midpoint and final state.
 using Titan, LinearAlgebra, Printf, SHA
-using Titan.ABN02: load_abn02_csv, GEV_TO_G
-using Titan.Constants: PC_CM
-using Titan.Gravity: ExternalHalo
-using Titan.Residuals: BoundarySpec, EqLayout
+include("audit_surface_inputs.jl")
+using Titan.Residuals: EqLayout
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.Trbdf2: advance_step!, error_peak
 
@@ -19,19 +17,11 @@ end
 
 function run(root,first,count)
     @assert Threads.nthreads()==BLAS.get_num_threads()==1
-    path(k)=joinpath(root,"ck",@sprintf("ck_%07d.h5",k))
-    zero,c0=Titan.load_checkpoint(path(0))
-    s,cfg=Titan.load_checkpoint(path(first))
-    @assert s.step==first && s.nz==300 && s.r==zero.r && s.nh2lev==0
-    @assert cfg.mesh.mode==:eulerian && cfg.radiation.t_cmb==c0.radiation.t_cmb
-    r,rho=load_abn02_csv()["dm_z19_r"]
-    halo=ExternalHalo([10.0^x * PC_CM for x in r],[10.0^x * GEV_TO_G for x in rho])
-    bc=BoundarySpec(inner_kind=:wall,outer_kind=:inflow,u_outer=zero.u[end],
-        rho_outer=zero.rho[end],T_outer=zero.T[end],rad_inner=:reflect,
-        rad_outer=:cmb,T_rad_outer=c0.radiation.t_cmb,ext_halo=halo)
+    bc,snapshot = audit_inputs(root)
+    s,cfg = snapshot(first)
     @show first count cfg.solver.nchunks cfg.solver.dterr_rtol s.dt_next
     for k in (0,first)
-        println("Source ",k," ",bytes2hex(sha256(read(path(k)))))
+        println("Source ",k," ",bytes2hex(sha256(read(checkpoint_path(root,k)))))
     end
     flush(stdout)
     L=EqLayout(cfg)

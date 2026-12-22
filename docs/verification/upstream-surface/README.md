@@ -108,6 +108,44 @@ the GMRES iteration count. Shell and equation numbers are one-based.
 The direct residual uses the masked Krylov weights. It is distinct from
 the nonlinear merit used by the line search.
 
+## Gravity and central structure
+
+[Instantaneous powers](gravity.csv) use the graded face reconstruction
+from the merged mass equation. The older December 12 study defaults to
+its historical van Leer flux. Retaining that default here would give a
+6.71% interior discrepancy at step 3870. Using the correct graded flux
+gives 6.53%. The values below use the latter throughout.
+
+The Newtonian part of the binding energy includes the static halo.
+Differentiate it with respect to each shell mass, then sum the interior
+mass fluxes times the jumps in that derivative. Add the power of the
+Newtonian force in the interior momentum equations. A positive sum
+means the force does more work than the interior transport releases.
+Outer inflow contributes separately. The ledger tracks excess 1PN work
+as a separate source. These powers do not measure the total discrete
+energy error of an evolved step. The diagnostic compares each potential
+derivative to a centred finite difference with a fixed grid and halo.
+
+| Step | Peak T shell | Mass at its outer face (M☉) | Force (erg/s) | Interior discrepancy (erg/s) | Discrepancy / force |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2700 | 91 | 1.069 | 3.651e39 | +9.940e37 | 2.72% |
+| 3300 | 80 | 0.688 | 9.710e39 | +6.379e38 | 6.57% |
+| 3870 | 72 | 0.374 | 1.664e40 | +1.087e39 | 6.53% |
+
+At 3870, face 113 at 63.27 R☉ contributes the largest absolute term,
++2.46e38 erg/s. The open boundary contributes −1.33e34 erg/s. Meanwhile
+shells 43 and 44 span an outward jump from 0.988 to 5.175 million K
+and a density decrease from 1.347 to 0.244 g/cm³. The location of the
+largest gravitational discrepancy does not explain this jump on its own.
+
+Reconstructing the saved density linearly in volume with conserved
+shell masses gives interior discrepancies of 1.91%, 0.589% and 0.193%
+at 600, 1200 and 2400 shells. Piecewise constant reconstruction gives
+10.62%, 5.35% and 2.69%. Both use interpolated velocities. These are
+spatial sensitivity tests on a frozen profile. Evolve matched grids and
+compare pressure balance and the full signed ledger over equal time
+before using the trajectory for a stellar endpoint.
+
 ## Reproduction
 
 Use a local copy of the original performance CSV and checkpoint directory.
@@ -131,6 +169,8 @@ export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 python3 test/test_audit_step_cost.py
 python3 scripts/audit_step_cost.py "$PERF" "$OUT/cost.csv" 2700 3300 3870
 julia --project=. --startup-file=no -t1 test/test_surface_weights.jl
+julia --project=. --startup-file=no -t1 -O0 test/audit_surface_gravity.jl \
+  "$RUN" "$OUT/gravity.csv" 2700 3300 3870
 julia --project=. --startup-file=no -t1 -O0 test/audit_surface_weights.jl \
   "$OUT/weights.csv" "$RUN"/ck/ck_000{2700,3000,3200,3300,3400,3500,3600,3700,3800,3870}.h5
 julia --project=. --startup-file=no --compiled-modules=existing -t1 -O1 \
