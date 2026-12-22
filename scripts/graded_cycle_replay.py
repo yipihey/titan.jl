@@ -1,4 +1,5 @@
 """Compare independent replays only when both land on the archived endpoint."""
+import argparse
 import csv
 from math import isfinite
 from pathlib import Path
@@ -31,16 +32,32 @@ def load(folder,label):
     return work,{r["step"]:(r,[z for z in zones if z["step"]==r["step"]]) for r in ledger}
 
 
-def compare(control,reverse):
+def paired_steps(control,reverse):
     work,base = load(control,"control")
     trial,other = load(reverse,"reverse")
     for a,b in zip(work,trial,strict=True):
         step = a["step"]
         if step not in base or any(a[k]!=b[k] for k in ("step","start_sha","end_sha","dt")):
             raise ValueError("Different archives or missing control")
-        if step not in other:
+        yield a,b,base[step],other.get(step)
+
+
+def attempts(control,reverse):
+    for a,b,_,_ in paired_steps(control,reverse):
+        for row in (a,b):
+            if row["ok"] not in ("true","false") or row["matched"] not in ("true","false"):
+                raise ValueError("Invalid status")
+            # On failure dt_used can describe the last failed attempt.
+            # It does not represent physical time advanced.
+            yield dict(**row,advanced_s=row["dt_used"] if row["ok"]=="true" else "0")
+
+
+def compare(control,reverse):
+    for a,_,base,other in paired_steps(control,reverse):
+        step = a["step"]
+        if other is None:
             continue
-        (u,x),(v,y) = base[step],other[step]
+        (u,x),(v,y) = base,other
         for field in ("T","rho","u","H2","HD","Dp","Hp","escaped_erg","held_erg","imbalance"):
             pairs = [(u,v)] if field in u else zip(x,y,strict=True)
             data = [(float(r[field]),float(t[field])) for r,t in pairs]
@@ -54,7 +71,12 @@ def compare(control,reverse):
 
 
 if __name__=="__main__":
-    rows = list(compare(*map(Path,sys.argv[1:])))
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("control",type=Path)
+    p.add_argument("reverse",type=Path)
+    p.add_argument("--attempts",action="store_true",help="Include work for failed attempts")
+    args = p.parse_args()
+    rows = list((attempts if args.attempts else compare)(args.control,args.reverse))
     if not rows:
         raise ValueError("No matched intervals")
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")

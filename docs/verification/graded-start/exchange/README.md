@@ -77,6 +77,37 @@ cause rapid initial equilibration, so these trials cannot predict
 the cost or state of a cloud evolved from the beginning with new rates.
 No trial is a restart for the continuous calculation.
 
+In the [attempt records](attempts.csv), all three reverse-rate trials
+failed at dt_min = 10⁻⁴ s. They advanced no physical time. The dt_used
+column is the solver return value and on these failures records the
+last attempted duration. Only advanced_s credits a successful step.
+
+All unchanged controls reproduced the corresponding archived state
+exactly, with zero rejections. Their Newton and GMRES counts matched
+the original solver history. Each fresh workspace performed one extra
+transfer compared with the live process, which recorded one reuse of
+the previous endpoint field per step. Times include first-call costs.
+Reproduction checks use the two checkpoint hashes, not elapsed time.
+For resource accounting, exclude step 281 of the separate 137-shell
+run from wall-time benchmarks. It includes the scheduling pauses while
+the second core was assigned to these experiments.
+
+| Step | Archived Δt (s) | Trial Newton rejections | Trial error rejections | Trial GMRES iterations | Trial H₂ transfers |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 438 | 2,063,283 | 0 | 16 | 746 | 82 |
+| 530 | 45,274 | 0 | 14 | 366 | 66 |
+| 599 | 3,045 | 1 | 12 | 584 | 72 |
+
+The GMRES and transfer counters accumulate across attempts. niters
+describes the terminal solve. Most rejections came from the time
+accuracy test after nonlinear convergence. The trials did not record
+the controlling variable on each rejection, so the fixed-bath check
+does not identify that variable. No thermal or efficiency comparison
+at equal physical time can be made from the failed steps. A future
+comparison should evolve each consistent prescription from a common
+early state before exchange becomes stiff, with the full chemistry
+and controller active.
+
 Use the same 471c4992 solver and inputs as the [ledger check](../../collapse-clock/ledger/README.md).
 Run each variant as a separate process and use new output directories.
 
@@ -90,6 +121,8 @@ for label in reverse control; do
   julia --startup-file=no --project="$SOURCE" --compiled-modules=existing \
     scripts/graded_cycle_replay.jl "$label" "$TABLES" "$F" "$OUT/$label" 530 599 438
 done
+python3 -B scripts/graded_cycle_replay.py "$OUT/control" "$OUT/reverse" \
+  --attempts > "$OUT/attempts.csv"
 python3 -B test/test_graded_cycle.py
 ```
 

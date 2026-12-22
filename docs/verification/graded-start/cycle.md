@@ -41,6 +41,10 @@ or nonlinear convergence requires a matched replay. A correction
 must reconcile the adopted HD partition function and reaction fits,
 including the charged reactions. No production rate was changed.
 
+The [partition benchmark and rate-switch experiment](exchange/README.md)
+test the consequences of imposing the existing three-body ratio on
+neutral exchange alone.
+
 ## Tables and checks
 
 In cycle.csv, v is shell volume in cm³, rho is in g/cm³ and T in K.

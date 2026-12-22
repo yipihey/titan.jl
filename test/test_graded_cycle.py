@@ -6,12 +6,26 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
-from graded_cycle_replay import compare,records
+from graded_cycle_replay import attempts,compare,records
 
 ROOT = Path(__file__).resolve().parents[1]/"docs/verification/graded-start/exchange"
 
 
 class CycleTest(unittest.TestCase):
+    def test_archived_attempts(self):
+        rows = records(ROOT/"attempts.csv")
+        self.assertEqual(len(rows),6)
+        self.assertEqual({r["step"] for r in rows},{"438","530","599"})
+        for control,trial in zip(rows[::2],rows[1::2],strict=True):
+            for key in ("start_sha","end_sha","step","dt"):
+                self.assertEqual(control[key],trial[key])
+            self.assertEqual((control["label"],control["matched"]),("control","true"))
+            self.assertEqual(control["advanced_s"],control["dt"])
+            self.assertEqual((trial["label"],trial["ok"],trial["matched"]),("reverse","false","false"))
+            self.assertEqual(float(trial["advanced_s"]),0.)
+            self.assertEqual(float(trial["dt_used"]),1e-4)
+            self.assertGreater(int(trial["rejected_error"]),int(trial["rejected_newton"]))
+
     def test_partition(self):
         rows = records(ROOT/"partition.csv")
         self.assertEqual(len(rows),5)
@@ -62,6 +76,9 @@ class CycleTest(unittest.TestCase):
             self.assertEqual((row["field"],row["k"],row["change"]),("T",8,0.5))
             write(b/"work.csv",[dict(work,matched="false",dt_used=0.5)])
             self.assertEqual(list(compare(a,b)),[])
+            self.assertEqual(list(attempts(a,b))[-1]["advanced_s"],"0.5")
+            write(b/"work.csv",[dict(work,matched="false",ok="false",dt_used=0.5)])
+            self.assertEqual(list(attempts(a,b))[-1]["advanced_s"],"0")
             for change in [dict(start_sha="xyz"),dict(dt_used=0.5)]:
                 write(b/"work.csv",[dict(work,**change)])
                 with self.assertRaises(ValueError):
