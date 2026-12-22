@@ -13,6 +13,9 @@ reduce repeated solves at fixed physical time.
 
 ## Results
 
+The [two-axis study](grid/README.md) at 10¹³ hydrogen nuclei/cm³
+varies angular resolution at each radial subdivision.
+
 All three production replays reproduced the stored populations bit for
 bit. Across 21 transfers the largest absolute energy gap was below
 6.49e−14. Substantially different solutions can meet this check.

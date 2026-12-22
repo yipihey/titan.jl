@@ -23,12 +23,17 @@ end
 
 function study(args)
     root,run,out = args[1:3]
+    grid = args[4]=="--grid"
+    cases = grid ? [(n,a,2) for n in (1,2,4) for a in (1,2,4,8)] :
+                   [(1,1,2),(1,2,2),(1,4,2),(1,1,4),(2,1,2),(2,2,2),(4,1,2)]
+    steps = parse.(Int,args[(grid ? 5 : 4):end])
+    !isempty(steps) && allunique(steps) || error("Expected distinct checkpoints")
     tables = Experiment.H2Inputs.load(root)
     mkdir(out)
-    for k in parse.(Int,args[4:end])
+    for k in steps
         input = inputs(run,k,tables,root)
         base = nothing
-        for (n,a,f) in ((1,1,2),(1,2,2),(1,4,2),(1,1,4),(2,1,2),(2,2,2),(4,1,2))
+        for (n,a,f) in cases
             t = @timed frozen(input,tables,n,a,f)
             y = t.value
             isnothing(base) && (base=y)

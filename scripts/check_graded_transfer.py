@@ -15,7 +15,7 @@ def key(row):
     return tuple(int(row[k]) for k in ("step","n","a","f"))
 
 
-def check(root):
+def check(root,grid=False):
     shells = defaultdict(list)
     for r in records(root/"shells.csv"):
         s = shells[key(r)]
@@ -29,7 +29,8 @@ def check(root):
         if index in trials or int(row["rays"]) != 101*n*a or int(row["niters"])<=0:
             raise ValueError("Invalid transfer or ray count")
         trials[index] = row
-    cases = {(1,1,2),(1,2,2),(1,4,2),(1,1,4),(2,1,2),(2,2,2),(4,1,2)}
+    cases = ({(n,a,2) for n in (1,2,4) for a in (1,2,4,8)} if grid else
+             {(1,1,2),(1,2,2),(1,4,2),(1,1,4),(2,1,2),(2,2,2),(4,1,2)})
     steps = sorted({k for k,*_ in trials})
     if not steps or set(trials)!={(k,*case) for k in steps for case in cases} or set(trials)!=set(shells):
         raise ValueError("Incomplete transfer grid")
@@ -46,20 +47,36 @@ def check(root):
                              L1=fsum(map(abs,diff))/fsum(map(abs,b))).items():
             if not isfinite(val) or not isclose(val,float(row[name]),abs_tol=101*sys.float_info.epsilon,rel_tol=0):
                 raise ValueError(f"Inconsistent {name} at {index}")
+    def pairs():
+        if not grid:
+            for rays in (2,4):
+                yield "equal",1,rays,rays,1
+            return
+        for n,a,_ in sorted(cases):
+            if a<8:
+                yield "angle",n,a,n,2*a
+            if n<4:
+                yield "radial",n,a,2*n,a
+                if a>1:
+                    yield "equal",n,a,2*n,a//2
+
     for k in steps:
-        for rays in (2,4):
-            x,y = (k,1,rays,2),(k,rays,1,2)
+        for label,n,a,m,b in pairs():
+            x,y = (k,n,a,2),(k,m,b,2)
             if trials[x]["bins"]!=trials[y]["bins"]:
                 raise ValueError("Frequency grid changed")
             p,q = float(trials[x]["escape"]),float(trials[y]["escape"])
             d = [b-a for a,b in zip(shells[x],shells[y],strict=True)]
-            yield dict(step=k,rays=101*rays,escape_difference=(q-p)/abs(p),
+            row = dict(step=k,rays=101*n*a,escape_difference=(q-p)/abs(p),
                        shell_L1=fsum(map(abs,d))/fsum(map(abs,shells[x])),
                        peak_shell=1+max(range(len(d)),key=lambda i:abs(d[i])))
+            if grid:
+                row.update(axis=label,n=n,a=a,next_n=m,next_a=b,next_rays=101*m*b)
+            yield row
 
 
 if __name__ == "__main__":
-    rows = list(check(Path(sys.argv[1])))
+    rows = list(check(Path(sys.argv[1]),grid="--grid" in sys.argv[2:]))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

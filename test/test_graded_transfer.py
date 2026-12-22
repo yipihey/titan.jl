@@ -9,6 +9,19 @@ from check_graded_transfer import check
 
 
 class FrozenTransfer(unittest.TestCase):
+    def test_two_axis_grid(self):
+        root = Path(__file__).resolve().parents[1]/"docs/verification/graded-transfer/grid"
+        rows = list(check(root,grid=True))
+        with (root/"comparisons.csv").open() as stream:
+            self.assertEqual([{k:str(v) for k,v in r.items()} for r in rows],list(csv.DictReader(stream)))
+        for axis,count in (("angle",9),("radial",8),("equal",6)):
+            group = [r for r in rows if r["axis"]==axis]
+            self.assertEqual(len(group),count)
+            for r in group:
+                self.assertEqual(r["next_rays"],r["rays"]*(1 if axis=="equal" else 2))
+                self.assertEqual(r["n"]==r["next_n"],axis=="angle")
+                self.assertEqual(r["a"]==r["next_a"],axis=="radial")
+
     def test_conservative_redistribution(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
