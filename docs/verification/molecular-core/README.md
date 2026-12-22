@@ -98,3 +98,36 @@ python3 scripts/cloud_dissociation.py "$TABLES" docs/verification/continuum/gain
 python3 docs/verification/molecular-core/work.py "$RUN106" > "$OUT/work.csv"
 bin/titan test h2
 ```
+
+## Convection response setup
+
+A 36 s macOS sample of Run 106 showed runtime construction of the
+response cache type in `_lresp_setup`. Many native frames lacked symbols.
+The profile motivated an isolated benchmark and cannot measure an
+end-to-end improvement. Moving the cache allocation into each branch
+keeps the same eight-group cutoff, concrete cache types, fresh storage
+and thermodynamic equations.
+
+Run [setup.jl](setup.jl) from this checkout, pointing Julia at each
+project in turn. The baseline was ddbf2031 with the same local manifest
+and Julia 1.12.6, one thread. The median of five warmed batches of
+100,000 calls includes storing the result in an escaping reference.
+The nine-group test exercises the large cache path with synthetic edges.
+
+| Groups | Before (ns/call) | After (ns/call) | Before (bytes/call) | After (bytes/call) |
+|---|---:|---:|---:|---:|
+| 6 | 5893 | 137 | 2448 | 1648 |
+| 9 | 16118 | 9721 | 45216 | 44416 |
+
+The new code passed 122 second-order response checks and eight residual
+checks, including identical Float64 values and matching cold and warm
+partials. Neither running cloud used the change. Full-step timings need
+a matched replay.
+
+```sh
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+for project in "$BASE" "$CANDIDATE"; do
+    julia --startup-file=no --project="$project" --compiled-modules=existing docs/verification/molecular-core/setup.jl
+done
+julia --startup-file=no --project=. --compiled-modules=existing test/test_lresp_exact_second_order.jl
+```

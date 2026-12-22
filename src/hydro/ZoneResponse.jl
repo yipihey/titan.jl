@@ -401,9 +401,13 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
         ek
     end
     X, Y, d_over_h, _ = _chem_comp_from_nuc(Float64, Float64(pval(rho)), cfg, Yfro)
-    CRT = ng <= CR_SUMMARY_MAXG ? CRTripletSummary{Float64} : CRTripletResult{Float64}
-    f_local = _LRespLocal(cfg, X, Y, d_over_h, inc_D, lrad, ng_eff, ns, n_in, fm, edges, pt, Yfro,
-                          Ref{Union{Nothing,CRT}}(nothing))
+    # Keep both Ref types concrete so each zone avoids runtime type construction.
+    cr = if ng <= CR_SUMMARY_MAXG
+        Ref{Union{Nothing,CRTripletSummary{Float64}}}(nothing)
+    else
+        Ref{Union{Nothing,CRTripletResult{Float64}}}(nothing)
+    end
+    f_local = _LRespLocal(cfg, X, Y, d_over_h, inc_D, lrad, ng_eff, ns, n_in, fm, edges, pt, Yfro, cr)
     return f_local, ins, ex_key
 end
 
