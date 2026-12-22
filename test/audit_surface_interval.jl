@@ -5,11 +5,13 @@ using LinearAlgebra, SHA
 using Titan.NewtonKrylov: NKWorkspace
 using Titan.Residuals: EqLayout
 using Titan.Trbdf2: advance_step!
+using Titan.Trbdf2: GAMMA, B_BDF, C2
 using Titan.EnergyLedger: check_trbdf2_energy
+include("../scripts/gravity_power.jl")
 
 const intervals = (132953820.54810907,79772292.328865439)
 
-function integrate(root,out)
+function integrate(root,out,substeps=1)
     mkdir(out)
     bc,snapshot = audit_inputs(root)
     @assert bytes2hex(sha256(read(checkpoint_path(root,3870)))) ==
@@ -18,7 +20,9 @@ function integrate(root,out)
     L = EqLayout(cfg)
     nk = NKWorkspace(L.neqn,s.nz+1; max_gmres=cfg.solver.gmres_max_iter)
     @show pkgdir(Titan) VERSION cfg.solver.dterr_rtol
-    for dt in intervals
+    potential(x) = energy_snapshot(x,cfg;ext_halo=bc.ext_halo).E_grav
+    for interval in intervals, i in 1:substeps
+        dt = interval/substeps
         start,mid = copy(s),copy(s)
         log = NamedTuple[]
         t = @elapsed result = advance_step!(s,nk,cfg,bc,L;dt_cap=dt,stage_log=log,st_g_out=mid)
@@ -29,7 +33,28 @@ function integrate(root,out)
         Titan.save_checkpoint(joinpath(out,"$(s.step).h5"),s,cfg)
         ledger = check_trbdf2_energy(start,mid,s,cfg,bc,dt)
         @show ledger.dE_tot ledger.flux_work ledger.src_net ledger.imbalance ledger.rel_imbalance
+        # Ledger books the 1PN excess separately. Compare the Newtonian
+        # work with the actual binding energy change, including inflow.
+        work = dt*((1+B_BDF)*GAMMA*gravity_power(start,mid,bc,0.5) +
+                   C2*gravity_power(mid,s,bc,1.0))
+        dU = potential(s) - potential(start)
+        @show work dU
         flush(stdout)
+    end
+    s
+end
+
+function refine_interval(root,out)
+    mkdir(out)
+    solutions = [integrate(root,joinpath(out,"split$n"),n) for n in (1,2,4)]
+    for (a,b) in zip(solutions,solutions[2:end])
+        @assert (a.time,a.time_lo) == (b.time,b.time_lo)
+        @assert a.r == b.r
+        for f in (:rho,:T,:w,:x_chem,:Y_nuc)
+            x,y = getfield(a,f),getfield(b,f)
+            errors = f in (:rho,:T) ? abs.((x .- y) ./ y) : abs.(x .- y)
+            println("Refinement ",a.step," ",b.step," ",f," ",findmax(errors))
+        end
     end
 end
 
@@ -57,4 +82,10 @@ function compare(a,b)
 end
 
 @assert Threads.nthreads() == BLAS.get_num_threads() == 1
-ARGS[1] == "compare" ? compare(ARGS[2:3]...) : integrate(ARGS[1:2]...)
+if ARGS[1] == "compare"
+    compare(ARGS[2:3]...)
+elseif ARGS[1] == "refine"
+    refine_interval(ARGS[2:3]...)
+else
+    integrate(ARGS[1:2]...)
+end

@@ -1,5 +1,12 @@
 # Eulerian ABN02 solver audit
 
+**Recommendation.** Retain the nuclear band change for further testing.
+Treat the late stellar trajectory as experimental. The equal-time test
+cuts the cost of one warmed step by a factor of 3.52. The gravitational
+work discrepancy persists through two timestep refinements and dominates
+the energy imbalance. Verify compatible gravitational work and turbulent
+mixing before using the stellar structure to infer a physical endpoint.
+
 This review uses the merged source at `7c1b7424` and the external 300-shell
 Eulerian experiment. The exact sequence of executable revisions for that run
 is unknown. Treat its history as observational evidence and the checkpoint
@@ -133,7 +140,7 @@ derivative to a centred finite difference with a fixed grid and halo.
 | 3870 | 72 | 0.374 | 1.664e40 | +1.087e39 | 6.53% |
 
 At 3870, face 113 at 63.27 R☉ contributes the largest absolute term,
-+2.46e38 erg/s. The open boundary contributes −1.33e34 erg/s. Meanwhile
+about +2.46e38 erg/s. The open boundary contributes −1.33e34 erg/s. Meanwhile
 shells 43 and 44 span an outward jump from 0.988 to 5.175 million K
 and a density decrease from 1.347 to 0.244 g/cm³. The location of the
 largest gravitational discrepancy does not explain this jump on its own.
@@ -213,16 +220,54 @@ physical accuracy.
 Both revisions retain approximately +2.315e47 erg of signed imbalance
 over the interval, 18.74% of the net boundary work. The stepwise
 residuals divided by the ledger's stored-energy scale are only 1.54e-6
-and 9.25e-7. The implied average excess power is close to the
-instantaneous gravity discrepancy. Establish its share with a
-stage-resolved decomposition before attributing the whole excess to
-gravity. This is a material limitation on the stellar interpretation.
+and 9.25e-7. This is a material limitation on the stellar interpretation.
 
 With free timestep selection in the separate diagnostic replay, the
 revised controller proposal for step 3872 was 113,010,747 s after the
 longer BDF solve. It succeeded on the first attempt, advancing farther
 than the old accepted 79,772,292 s. These endpoints differ. Only the
 matched intervals above are used for the timing ratio.
+
+## Time refinement and signed gravitational work
+
+[Interval sums](refinement.csv) use the revised solver on the same
+300 shells, dividing each accepted reference interval into one, two
+or four equal pieces. All three calculations reached identical times,
+including the low part of the compensated clock. For each accepted step
+the diagnostic integrates interior Newtonian force power at the TR
+midpoint and the BDF endpoint with the ledger's own stage coefficients.
+Add this work to the change in Newtonian binding energy, including the
+halo and open-boundary mass change. The 1PN excess remains in the ledger
+source term. Subtract this signed gravity discrepancy from the ledger
+imbalance to get the remainder.
+
+| Steps | Imbalance (erg) | Imbalance / boundary work | Remainder (erg) |
+| ---: | ---: | ---: | ---: |
+| 2 | +2.314837e47 | 18.7353% | +8.31e37 |
+| 4 | +2.314820e47 | 18.7351% | +5.37e37 |
+| 8 | +2.314816e47 | 18.7350% | +4.31e37 |
+
+On this interval the gravity discrepancy accounts for essentially the
+entire imbalance. Finer timesteps alone do not resolve it. The existing
+compatible-work experiment is restricted to Newtonian gravity. This
+audit leaves the 1PN equations and that restriction unchanged.
+
+| Maximum over shells or faces | 2 vs 4 steps | 4 vs 8 steps |
+| --- | ---: | ---: |
+| Density, relative to finer solution | 1.076e-3 | 4.342e-4 |
+| Gas temperature, relative to finer solution | 8.334e-4 | 3.596e-4 |
+| Turbulent speed, absolute (cm/s) | 0.380 | 0.736 |
+| Chemical abundance, absolute | 2.346e-4 | 4.847e-5 |
+| Nuclear molar abundance, absolute | 2.699e-9 | 4.843e-10 |
+
+The largest gas differences occur in shells 44–46. The turbulent speed
+differences increase under subdivision. The changing face of maximum
+difference and the solver sensitivity above preclude a convergence
+claim for weak mixing.
+
+The final solver passed the smoke, workflow, solver and production gates,
+the isotope and surface checks, and a managed two-step, 12-shell run.
+The production gates alone do not detect the external energy discrepancy.
 
 ## Reproduction
 
@@ -267,4 +312,6 @@ julia --project="$CANDIDATE" --startup-file=no --compiled-modules=existing -t1 -
   test/audit_surface_interval.jl "$RUN" "$OUT/candidate"
 julia --project="$CANDIDATE" --startup-file=no --compiled-modules=existing -t1 -O0 \
   test/audit_surface_interval.jl compare "$OUT/original" "$OUT/candidate"
+julia --project=. --startup-file=no --compiled-modules=existing -t1 \
+  test/audit_surface_interval.jl refine "$RUN" "$OUT/refine"
 ```
