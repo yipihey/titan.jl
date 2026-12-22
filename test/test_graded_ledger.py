@@ -1,7 +1,7 @@
 import sys
 from pathlib import Path
 import unittest
-from math import ulp
+from math import fsum, ulp
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from graded_ledger import audit,read,verify
@@ -10,6 +10,19 @@ ROOT = Path(__file__).resolve().parents[1]/"docs/verification/collapse-clock/led
 
 
 class LedgerTests(unittest.TestCase):
+    def test_endpoint_storage(self):
+        folder = ROOT.parent/"formation/reversal/ledger"
+        data = read(folder/"storage.csv")
+        for s,t in zip(data,read(folder/"terms.csv"),strict=True):
+            for name in ("step","bins","bin","imbalance"):
+                self.assertEqual(s[name],t[name])
+            self.assertEqual(s["saved"],t["internal"])
+            self.assertEqual(s["raw"],s["saved"])
+        for key in ("raw","species","totals","analytic"):
+            changes = [fsum(r["imbalance"]+(r[key]-r["saved"]) for r in data if r["bins"]==n)
+                       for n in (1,2,4)]
+            self.assertTrue(0 < changes[0] < changes[1] < changes[2])
+
     def test_reversal(self):
         folder = ROOT.parent/"formation/reversal/ledger"
         rows = list(audit(folder,[835,836]))

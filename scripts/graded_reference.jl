@@ -16,7 +16,7 @@ function reference_composition(st,cfg,k)
     (;rho,T,x,Y_nuc,metals,par,d,nn)
 end
 
-function reference_probe(st,cfg,cols,k)
+function reference_energies(st,cfg,cols,k)
     (;rho,T,x,Y_nuc,metals,par,d,nn) = reference_composition(st,cfg,k)
     H,He1,He2 = map(c->isnothing(c) ? nothing : c[k],cols)
     function energies(temp)
@@ -32,6 +32,12 @@ function reference_probe(st,cfg,cols,k)
         p==q || error("Pressure mismatch at shell $k")
         u,v
     end
+    energies
+end
+
+function reference_probe(st,cfg,cols,k)
+    (;rho,T,d) = reference_composition(st,cfg,k)
+    energies = reference_energies(st,cfg,cols,k)
     dm = rho*Titan.MeshMotion.zone_volume(st.r[k],st.r[k+1],true)
     u,v = energies(T)
     offset = (big(d.nH_tot)+d.nD_tot)*E0_H/rho
