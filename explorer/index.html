@@ -166,6 +166,15 @@ details.stopped summary { cursor: pointer; font-size: 13px; color: var(--muted);
 .err { color: var(--c4) }
 .mono { font-family: var(--mono) }
 td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--muted); font-size: 12px }
+.tabhid { display: none !important }
+.tabbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 8px }
+.tabbar button { font-family: var(--sans); font-size: 13px; font-weight: 500; padding: 6px 12px; border-radius: 6px; border: 1px solid transparent; background: transparent; color: var(--muted); transition: background 0.12s, color 0.12s, border-color 0.12s }
+.tabbar button:hover { color: var(--fg); border-color: var(--rule) }
+.tabbar button[aria-selected="true"] { color: var(--fg); font-weight: 600; border-color: var(--focus); background: color-mix(in srgb, var(--focus) 13%, transparent) }
+.tabbadge { display: inline-block; font-family: var(--mono); font-size: 10.5px; color: var(--faint); margin-left: 5px; font-weight: 400 }
+.tabbar button[aria-selected="true"] .tabbadge { color: var(--focus) }
+#obsv, #flpv, #fltv, #spv2, #spv3 { height: 3lh }
+.invbadge { display: inline-block; font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--c5); color: var(--c5); margin-left: 4px }
 @media (pointer: coarse) {
   button, input[type=range], select, input[type=number] { min-height: 44px }
   button { min-width: 44px }
@@ -243,6 +252,13 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   <div class="key" id="key"></div>
   <p id="linkWarning" class="err" role="alert" hidden>The requested comparison needs two different runs in the catalog. This link opened without an overlay.</p>
   <p class="note" id="matchPeakNote" hidden>Profiles use the nearest saved peak density. The offset is log₁₀(overlay peak / selected peak). Densities can repeat at different ages or in different zones. Ties select the earliest saved frame.</p>
+  <nav class="tabbar" id="viewTabs" role="tablist" aria-label="Explorer physics domains">
+    <button type="button" role="tab" id="tab_dyn" data-tab="dyn" aria-selected="true">Dynamics &amp; Thermodynamics</button>
+    <button type="button" role="tab" id="tab_cv" data-tab="cv" aria-selected="false">Convection &amp; Turbulence</button>
+    <button type="button" role="tab" id="tab_nuc" data-tab="nuc" aria-selected="false">Nuclear Processes</button>
+    <button type="button" role="tab" id="tab_spec" data-tab="spec" aria-selected="false">Emission &amp; Spectra</button>
+    <button type="button" role="tab" id="tab_all" data-tab="all" aria-selected="false">All Panels</button>
+  </nav>
   <section id="densityCrossings" hidden>
     <div class="bar">
       <label id="rhoTarget">Central ρ (g cm⁻³) <input id="crossRho" type="number" step="any" min="0" value="1e-14"></label>
@@ -381,7 +397,71 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     <div class="grid" id="profiles_mg"></div>
     <p class="note">L<sub>g</sub> averages 4πr²F<sub>g</sub> over the two shell faces. F<sub>g</sub> is measured in the gas frame. Dotted lines indicate inward flux. Gas falling through an isotropic CMB sees outward flux even when the net power crossing a fixed sphere is zero. Measuring escape requires the frame correction and the actual boundary flux.</p>
     <p class="note">The legend gives the frequency bands. T<sub>rad,g</sub> is the temperature of a full-spectrum blackbody with the group's energy density. τ<sub>g</sub> accumulates total extinction inward from the outer mesh boundary.</p></section>
-  <section id="sec_cv"><div class="sechead"><h2>Convection and conduction</h2></div><div class="grid" id="profiles_cv"></div></section>
+  <section id="sec_cv"><div class="sechead"><h2>Convection &amp; Turbulence</h2></div>
+    <div class="chips" id="cvchips" aria-live="polite"></div>
+    <p class="note">Time-dependent convection (TDC) turbulent speed, parcel buoyancy, radiative loss, enthalpy flux, mixing diffusivity, and Ledoux/superadiabaticity profiles at the selected frame.</p>
+    <div class="grid" id="profiles_cv"></div></section>
+
+  <section id="sec_nucprof"><div class="sechead"><h2>Nuclear Composition Profiles</h2></div>
+    <div class="chips" id="nucprofchips" aria-live="polite"></div>
+    <p class="note">Radial mass-fraction profiles of primordial light elements (¹H, D, ³He, ⁴He), CNO catalysts, and α-chain / iron-group nuclei (²⁰Ne through ⁵⁶Ni) at the selected snapshot.</p>
+    <div class="grid" id="profiles_nucprof"></div></section>
+
+  <section id="sec_spec">
+    <div class="sechead">
+      <h2>Observable Spectrum &amp; Recombination / Infall Line Profiles</h2>
+      <div class="obsctl">
+        <label for="flsel">Line</label><select id="flsel"></select>
+        <label for="specz">Redshift z</label><input type="number" id="specz" min="0" max="50" step="0.5" value="19" style="width:4.8em">
+        <label for="specfuv">Photospheric FUV</label>
+        <select id="specfuv" title="Zero-metallicity photospheric far-UV window pumping factor (912–3646 Å)">
+          <option value="1" selected>1× (Z = 0 window)</option>
+          <option value="0.1">0.1× (moderate blanketing)</option>
+          <option value="0.01">0.01× (heavy blanketing)</option>
+          <option value="0">Blackbody T_eff only</option>
+        </select>
+        <button type="button" id="specContCSV">Spectrum CSV</button>
+        <button type="button" id="specLinesCSV">Lines CSV</button>
+      </div>
+    </div>
+    <div class="key" id="obskey"></div>
+    <div class="chips" id="obschips" aria-live="polite"></div>
+    <div class="specwarn" id="obswarn" hidden></div>
+    <div class="card wide obs">
+      <div class="hd"><h3>Emergent Spectrum ν L<sub>ν</sub> (L☉) against rest wavelength (μm, 0.01–1000 μm)</h3><div class="val" id="obsv"></div></div>
+      <div class="plot"><canvas id="obs" aria-label="Observable emergent spectrum leaving the grid and through the photosphere"></canvas><div class="guide" id="obs_guide" hidden></div></div>
+    </div>
+    <div class="grid2">
+      <div class="card flc">
+        <div class="hd"><h3 id="flph">Line profile L<sub>ν</sub> / L<sub>c</sub> against observer velocity (km s⁻¹, + = redshift / infall)</h3><div class="val" id="flpv"></div></div>
+        <div class="plot"><canvas id="flprof" aria-label="Observer-frame velocity profile of the selected line"></canvas><div class="guide" id="flprof_guide" hidden></div></div>
+      </div>
+      <div class="card flc">
+        <div class="hd"><h3 id="flth">Radial line-centre optical depth τ<sub>0</sub> &amp; escaping power dL<sub>line</sub>/d ln r (L☉)</h3><div class="val" id="fltv"></div></div>
+        <div class="plot"><canvas id="fltau" aria-label="Radial line-centre optical depth and escaping line power against radius"></canvas><div class="guide" id="fltau_guide" hidden></div></div>
+      </div>
+    </div>
+    <details class="specmore" id="specmore" open>
+      <summary>Monochromatic photosphere r(τ<sub>λ</sub> = 2/3), continuum optical depth by process &amp; 26-line catalog</summary>
+      <div class="grid2" style="margin-bottom:12px">
+        <div class="card wide spc">
+          <div class="hd"><h3>Monochromatic photosphere radius where τ<sub>λ</sub> = 2/3 (R☉) vs. wavelength (μm)</h3><div class="val" id="spv2"></div></div>
+          <div class="plot"><canvas id="spect" aria-label="Radius of monochromatic optical depth two thirds against wavelength"></canvas><div class="guide" id="spect_guide" hidden></div></div>
+        </div>
+        <div class="card wide spc">
+          <div class="hd"><h3>Continuum optical depth by process vs. wavelength (μm)</h3><div class="val" id="spv3"></div></div>
+          <div class="seg" id="taud" role="group" aria-label="Depth down to which optical depth is accumulated">
+            <button type="button" data-d="0" aria-pressed="true">down to τ<sub>λ</sub> = 2/3</button>
+            <button type="button" data-d="1" aria-pressed="false">down to grey r<sub>ph</sub></button>
+          </div>
+          <div class="plot"><canvas id="spectau" aria-label="Optical depth of each continuum process against wavelength"></canvas><div class="guide" id="spectau_guide" hidden></div></div>
+          <div class="key tauleg" id="taukey"></div>
+        </div>
+      </div>
+      <div class="tablewrap fltab" id="fltab"></div>
+    </details>
+    <p class="note">Computed live in the browser directly from the selected snapshot's radial density, temperature, velocity, and non-equilibrium ionization/molecular structure (zero overhead on the running simulation). <b>Continuum (0.01–1000 μm):</b> spherical impact-parameter tangent-ray solution with H₂ collision-induced absorption, John (1988) H⁻ bound–free &amp; free–free, Verner/Kramers H I (n ≤ 8), He I, and He II bound–free with Kirchhoff–Milne recombination emission, Gaunt-corrected free–free bremsstrahlung, Rayleigh (H, H₂), and Thomson scattering (with Eddington sub-layer photosphere refinement when a coarse cell spans Δτ &gt; 2.5 across τ = 2/3). <b>Lines (26 transitions):</b> 8-level non-LTE statistical equilibrium for H I &amp; He II with spherical Sobolev escape β<sub>Sob</sub> and Thomson-trapped photospheric pumping, plus He I, H₂, and HD; velocity profiles (±600 km s⁻¹) are integrated in the observer frame along spherical tangent rays through u(r), capturing inverse P-Cygni redshifted infall absorption (+v) and recombination/pumped emission (EW &lt; 0 is emission). Click any spike or table row to inspect that line.</p>
+  </section>
 
   <section id="sec_track">
     <div class="sechead"><h2>Track</h2>
@@ -593,11 +673,11 @@ const PANELS = [
   { s: "struct", t: "Radial shell width (cm)", c: [["dr_cm", "Δr"]], log: true, cur: true },
   { s: "struct", t: "Width relative to previous shell", c: [["width_ratio", "Δrᵢ / Δrᵢ₋₁"]], ref: 1, cur: true },
   { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
-  { s: "struct", t: "H, D and He nuclei (mass fraction)", c: [["logXH", "¹H", false, true, "--run-a"], ["logXD", "D", false, true, "--run-b"], ["logXHe3", "³He", false, true, "--c3"], ["logXHe4", "⁴He", false, true, "--c4"]],
+  { s: "nucprof", t: "H, D and He nuclei (mass fraction)", c: [["logXH", "¹H", false, true, "--run-a"], ["logXD", "D", false, true, "--run-b"], ["logXHe3", "³He", false, true, "--c3"], ["logXHe4", "⁴He", false, true, "--c4"]],
     log: true, fix: [-12, 0.3], leg: true },
-  { s: "struct", t: "C, N and O (mass fraction)", c: [["logXC", "C", false, true, "--c5"], ["logXN", "N", false, true, "--c6"], ["logXO", "O", false, true, "--c7"]],
+  { s: "nucprof", t: "C, N and O (mass fraction)", c: [["logXC", "C", false, true, "--c5"], ["logXN", "N", false, true, "--c6"], ["logXO", "O", false, true, "--c7"]],
     log: true, cur: true, span: 12, floor: -30, leg: true, none: "No C, N or O above a mass fraction of 1e-30 in the range shown." },
-  { s: "struct", t: "α-chain & iron-group nuclei (mass fraction)", c: [["logXNe", "²⁰Ne", false, true, "--run-a"], ["logXMg", "²⁴Mg", false, true, "--run-b"], ["logXSi", "²⁸Si", false, true, "--c3"],
+  { s: "nucprof", t: "α-chain & iron-group nuclei (mass fraction)", c: [["logXNe", "²⁰Ne", false, true, "--run-a"], ["logXMg", "²⁴Mg", false, true, "--run-b"], ["logXSi", "²⁸Si", false, true, "--c3"],
       ["logXS_Ca", "³²S–⁴⁰Ca", false, true, "--c4"], ["logXTi_Fe", "⁴⁴Ti–⁵⁴Fe", false, true, "--c5"], ["logXNi56", "⁵⁶Ni", false, true, "--c6"]],
     log: true, cur: true, span: 14, floor: -30, leg: true, none: "No Ne–Ni nuclei above a mass fraction of 1e-30 in the range shown." },
   { s: "struct", t: "Pressure and radiation / |gravity|", face: true, log: true, abs: true, leg: true, ref: 1,
@@ -3332,6 +3412,8 @@ function drawProfiles() {
   PANELS.forEach((P, k) => {
     const card = $("pcard" + k), vis = present(R, P);
     card.classList.toggle("hid", !vis); if (!vis) return;
+    const secEl = $("sec_" + P.s);
+    if (secEl && secEl.classList.contains("tabhid")) { cvClearGuide(k); return; }
     const ds = panelDesc(R, P);
     const density = radial && P.s==="struct" && P.c[0][0]==="logrho";
     if (density) ds.push("○ density on left · □ enclosed gas mass (M☉) on right");
@@ -3399,7 +3481,8 @@ function drawProfiles() {
     g.restore();
   });
   updateProfileCursor();
-  for (const s of ["struct", "mg", "cv", "h2"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
+  for (const s of ["struct", "mg", "cv", "h2", "nucprof"]) $("sec_" + s).classList.toggle("hid", !PANELS.some((P, k) => P.s === s && present(R, P)));
+  updateDomainChips(fr);
   $("mgkey").innerHTML = (() => { const gn = groupNames(R); return GC.map((c, g) => R.fin.has("L_" + (g + 1)) ? `<span><i class="sw" style="background:${tok(c)}"></i>g${g + 1}${gn[g + 1] ? " " + gn[g + 1] : ""}</span>` : "").join("") })();
   if (bands.length !== ofrs.length) $("mgkey").append("Group overlays omitted where energy limits differ or are unavailable.");
   $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
@@ -4425,6 +4508,7 @@ function replayComparison(depth=false) {
   openStepTrack(track);
 }
 function openStepTrack(key) {
+  if (ST.tab && !["dyn","all"].includes(ST.tab)) setTab("dyn", false);
   $("ty").value = key;
   $("tx").value = "step";
   drawTrack(); drawPhot(); drawNuc();
@@ -4450,6 +4534,9 @@ function openGasResidual(index) {
 }
 $("energyShell").addEventListener("click",()=>openGasResidual(ST.i));
 function openProfile(section, fallback, face) {
+  if (section === "cv" && ST.tab && !["cv","all"].includes(ST.tab)) setTab("cv", false);
+  else if (section === "nucprof" && ST.tab && !["nuc","all"].includes(ST.tab)) setTab("nuc", false);
+  else if (["struct","mg","h2"].includes(section) && ST.tab && !["dyn","all"].includes(ST.tab)) setTab("dyn", false);
   const R = RUNS[ST.run], field = QS.get("field");
   const panel = key => PANELS.findIndex(p=>!!p.face===face && p.s===section && p.c.some(([name])=>name===key));
   const key = panel(field)>=0 ? field : fallback;
@@ -4740,13 +4827,17 @@ function drawAll() {
   safe(drawTracerBudget);
   safe(drawHeatReplay);
   safe(drawRadiationAudit);
-  for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_track","sec_phot","sec_nuc","sec_perf"])
+  for (const id of ["probe","sec_h2","sec_struct","sec_mg","sec_cv","sec_nucprof","sec_spec","sec_track","sec_phot","sec_nuc","sec_perf"])
     if ($(id)) $(id).hidden = !R?.frames.length;
+  applyTabVisibility();
   if (!R?.frames.length && ST.playing) $("play").click();
   $("pin").textContent = ST.pin == null ? "Pin profile" : "Unpin step " + ST.pin;
   $("pin").disabled = $("frame").disabled = $("play").disabled = !R?.frames.length;
   if (!R || !R.frames.length) { $("chips").innerHTML = `<div class="empty">No frames in this run yet${R && R.err ? " (" + esc(R.err) + ")" : ""}.</div>`; safe(drawProfiles); return }
-  safe(probe); safe(fillTrackSel); safe(chips); safe(drawProfiles); safe(drawTrack); safe(drawPhot); safe(drawNuc); safe(drawPerf);
+  safe(probe); safe(fillTrackSel); safe(chips); safe(drawProfiles);
+  if (["dyn","all"].includes(ST.tab)) { safe(drawTrack); safe(drawPhot); safe(drawPerf); }
+  if (["nuc","all"].includes(ST.tab)) safe(drawNuc);
+  if (["spec","all"].includes(ST.tab)) safe(drawSpecTab);
 }
 async function selectRun() {
   if (ST.run !== $("run").value) { ST.keepInitial=false; ST.abnNext=false; ST.pin = null; ST.cursor = null; ST.pfcur = null; if (ST.playing) $("play").click(); }
@@ -4927,8 +5018,1320 @@ for (const cv of perfCharts) {
 let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(drawAll, 120) });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);
 new MutationObserver(drawAll).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+// =====================================================================================================================
+// Domain Tabs, Convection & Nuclear Summary Chips, and Live Zero-Overhead Spherical Spectrum / Line-Profile Engine
+// =====================================================================================================================
+ST.tab = "dyn";
+ST.specLine = 0;
+ST.taud = 0;
+const TAB_SECTIONS = {
+  dyn:  new Set(["probe", "sec_h2", "sec_struct", "sec_mg", "sec_track", "sec_phot", "sec_perf"]),
+  cv:   new Set(["probe", "sec_cv"]),
+  nuc:  new Set(["probe", "sec_nucprof", "sec_nuc"]),
+  spec: new Set(["sec_spec"]),
+  all:  new Set(["probe", "sec_h2", "sec_struct", "sec_mg", "sec_cv", "sec_nucprof", "sec_spec", "sec_track", "sec_phot", "sec_nuc", "sec_perf"])
+};
+const ALL_TAB_CONTROLLED = [...TAB_SECTIONS.all];
+
+function cvClearGuide(k) {
+  const cv = $("pc" + k), guide = $("guide" + k);
+  if (cv) cv._profile = null;
+  if (guide) guide.hidden = true;
+}
+
+function applyTabVisibility() {
+  const allow = TAB_SECTIONS[ST.tab] || TAB_SECTIONS.dyn;
+  for (const id of ALL_TAB_CONTROLLED) {
+    const el = $(id);
+    if (el) el.classList.toggle("tabhid", !allow.has(id));
+  }
+  for (const btn of document.querySelectorAll("#viewTabs button[data-tab]")) {
+    btn.setAttribute("aria-selected", String(btn.dataset.tab === ST.tab));
+  }
+}
+
+function setTab(tab, redraw = true) {
+  if (!TAB_SECTIONS[tab]) return;
+  ST.tab = tab;
+  drawPerf.layout = ""; // ensure perf canvases resize if newly revealed
+  applyTabVisibility();
+  if (redraw) drawAll();
+}
+
+for (const btn of document.querySelectorAll("#viewTabs button[data-tab]")) {
+  btn.addEventListener("click", () => setTab(btn.dataset.tab, true));
+}
+
+function updateDomainChips(fr) {
+  if (!fr) return;
+  const f = fr.f, s = fr.s, n = fr.n;
+  // Convection & Turbulence tab summary chips
+  const cvEl = $("cvchips");
+  if (cvEl && f.cv_w) {
+    let nAct = 0, wMax = 0, ptMax = 0, fcMax = 0, dMax = 0, lConvMax = 0;
+    for (let j = 0; j < n; j++) {
+      const w = f.cv_w[j];
+      if (finite(w) && w > 1e-4) { nAct++; if (w > wMax) wMax = w; }
+      if (f.cv_PtP && finite(f.cv_PtP[j]) && f.cv_PtP[j] > ptMax) ptMax = f.cv_PtP[j];
+      if (f.cv_Fconv_Ftot && finite(f.cv_Fconv_Ftot[j]) && f.cv_Fconv_Ftot[j] > fcMax) fcMax = f.cv_Fconv_Ftot[j];
+      if (f.cv_Dmix && finite(f.cv_Dmix[j]) && f.cv_Dmix[j] > dMax) dMax = f.cv_Dmix[j];
+      if (f.L_conv && finite(f.L_conv[j]) && Math.abs(f.L_conv[j]) > lConvMax) lConvMax = Math.abs(f.L_conv[j]);
+    }
+    cvEl.innerHTML = costChips([
+      ["Active convective zones", nAct + " / " + n],
+      ["Peak turbulent speed w", fmt(wMax) + " km s⁻¹"],
+      ["Peak |L_conv|", fmt(lConvMax) + " L☉"],
+      ["Max F_conv / F_tot", fmt(fcMax)],
+      ["Max P_turb / P_gas", fmt(ptMax)],
+      ["Max D_mix", fmt(dMax) + " cm² s⁻¹"]
+    ]);
+  }
+  // Nuclear Processes tab summary chips
+  const nucEl = $("nucprofchips");
+  if (nucEl) {
+    let tPeak = 0, jPeak = 0;
+    if (f.logT) {
+      for (let j = 0; j < n; j++) if (finite(f.logT[j]) && 10 ** f.logT[j] > tPeak) { tPeak = 10 ** f.logT[j]; jPeak = j; }
+    }
+    const items = [
+      ["T_c", fmt(s.T_c) + " K"],
+      ["T_max", fmt(tPeak) + " K (z" + (jPeak + 1) + ")"],
+      ["L_nuc", finite(s.L_nuc) ? fmt(s.L_nuc) + " L☉" : "–"]
+    ];
+    if (f.logXH && finite(f.logXH[0])) items.push(["Central X(¹H)", fmt(10 ** f.logXH[0])]);
+    if (f.logXD && finite(f.logXD[0])) items.push(["Central X(D)", fmt(10 ** f.logXD[0])]);
+    if (f.logXHe4 && finite(f.logXHe4[0])) items.push(["Central X(⁴He)", fmt(10 ** f.logXHe4[0])]);
+    if (f.logXC && finite(f.logXC[0]) && f.logXC[0] > -25) items.push(["Central X(¹²C)", fmt(10 ** f.logXC[0])]);
+    if (f.logXO && finite(f.logXO[0]) && f.logXO[0] > -25) items.push(["Central X(¹⁶O)", fmt(10 ** f.logXO[0])]);
+    nucEl.innerHTML = costChips(items);
+  }
+}
+
+const SpecLive = (() => {
+  const C = 2.99792458e10, H = 6.62607015e-27, KB = 1.380649e-16, EV = 1.602176634e-12;
+  const ME = 9.1093837015e-28, MH = 1.6735575e-24, E_CHG = 4.80320471e-10;
+  const SIGMA_SB = 5.670374419e-5, SIGMA_T = 6.6524587321e-25;
+  const RSUN = 6.957e10, LSUN = 3.828e33, MPC_CM = 3.0856775814913673e24;
+  const BCOEF = Math.PI * E_CHG * E_CHG / (ME * C);
+  const ACOEF = 8 * Math.PI * Math.PI * E_CHG * E_CHG / (ME * C * C * C);
+  const XI = 2.0e5;
+  const CHI_H = 13.598434 * EV, CHI_HE1 = 24.587387 * EV, CHI_HE2 = 54.417763 * EV, CHI_HM = 0.7542 * EV;
+
+  // Flat Planck18 LambdaCDM luminosity distance D_L(z) [cm]
+  function lumDistCm(z) {
+    if (!(z > 0)) return 10 * 1e-5 * MPC_CM; // 10 pc absolute reference when z=0
+    const H0 = 67.4, Om = 0.315, Ol = 1 - Om, cKm = 299792.458;
+    const N = 120, dz = z / N;
+    let acc = 0;
+    for (let i = 0; i <= N; i++) {
+      const zp = i * dz, opz = 1 + zp;
+      const E = Math.sqrt(Om * opz * opz * opz + Ol);
+      const w = (i === 0 || i === N) ? 1 : (i % 2 === 1 ? 4 : 2);
+      acc += w / E;
+    }
+    const dc_Mpc = (cKm / H0) * (dz / 3) * acc;
+    return (1 + z) * dc_Mpc * MPC_CM;
+  }
+
+  function bnu(nu, T) {
+    if (!(T > 2.0 && nu > 0)) return 0;
+    const x = (H * nu) / (KB * T);
+    if (x > 700) return 0;
+    const em1 = x < 1e-5 ? x * (1 + 0.5 * x) : Math.expm1(x);
+    return (2 * H * nu * nu * nu) / (C * C * em1);
+  }
+
+  function sigmaVerner(E_eV, Eth, E0, s0Mb, ya, P, yw, y0, y1) {
+    if (E_eV < Eth) return 0;
+    const x = E_eV / E0 - y0, y = Math.hypot(x, y1);
+    return 1e-18 * s0Mb * ((x - 1) * (x - 1) + yw * yw) * Math.pow(y, 0.5 * P - 5.5) * Math.pow(1 + Math.sqrt(y / ya), -P);
+  }
+  const sigmaH1 = E => sigmaVerner(E, 13.598, 0.4298, 5.475e4, 32.88, 2.963, 0, 0, 0);
+  const sigmaHe1 = E => sigmaVerner(E, 24.587, 13.61, 949.2, 1.469, 3.188, 2.039, 0.4434, 2.136);
+  const sigmaHe2 = E => 0.25 * sigmaH1(0.25 * E);
+
+  // Exact John (1988) H- bound-free & Table 3a/b free-free (from ContinuumOpacity.jl)
+  const Cbf = [152.519, 49.534, -118.858, 92.536, -34.194, 4.982];
+  function sigmaHmBf(lam) {
+    if (lam >= 1.6419 || lam < 0.01) return 0;
+    if (lam < 0.125) return 3.99e-17 * Math.pow(lam / 0.125, 2.5);
+    const x = 1 / lam - 1 / 1.6419, sx = Math.sqrt(x);
+    let s = 0;
+    for (let n = 5; n >= 0; n--) s = Cbf[n] + s * sx;
+    return Math.max(0, 1e-18 * lam * lam * lam * x * sx * s);
+  }
+  const Aff1 = [0, 2483.346, -3449.889, 2200.040, -696.271, 88.283];
+  const Bff1 = [0, 285.827, -1158.382, 2427.719, -1841.400, 444.517];
+  const Cff1 = [0, -2054.291, 8746.523, -13651.105, 8624.970, -1863.864];
+  const Dff1 = [0, 2827.776, -11485.632, 16755.524, -10051.530, 2095.288];
+  const Eff1 = [0, -1341.537, 5303.609, -7510.494, 4400.067, -901.788];
+  const Fff1 = [0, 208.952, -812.939, 1132.738, -655.020, 132.985];
+  const Aff2 = [518.1021, 473.2636, -482.2089, 115.5291], Bff2 = [-734.8666, 1443.4137, -737.1616, 169.6374];
+  const Cff2 = [1021.1775, -1977.3395, 1096.8827, -245.649], Dff2 = [-479.0721, 922.3575, -521.1341, 114.243];
+  const Eff2 = [93.1373, -178.9275, 101.7963, -21.9972], Fff2 = [-6.4285, 12.3600, -7.0571, 1.5097];
+  function alphaHmFf(lam, T, nH0, ne) {
+    if (!(nH0 > 0 && ne > 0 && T > 150 && lam > 0.1823)) return 0;
+    const th = 5040 / Math.min(Math.max(T, 300), 30000), sth = Math.sqrt(th);
+    let s = 0, thp = th;
+    const l = Math.min(lam, 30.0), inv = 1 / l, inv2 = inv * inv;
+    if (lam > 0.3645) {
+      for (let n = 0; n < 6; n++) {
+        s += thp * (lam * lam * Aff1[n] + Bff1[n] + Cff1[n] * inv + Dff1[n] * inv2 + Eff1[n] * inv2 * inv + Fff1[n] * inv2 * inv2);
+        thp *= sth;
+      }
+    } else {
+      for (let n = 0; n < 4; n++) {
+        s += thp * (lam * lam * Aff2[n] + Bff2[n] + Cff2[n] * inv + Dff2[n] * inv2 + Eff2[n] * inv2 * inv + Fff2[n] * inv2 * inv2);
+        thp *= sth;
+      }
+    }
+    return Math.max(0, 1e-29 * s) * nH0 * ne * KB * T;
+  }
+
+  // Calibrated Borysow/HITRAN primordial H2 CIA [cm^-1] (k ~ 5e-45 .. 2e-44 cm^5)
+  function alphaCia(nu, T, nH2, nHe, nH0) {
+    if (!(nH2 > 0 && T > 15 && T < 8000)) return 0;
+    const wn = nu / C;
+    if (wn > 20500) return 0;
+    const t3 = Math.max(0.03, T / 1000);
+    const rot = 1.4e-44 * Math.sqrt(t3) * Math.pow(wn / 600, 2) / (1 + Math.pow(wn / (650 * Math.sqrt(t3)), 4.5));
+    const fund = 1.8e-44 * Math.pow(t3, 0.8) * Math.exp(-Math.pow((wn - 4250) / (620 * Math.sqrt(t3 + 0.15)), 2));
+    const over = 1.5e-45 * t3 * Math.exp(-Math.pow((wn - 8350) / (820 * Math.sqrt(t3 + 0.15)), 2));
+    const stim = -Math.expm1(-Math.min(700, (H * nu) / (KB * T)));
+    return (rot + fund + over) * stim * nH2 * (nH2 + 0.6 * nHe + 0.5 * nH0);
+  }
+
+  function sigmaRayH(lam_um) {
+    const lA = Math.max(950, lam_um * 1e4), inv2 = 1 / (lA * lA), inv4 = inv2 * inv2;
+    return Math.min(2e-23, 5.799e-13 * inv4 + 1.422e-6 * inv4 * inv2 + 2.784 * inv4 * inv4);
+  }
+  function sigmaRayH2(lam_um) {
+    const lnm = Math.max(95, lam_um * 1e3), l2 = 1 / (lnm * lnm);
+    return Math.min(2e-23, (87.79 + (1.323e6 + 2.245e10 * l2) * l2) * l2 * l2 * 1e-18);
+  }
+
+  function gauntFf(Z, T, nu) {
+    const u = (H * nu) / (KB * T), g2 = (Z * Z * CHI_H) / (KB * T);
+    return Math.min(4.5, Math.max(1.0, 1 + 0.1728 * Math.pow(u, 0.3333) * (1 + 2 / Math.max(u, 1e-4)) / Math.pow(1 + g2, 0.15)));
+  }
+
+  function hydOscF(nl, nu) {
+    const pairs = {
+      "1_2": 0.4164, "1_3": 0.07914, "1_4": 0.02901, "1_5": 0.01395, "1_6": 0.007804, "1_7": 0.004814,
+      "2_3": 0.6411, "2_4": 0.1194, "2_5": 0.04469, "2_6": 0.02210, "2_7": 0.01271, "2_8": 0.00804,
+      "3_4": 0.8427, "3_5": 0.1507, "3_6": 0.05587, "3_7": 0.02769, "3_8": 0.01604,
+      "4_5": 1.038, "4_6": 0.1794, "4_7": 0.06552, "4_8": 0.03231
+    };
+    if (pairs[nl + "_" + nu]) return pairs[nl + "_" + nu];
+    const x = 1 / (nl * nl) - 1 / (nu * nu);
+    const gbb = 1 - 0.1728 * (1 / (nl * nl) + 1 / (nu * nu)) / Math.pow(x, 0.333333);
+    return Math.max(1e-5, (32 / (3 * Math.PI * Math.sqrt(3))) * Math.max(0.7, gbb) / (Math.pow(nl, 5) * Math.pow(nu, 3) * x * x * x));
+  }
+
+  const NH_MAX = 8, H_F = [], H_A = [], H_NU = [];
+  for (let l = 1; l <= NH_MAX; l++) {
+    H_F[l] = []; H_A[l] = []; H_NU[l] = [];
+    for (let u = l + 1; u <= NH_MAX; u++) {
+      const nu = (CHI_H / H) * (1 / (l * l) - 1 / (u * u)), f = hydOscF(l, u);
+      H_F[l][u] = f; H_A[l][u] = ACOEF * nu * nu * ((l * l) / (u * u)) * f; H_NU[l][u] = nu;
+    }
+  }
+
+  function buildNuGrid(nBase = 148) {
+    const nus = [];
+    for (let i = 0; i < nBase; i++) nus.push(C / (1e-4 * Math.pow(10, 3.0 - (5.0 * i) / (nBase - 1))));
+    for (const e of [CHI_HM, CHI_H / 16, CHI_H / 9, CHI_H / 4, CHI_H, CHI_HE1, CHI_HE2]) {
+      const n0 = e / H; nus.push(n0 * 0.9985, n0 * 1.0015);
+    }
+    nus.sort((a, b) => a - b);
+    return Float64Array.from(nus);
+  }
+  const NU_GRID = buildNuGrid(148);
+  const LAM_LOG_UM = Float64Array.from(NU_GRID, nu => Math.log10((1e4 * C) / nu));
+
+  const LINE_DEFS = [
+    { name: "Hα", series: "Balmer", atom: "H", l: 2, u: 3 },
+    { name: "Hβ", series: "Balmer", atom: "H", l: 2, u: 4 },
+    { name: "Hγ", series: "Balmer", atom: "H", l: 2, u: 5 },
+    { name: "Hδ", series: "Balmer", atom: "H", l: 2, u: 6 },
+    { name: "Hε", series: "Balmer", atom: "H", l: 2, u: 7 },
+    { name: "Lyα", series: "Lyman", atom: "H", l: 1, u: 2 },
+    { name: "Lyβ", series: "Lyman", atom: "H", l: 1, u: 3 },
+    { name: "Lyγ", series: "Lyman", atom: "H", l: 1, u: 4 },
+    { name: "Paα", series: "Paschen", atom: "H", l: 3, u: 4 },
+    { name: "Paβ", series: "Paschen", atom: "H", l: 3, u: 5 },
+    { name: "Paγ", series: "Paschen", atom: "H", l: 3, u: 6 },
+    { name: "Brα", series: "Brackett", atom: "H", l: 4, u: 5 },
+    { name: "Brβ", series: "Brackett", atom: "H", l: 4, u: 6 },
+    { name: "Brγ", series: "Brackett", atom: "H", l: 4, u: 7 },
+    { name: "He II 1640", series: "He II", atom: "He2", l: 2, u: 3 },
+    { name: "He II 4686", series: "He II", atom: "He2", l: 3, u: 4 },
+    { name: "He II 304",  series: "He II", atom: "He2", l: 1, u: 2 },
+    { name: "He II 10124",series: "He II", atom: "He2", l: 4, u: 5 },
+    { name: "He I 584",   series: "He I", atom: "He1", l: 1, u: 2, lamA: 584.33,  f: 0.2762, A: 1.80e9,  gl: 1, gu: 3,  El_eV: 0.0,    Eu_eV: 21.218 },
+    { name: "He I 10830", series: "He I", atom: "He1", l: 2, u: 3, lamA: 10833.3, f: 0.5391, A: 1.022e7, gl: 3, gu: 9,  El_eV: 19.820, Eu_eV: 20.964 },
+    { name: "He I 5876",  series: "He I", atom: "He1", l: 2, u: 3, lamA: 5877.25, f: 0.6102, A: 7.07e7,  gl: 9, gu: 15, El_eV: 20.964, Eu_eV: 23.074 },
+    { name: "H₂ 1-0 S(1)", series: "H₂", atom: "H2", l: 0, u: 1, lam_um: 2.1218, A: 3.47e-7,  gl: 9,  gu: 21, Eu_K: 6951 },
+    { name: "H₂ 0-0 S(1)", series: "H₂", atom: "H2", l: 0, u: 0, lam_um: 17.035, A: 4.76e-11, gl: 9,  gu: 21, Eu_K: 1015 },
+    { name: "H₂ 0-0 S(2)", series: "H₂", atom: "H2", l: 0, u: 0, lam_um: 12.279, A: 2.76e-10, gl: 5,  gu: 9,  Eu_K: 1682 },
+    { name: "H₂ 0-0 S(3)", series: "H₂", atom: "H2", l: 0, u: 0, lam_um: 9.6649, A: 9.84e-10, gl: 21, gu: 33, Eu_K: 2504 },
+    { name: "HD 0-0 R(0)", series: "HD", atom: "HD", l: 0, u: 0, lam_um: 112.07, A: 5.44e-8,  gl: 1,  gu: 3,  Eu_K: 128.5 }
+  ].map(d => {
+    if (d.atom === "H" || d.atom === "He2") {
+      const Z = d.atom === "H" ? 1 : 2, nu0 = Z * Z * H_NU[d.l][d.u], lamA = (1e8 * C) / nu0;
+      return Object.assign({}, d, { Z, nu0, lamA, lam_um: lamA / 1e4, f: H_F[d.l][d.u], A: Math.pow(Z, 4) * H_A[d.l][d.u], gl: 2 * d.l * d.l, gu: 2 * d.u * d.u, mass: Z === 1 ? MH : 4 * MH });
+    } else if (d.atom === "He1") {
+      const nu0 = C / (1e-8 * d.lamA);
+      return Object.assign({}, d, { Z: 1, nu0, lam_um: d.lamA / 1e4, mass: 4 * MH });
+    }
+    const lamA = d.lam_um * 1e4, nu0 = C / (1e-4 * d.lam_um), f = (d.A * d.gu) / (ACOEF * nu0 * nu0 * d.gl);
+    return Object.assign({}, d, { Z: 0, nu0, lamA, f, mass: d.atom === "H2" ? 2 * MH : 3 * MH });
+  });
+
+  function betaSobolev(tau0) {
+    if (!(tau0 > 1e-5)) return 1.0 - 0.5 * Math.max(0, tau0);
+    return tau0 > 80 ? 1.0 / tau0 : -Math.expm1(-tau0) / tau0;
+  }
+
+  function solveLinear(A, b, N) {
+    for (let i = 0; i < N; i++) {
+      let piv = i, maxv = Math.abs(A[i * N + i]);
+      for (let r = i + 1; r < N; r++) { const v = Math.abs(A[r * N + i]); if (v > maxv) { maxv = v; piv = r; } }
+      if (maxv < 1e-90) return null;
+      if (piv !== i) {
+        for (let c = i; c < N; c++) { const tmp = A[i * N + c]; A[i * N + c] = A[piv * N + c]; A[piv * N + c] = tmp; }
+        const tb = b[i]; b[i] = b[piv]; b[piv] = tb;
+      }
+      const diag = A[i * N + i];
+      for (let r = i + 1; r < N; r++) {
+        const f = A[r * N + i] / diag;
+        if (f === 0) continue;
+        for (let c = i + 1; c < N; c++) A[r * N + c] -= f * A[i * N + c];
+        b[r] -= f * b[i];
+      }
+    }
+    const x = new Float64Array(N);
+    for (let i = N - 1; i >= 0; i--) {
+      let s = b[i];
+      for (let c = i + 1; c < N; c++) s -= A[i * N + c] * x[c];
+      x[i] = Math.max(0, s / A[i * N + i]);
+    }
+    return x;
+  }
+
+  function solveHydrogenicPops(Z, T, ne, n1, nplus, v_cms, r_cm, dvdr, dr_cm, taug, Teff, rph_cm, tau_es_out, fuvScale) {
+    const N = NH_MAX, pops = new Float64Array(N + 1);
+    pops[1] = Math.max(0, n1);
+    if (!(T >= 1200 && T <= 8e5 && (n1 > 0 || nplus > 0) && ne > 0)) return pops;
+    const Z2 = Z * Z, chi1 = Z2 * CHI_H, kT = KB * T;
+    const lam3 = Math.pow((H * H) / (2 * Math.PI * ME * kT), 1.5);
+    if (taug > 40) {
+      for (let n = 2; n <= N; n++) {
+        const ex = (chi1 / (n * n)) / kT;
+        pops[n] = ex < 300 ? n * n * ne * nplus * lam3 * Math.exp(ex) : 0;
+      }
+      return pops;
+    }
+    let W = 0.5;
+    if (rph_cm > 0 && r_cm > rph_cm) {
+      const s = rph_cm / r_cm;
+      W = Math.min(1.0, 0.5 * (1 - Math.sqrt(Math.max(0, 1 - s * s))) + 0.15 * tau_es_out * s * s);
+    } else if (!(rph_cm > 0)) W = 0;
+    const T_rad = taug > 1.0 ? T : Math.max(Teff, 54.5);
+    const vth = Math.sqrt((2 * KB * T) / (Z === 1 ? MH : 4 * MH) + XI * XI);
+    const Qgrad = Math.max(vth / Math.max(dr_cm, 1e6), 0.35 * (Math.abs(v_cms) / Math.max(r_cm, 1e6)) + 0.35 * Math.abs(dvdr));
+
+    function Jrad(nu) {
+      if (taug > 1.5) return bnu(nu, T);
+      if (W <= 0) return bnu(nu, 54.5);
+      let B = bnu(nu, T_rad);
+      const lam_A = (1e8 * C) / nu;
+      if (Z === 1 && fuvScale > 0 && T_rad > 4500 && T_rad < 25000 && lam_A > 912 && lam_A < 3646) {
+        const B_deep = bnu(nu, Math.min(28000, 1.34 * T_rad));
+        B += fuvScale * Math.max(0, B_deep - B);
+      }
+      return W * B;
+    }
+
+    const M = N - 1;
+    for (let pass = 0; pass < 3; pass++) {
+      const mat = new Float64Array(M * M), rhs = new Float64Array(M);
+      for (let n = 2; n <= N; n++) {
+        const idx = n - 2, gn = 2 * n * n, chin = chi1 / (n * n), nun = chin / H, xn = chin / kT;
+        const alpha_n = 2.065e-11 * (Z2 / Math.sqrt(T)) * (1 / n) * Math.log(1 + 1 / Math.max(0.05, xn) + 0.6 / (1 + xn));
+        let Gamma_n = 0;
+        if (W > 0 || taug > 1.5) {
+          const s0n = (7.906e-18 * n) / Z2, span = Math.min(1.0, (KB * Math.max(T_rad, T)) / chin);
+          for (const [du, wt] of [[0.2, 0.35], [0.9, 1.1], [2.5, 2.2]]) {
+            const nu_i = nun * (1 + du * span), sig = s0n * Math.pow(nun / nu_i, 3);
+            Gamma_n += ((4 * Math.PI * Jrad(nu_i) * sig) / (H * nu_i)) * (nun * wt * span);
+          }
+        }
+        const c_ion = 1.1e-5 * ne * (Math.sqrt(T) / (chin / EV)) * Math.exp(-Math.min(500, xn)) / (6.0 + xn);
+        const nstar_over_np = (gn / 2) * ne * lam3 * (xn < 300 ? Math.exp(xn) : 0);
+        rhs[idx] += nplus * (ne * alpha_n + c_ion * nstar_over_np);
+        mat[idx * M + idx] += Gamma_n + c_ion;
+        for (let l = 1; l < n; l++) {
+          const gl = 2 * l * l, nu0 = Z2 * H_NU[l][n], Aul = Z2 * Z2 * H_A[l][n], fl = H_F[l][n];
+          const kapSob = BCOEF * fl * Math.max(0, pops[l] - (gl / gn) * pops[n]) * (C / nu0) / Qgrad;
+          const beta = betaSobolev(kapSob);
+          const nph = ((C * C) / (2 * H * nu0 * nu0 * nu0)) * Jrad(nu0);
+          const R_ul = Aul * beta * (1 + nph), R_lu = Aul * beta * (gn / gl) * nph;
+          const dE = H * nu0, de_kT = dE / kT;
+          const C_ul = ne * (8.629e-6 / Math.sqrt(T)) * (Math.max(0.2, 2.5 * fl * ((13.6057 * Z2) / (dE / EV))) / gn) * gl;
+          const C_lu = de_kT < 300 ? C_ul * (gn / gl) * Math.exp(-de_kT) : 0;
+          mat[idx * M + idx] += R_ul + C_ul;
+          if (l === 1) rhs[idx] += pops[1] * (R_lu + C_lu);
+          else {
+            const lidx = l - 2;
+            mat[idx * M + lidx] -= (R_lu + C_lu);
+            mat[lidx * M + idx] -= (R_ul + C_ul);
+            mat[lidx * M + lidx] += (R_lu + C_lu);
+          }
+        }
+      }
+      const sol = solveLinear(mat, rhs, M);
+      if (!sol) break;
+      for (let n = 2; n <= N; n++) pops[n] = sol[n - 2];
+    }
+    return pops;
+  }
+
+  function fastVoigt(dnu, dopplerD, gammaL) {
+    if (!(dopplerD > 0)) return 0;
+    const u = Math.abs(dnu) / dopplerD, a = gammaL / dopplerD, u2 = u * u;
+    if (a < 1e-3) return u < 4.5 ? (0.5641895835477563 / dopplerD) * Math.exp(-u2) : (a / Math.PI) / (dopplerD * (u2 + 1.5));
+    const core = u < 5.5 ? Math.exp(-u2) : 0;
+    const wing = (a / Math.sqrt(Math.PI)) / (u2 + a * a + 1.5 * core);
+    return (0.5641895835477563 / (dopplerD * (1 + 0.85 * a))) * (core + wing * (1 + 0.85 * a));
+  }
+
+  function segStep(I, Sa, Sb, dtau) {
+    if (!(dtau > 1e-8)) return I + 0.5 * (Sa + Sb) * dtau - I * dtau;
+    if (dtau > 80) return Sb + (Sb - Sa) / dtau;
+    const ex = Math.exp(-dtau), om = -Math.expm1(-dtau);
+    return I * ex + Sa * ((om - dtau * ex) / dtau) + Sb * ((dtau - om) / dtau);
+  }
+
+  const CACHE = new Map();
+
+  function computeFrame(runName, fr, opts = {}) {
+    const fuvScale = opts.fuvScale !== undefined ? opts.fuvScale : 1.0;
+    const selectedLine = opts.selectedLine !== undefined ? opts.selectedLine : 0;
+    const cacheKey = `${runName}|${fr.s.step}|${fuvScale}`;
+    if (CACHE.has(cacheKey)) {
+      const cached = CACHE.get(cacheKey);
+      cached.ensureLineProfile(selectedLine);
+      return cached;
+    }
+    const f = fr.f, nz = fr.n;
+    if (!f.logr || !f.logrho || !f.logT) return null;
+
+    const tauFace = new Float64Array(nz + 1);
+    for (let j = nz - 1; j >= 0; j--) {
+      const ro = (f.logr_o ? Math.pow(10, f.logr_o[j]) : Math.pow(10, f.logr[j]) * 1.045) * RSUN;
+      const ri = j > 0 ? (f.logr_o ? Math.pow(10, f.logr_o[j - 1]) : Math.pow(10, f.logr[j - 1]) * 1.045) * RSUN : 0;
+      const rho = Math.pow(10, f.logrho[j]);
+      const kap = f.logkap ? Math.pow(10, f.logkap[j]) : 0.34 * (f.xHp ? f.xHp[j] : 0);
+      tauFace[j] = tauFace[j + 1] + Math.max(0, kap * rho * (ro - ri));
+    }
+    if (f.logtau && finite(f.logtau[0])) {
+      for (let j = 0; j < nz; j++) {
+        const tc = Math.pow(10, f.logtau[j]);
+        if (finite(tc) && tc >= 0) tauFace[j] = Math.max(tauFace[j + 1], tc);
+      }
+    }
+
+    let kph = -1;
+    for (let j = nz - 1; j >= 0; j--) { if (tauFace[j] >= 2 / 3) { kph = j; break; } }
+    let rph_cm = 0, Lrun_ph = 0;
+    const Lrun_edge = f.L ? Math.max(0, f.L[nz - 1]) * LSUN : 0;
+    if (kph >= 0) {
+      const ro = (f.logr_o ? Math.pow(10, f.logr_o[kph]) : Math.pow(10, f.logr[kph])) * RSUN;
+      const ri = kph > 0 ? (f.logr_o ? Math.pow(10, f.logr_o[kph - 1]) : Math.pow(10, f.logr[kph - 1])) * RSUN : 0;
+      const ta = tauFace[kph], tb = tauFace[kph + 1];
+      const w = ta > tb ? Math.min(1, Math.max(0, (ta - 2 / 3) / (ta - tb))) : 0.5;
+      rph_cm = (1 - w) * ri + w * ro;
+      Lrun_ph = f.L ? Math.max(0, f.L[Math.min(nz - 1, kph + 1)] || f.L[kph]) * LSUN : Lrun_edge;
+      if (!(Lrun_ph > 0)) Lrun_ph = f.L ? Math.max(0, f.L[kph]) * LSUN : 0;
+    }
+    const Teff = rph_cm > 0 && Lrun_ph > 0 ? Math.pow(Lrun_ph / (4 * Math.PI * rph_cm * rph_cm * SIGMA_SB), 0.25) : 0;
+
+    let kc = 0;
+    for (let j = nz - 1; j >= 0; j--) { if (tauFace[j] > 220) { kc = Math.min(j, Math.max(0, nz - 10)); break; } }
+    const pts = [];
+    let nrefined = 0;
+
+    function makeZonePt(j, r_cm, T_override = null, taug_override = null, isSub = false) {
+      const ro = (f.logr_o ? Math.pow(10, f.logr_o[j]) : Math.pow(10, f.logr[j]) * 1.045) * RSUN;
+      const ri = j > 0 ? (f.logr_o ? Math.pow(10, f.logr_o[j - 1]) : Math.pow(10, f.logr[j - 1]) * 1.045) * RSUN : 0;
+      const rho = Math.pow(10, f.logrho[j]);
+      const T = T_override !== null ? T_override : Math.pow(10, f.logT[j]);
+      const XH = f.logXH && finite(f.logXH[j]) ? Math.pow(10, f.logXH[j]) : 0.753;
+      const XD = f.logXD && finite(f.logXD[j]) ? Math.pow(10, f.logXD[j]) : 3.8e-5;
+      const XHe = f.logXHe4 && finite(f.logXHe4[j]) ? Math.pow(10, f.logXHe4[j]) : 0.247;
+      const nHtot = (rho * XH) / MH, nDtot = (rho * XD) / (2 * MH), nHetot = (rho * XHe) / (4 * MH);
+      let xHp = f.xHp ? Math.max(0, Math.min(1, f.xHp[j])) : 0;
+      let xH2 = f.xH2 ? Math.max(0, Math.min(0.5, f.xH2[j])) : 0;
+      let xHep = f.xHep && finite(f.xHep[j]) ? Math.max(0, Math.min(1, f.xHep[j])) : 0;
+      let xHepp = f.xHepp && finite(f.xHepp[j]) ? Math.max(0, Math.min(1, f.xHepp[j])) : 0;
+      let ne = f.logne && finite(f.logne[j]) ? Math.pow(10, f.logne[j]) : nHtot * xHp + nHetot * (xHep + 2 * xHepp);
+      let nHm = f.logxHm && finite(f.logxHm[j]) && f.logxHm[j] > -80 ? nHtot * Math.pow(10, f.logxHm[j]) : 0;
+      if (isSub) {
+        const kT = KB * T, lam3 = Math.pow((H * H) / (2 * Math.PI * ME * kT), 1.5);
+        const phiH = (2 / Math.max(nHtot * lam3, 1e-99)) * Math.exp(-Math.min(500, CHI_H / kT));
+        xHp = phiH > 1e8 ? 1.0 : 0.5 * (-phiH + Math.sqrt(phiH * phiH + 4 * phiH));
+        xH2 = T < 3800 ? xH2 : 0;
+        xHep = T > 9000 ? Math.min(1, Math.exp(-Math.min(500, CHI_HE1 / kT)) / Math.max(nHtot * lam3, 1e-30)) : 0;
+        xHepp = 0;
+        ne = Math.max(1e-8, nHtot * xHp + nHetot * xHep);
+        nHm = (nHtot * (1 - xHp)) * ne * (lam3 / 4) * Math.exp(Math.min(200, CHI_HM / kT));
+      }
+      const nHp = nHtot * xHp, nH2 = nHtot * xH2, nH0 = nHtot * Math.max(0, 1 - xHp - 2 * xH2);
+      const nHe1 = nHetot * xHep, nHe2 = nHetot * xHepp, nHe0 = nHetot * Math.max(0, 1 - xHep - xHepp);
+      const nHD = nDtot * (f.xHD && finite(f.xHD[j]) ? Math.max(0, f.xHD[j]) : (2 * xH2));
+      const v = (f.u ? f.u[j] : 0) * 1e5;
+      const rc = Math.pow(10, f.logr[j]) * RSUN;
+      const rcNext = j < nz - 1 ? Math.pow(10, f.logr[j + 1]) * RSUN : ro;
+      const vNext = j < nz - 1 && f.u ? f.u[j + 1] * 1e5 : v;
+      const dvdr = (vNext - v) / Math.max(1e6, rcNext - rc);
+      const taug = taug_override !== null ? taug_override : 0.5 * (tauFace[j] + tauFace[j + 1]);
+      return { r: r_cm, rho, T, v, dvdr, dr: Math.max(1e6, ro - ri), zone: j, taug, isSub,
+               nH0, nHp, nH2, nHm, ne, nHe0, nHe1, nHe2, nHD, jumpAfter: false };
+    }
+
+    for (let j = kc; j < nz; j++) {
+      const ro = (f.logr_o ? Math.pow(10, f.logr_o[j]) : Math.pow(10, f.logr[j]) * 1.045) * RSUN;
+      const ri = j > 0 ? (f.logr_o ? Math.pow(10, f.logr_o[j - 1]) : Math.pow(10, f.logr[j - 1]) * 1.045) * RSUN : 0;
+      const rc = Math.pow(10, f.logr[j]) * RSUN;
+      const dtau = tauFace[j] - tauFace[j + 1];
+      const Lj = f.L ? Math.max(0, f.L[j]) * LSUN : 0;
+      if (dtau > 2.5 && tauFace[j + 1] < 2.0 && tauFace[j] >= 2 / 3 && Lj >= 0.25 * Lrun_edge && Lrun_edge > 0) {
+        const tauTop = tauFace[j + 1], tauBot = Math.min(tauFace[j], 120);
+        const chiRho = dtau / Math.max(ro - ri, 1e6);
+        const Ftop = Lj / (4 * Math.PI * ro * ro), Tz = Math.pow(10, f.logT[j]);
+        const nSub = 14, subs = [];
+        for (let s = 0; s < nSub; s++) {
+          const d = 1e-3 * Math.pow(Math.max(2e-3, tauBot - tauTop) / 1e-3, s / (nSub - 1));
+          const tj = tauTop + d, rj = ro - d / chiRho;
+          if (rj <= ri) break;
+          const Tj = Math.min(Tz, Math.pow((0.75 * Ftop / SIGMA_SB) * (tj + 2 / 3), 0.25));
+          subs.push(makeZonePt(j, rj, Tj, tj, true));
+          nrefined++;
+        }
+        for (let s = subs.length - 1; s >= 0; s--) pts.push(subs[s]);
+      } else {
+        if (j > kc && pts.length > 0 && !pts[pts.length - 1].isSub) {
+          const prevT = Math.pow(10, f.logT[j - 1]), curT = Math.pow(10, f.logT[j]);
+          const prevR = Math.pow(10, f.logrho[j - 1]), curR = Math.pow(10, f.logrho[j]);
+          if (Math.max(curT / prevT, prevT / curT, curR / prevR, prevR / curR) > 3.0 && ri > pts[pts.length - 1].r) {
+            const eps = 0.01 * Math.min(ri - pts[pts.length - 1].r, Math.max(1e5, rc - ri));
+            const pL = makeZonePt(j - 1, ri - eps); pL.jumpAfter = true;
+            pts.push(pL, makeZonePt(j, ri + eps));
+          }
+        }
+        pts.push(makeZonePt(j, rc));
+      }
+    }
+
+    const np = pts.length;
+    if (np < 2) return null;
+    if (nrefined > 0) {
+      for (let k = np - 2; k >= 0; k--) {
+        if (pts[k].taug >= 2 / 3 && pts[k + 1].taug < 2 / 3) {
+          const w = (pts[k].taug - 2 / 3) / Math.max(1e-12, pts[k].taug - pts[k + 1].taug);
+          rph_cm = (1 - w) * pts[k].r + w * pts[k + 1].r;
+          break;
+        }
+      }
+    }
+
+    let tau_es = 0;
+    const popH = new Array(np), popHe2 = new Array(np);
+    for (let k = np - 1; k >= 0; k--) {
+      const p = pts[k];
+      popH[k] = solveHydrogenicPops(1, p.T, p.ne, p.nH0, p.nHp, p.v, p.r, p.dvdr, p.dr, p.taug, Teff, rph_cm, tau_es, fuvScale);
+      popHe2[k] = solveHydrogenicPops(2, p.T, p.ne, p.nHe1, p.nHe2, p.v, p.r, p.dvdr, p.dr, p.taug, Teff, rph_cm, tau_es, fuvScale);
+      if (k > 0) tau_es += 0.5 * (p.ne + pts[k - 1].ne) * SIGMA_T * (p.r - pts[k - 1].r);
+    }
+
+    const rays = [];
+    const hasCore = kc > 0, nCore = hasCore ? 6 : 1;
+    for (let c = 0; c < nCore; c++) rays.push({ p: hasCore ? pts[0].r * Math.sin((0.5 * Math.PI * c) / nCore) : 0, core: hasCore, kmin: 0 });
+    const stride = Math.max(1, Math.floor(np / 52));
+    for (let k = 0; k < np; k += stride) rays.push({ p: pts[k].r, core: false, kmin: k });
+    if (rays[rays.length - 1].kmin !== np - 1) rays.push({ p: pts[np - 1].r, core: false, kmin: np - 1 });
+    for (const ray of rays) {
+      const z = new Float64Array(np - ray.kmin);
+      for (let k = ray.kmin; k < np; k++) z[k - ray.kmin] = Math.sqrt(Math.max(0, pts[k].r * pts[k].r - ray.p * ray.p));
+      ray.z = z;
+    }
+
+    const PROC_NAMES = [
+      ["CIA H₂", "--c3"], ["H⁻ bound–free", "--run-a"], ["H⁻ free–free", "--run-b"],
+      ["H I Lyman bf", "--c6"], ["H I Balmer bf", "--c5"], ["H I n≥3 bf", "--c4"],
+      ["He I/II bf", "--c8"], ["H⁺/He free–free", "--c7"], ["Rayleigh H/H₂", "--muted"], ["Thomson e⁻", "--fg"]
+    ];
+    const pBuf = new Float64Array(10);
+
+    function continuumCoeffs(k, nu, recordParts) {
+      const p = pts[k], T = p.T, kT = KB * T, hnu = H * nu, E_eV = hnu / EV;
+      const lam_um = (1e4 * C) / nu;
+      const x = hnu / kT, stim = x > 700 ? 1.0 : (x < 1e-5 ? x : -Math.expm1(-x));
+      const B = bnu(nu, T), c2 = (2 * H * nu * nu * nu) / (C * C);
+      const lam3 = Math.pow((H * H) / (2 * Math.PI * ME * kT), 1.5);
+
+      const k_cia = alphaCia(nu, T, p.nH2, p.nHe0, p.nH0);
+      const k_hmff = alphaHmFf(lam_um, T, p.nH0, p.ne);
+      let k_hmbf = 0, em = (k_cia + k_hmff) * B;
+      if (hnu > CHI_HM && (p.nHm > 0 || (p.nH0 > 0 && p.ne > 0))) {
+        const sig = sigmaHmBf(lam_um);
+        k_hmbf = p.nHm * sig * stim;
+        const ex = (hnu - CHI_HM) / kT;
+        if (ex < 300) em += (p.nH0 * p.ne * lam3 * 0.25) * sig * c2 * Math.exp(-ex);
+      }
+
+      let k_h1 = 0, k_h2 = 0, k_h3 = 0;
+      const nH = popH[k];
+      for (let n = 1; n <= NH_MAX; n++) {
+        const chin = CHI_H / (n * n);
+        if (hnu < chin) continue;
+        const sig = n === 1 ? sigmaH1(E_eV) : 7.906e-18 * n * Math.pow(chin / hnu, 3);
+        const ex = (hnu - chin) / kT;
+        const nst_exp = ex < 300 ? n * n * p.ne * p.nHp * lam3 * Math.exp(-ex) : 0;
+        const kn = Math.max(0, sig * (nH[n] - nst_exp));
+        em += sig * nst_exp * c2;
+        if (n === 1) k_h1 += kn; else if (n === 2) k_h2 += kn; else k_h3 += kn;
+      }
+
+      let k_he = 0;
+      if (hnu >= CHI_HE1 && (p.nHe0 > 0 || p.nHe1 > 0)) {
+        const sig = sigmaHe1(E_eV), ex = (hnu - CHI_HE1) / kT;
+        const nst_exp = ex < 300 ? 0.25 * p.ne * p.nHe1 * lam3 * Math.exp(-ex) : 0;
+        k_he += Math.max(0, sig * (p.nHe0 - nst_exp));
+        em += sig * nst_exp * c2;
+      }
+      const nHe2p = popHe2[k];
+      for (let n = 1; n <= 4; n++) {
+        const chin = CHI_HE2 / (n * n);
+        if (hnu < chin) continue;
+        const sig = n === 1 ? sigmaHe2(E_eV) : (7.906e-18 / 4) * n * Math.pow(chin / hnu, 3);
+        const ex = (hnu - chin) / kT;
+        const nst_exp = ex < 300 ? n * n * p.ne * p.nHe2 * lam3 * Math.exp(-ex) : 0;
+        k_he += Math.max(0, sig * (nHe2p[n] - nst_exp));
+        em += sig * nst_exp * c2;
+      }
+
+      const k_ff = (3.692e8 * p.ne / (Math.sqrt(Math.max(T, 10)) * nu * nu * nu)) * stim *
+        ((p.nHp + p.nHe1) * gauntFf(1, T, nu) + 4 * p.nHe2 * gauntFf(2, T, nu));
+      em += k_ff * B;
+
+      const s_ray = p.nH0 * sigmaRayH(lam_um) + p.nH2 * sigmaRayH2(lam_um);
+      const s_th = p.ne * SIGMA_T;
+
+      if (recordParts) {
+        pBuf[0] = k_cia; pBuf[1] = k_hmbf; pBuf[2] = k_hmff;
+        pBuf[3] = k_h1;  pBuf[4] = k_h2;   pBuf[5] = k_h3;
+        pBuf[6] = k_he;  pBuf[7] = k_ff;   pBuf[8] = s_ray; pBuf[9] = s_th;
+      }
+      const kap = Math.max(1e-99, k_cia + k_hmbf + k_hmff + k_h1 + k_h2 + k_h3 + k_he + k_ff);
+      return { kap, sig: s_ray + s_th, Sth: em / kap };
+    }
+
+    const nNu = NU_GRID.length;
+    const Le = new Float64Array(nNu), Lp = new Float64Array(nNu), rTau23 = new Float64Array(nNu);
+    const tauByProc23 = Array.from({ length: 10 }, () => new Float64Array(nNu));
+    const tauByProcPh = Array.from({ length: 10 }, () => new Float64Array(nNu));
+    const Jcont = Array.from({ length: np }, () => new Float64Array(nNu));
+
+    const kapArr = new Float64Array(np), sigArr = new Float64Array(np), SthArr = new Float64Array(np);
+    const chiArr = new Float64Array(np), SArr = new Float64Array(np), tnu = new Float64Array(np);
+    const procAtPt = Array.from({ length: 10 }, () => new Float64Array(np));
+    const Io = new Float64Array(rays.length), Ip = new Float64Array(rays.length), Im = new Float64Array(rays.length);
+
+    let kphPt = -1;
+    if (rph_cm > pts[0].r && rph_cm < pts[np - 1].r) {
+      for (let k = 0; k < np - 1; k++) { if (pts[k].r <= rph_cm && rph_cm <= pts[k + 1].r) { kphPt = k; break; } }
+    }
+
+    for (let i = 0; i < nNu; i++) {
+      const nu = NU_GRID[i];
+      for (let k = 0; k < np; k++) {
+        const c = continuumCoeffs(k, nu, true);
+        kapArr[k] = c.kap; sigArr[k] = c.sig; SthArr[k] = c.Sth; chiArr[k] = c.kap + c.sig;
+        for (let q = 0; q < 10; q++) procAtPt[q][k] = pBuf[q];
+      }
+      tnu[np - 1] = 0;
+      let ts = 0;
+      for (let k = np - 2; k >= 0; k--) {
+        const dr = pts[k + 1].r - pts[k].r;
+        tnu[k] = tnu[k + 1] + (pts[k].jumpAfter ? Math.min(chiArr[k], chiArr[k + 1]) : 0.5 * (chiArr[k] + chiArr[k + 1])) * dr;
+        ts += 0.5 * (sigArr[k] + sigArr[k + 1]) * dr;
+      }
+      let k23 = -1;
+      for (let k = np - 2; k >= 0; k--) { if (tnu[k] >= 2 / 3) { k23 = k; break; } }
+      if (k23 >= 0) {
+        const w = (tnu[k23] - 2 / 3) / Math.max(1e-30, tnu[k23] - tnu[k23 + 1]);
+        rTau23[i] = Math.exp((1 - w) * Math.log(pts[k23].r) + w * Math.log(pts[k23 + 1].r)) / RSUN;
+        for (let q = 0; q < 10; q++) {
+          let acc = 0;
+          for (let k = np - 2; k > k23; k--) acc += (pts[k].jumpAfter ? Math.min(procAtPt[q][k], procAtPt[q][k + 1]) : 0.5 * (procAtPt[q][k] + procAtPt[q][k + 1])) * (pts[k + 1].r - pts[k].r);
+          const dLast = (pts[k23].jumpAfter ? Math.min(procAtPt[q][k23], procAtPt[q][k23 + 1]) : 0.5 * (procAtPt[q][k23] + procAtPt[q][k23 + 1])) * (pts[k23 + 1].r - pts[k23].r);
+          tauByProc23[q][i] = acc + (1 - w) * dLast;
+        }
+      } else {
+        rTau23[i] = NaN;
+        for (let q = 0; q < 10; q++) tauByProc23[q][i] = 0;
+      }
+      if (kphPt >= 0) {
+        const w = (rph_cm - pts[kphPt].r) / Math.max(1e-30, pts[kphPt + 1].r - pts[kphPt].r);
+        for (let q = 0; q < 10; q++) {
+          let acc = 0;
+          for (let k = np - 2; k > kphPt; k--) acc += (pts[k].jumpAfter ? Math.min(procAtPt[q][k], procAtPt[q][k + 1]) : 0.5 * (procAtPt[q][k] + procAtPt[q][k + 1])) * (pts[k + 1].r - pts[k].r);
+          const dLast = (pts[kphPt].jumpAfter ? Math.min(procAtPt[q][kphPt], procAtPt[q][kphPt + 1]) : 0.5 * (procAtPt[q][kphPt] + procAtPt[q][kphPt + 1])) * (pts[kphPt + 1].r - pts[kphPt].r);
+          tauByProcPh[q][i] = acc + (1 - w) * dLast;
+        }
+      } else {
+        for (let q = 0; q < 10; q++) tauByProcPh[q][i] = NaN;
+      }
+
+      for (let k = 0; k < np; k++) {
+        let J0 = SthArr[k];
+        if (tnu[k] < 1.0 && k23 >= 0) {
+          const rSrc = pts[k23].r, s = Math.min(1, rSrc / pts[k].r);
+          J0 = 0.5 * (1 - Math.sqrt(Math.max(0, 1 - s * s))) * SthArr[k23] * (1 + 0.3 * tnu[k]);
+        }
+        Jcont[k][i] = J0;
+        SArr[k] = (kapArr[k] * SthArr[k] + sigArr[k] * J0) / chiArr[k];
+      }
+
+      const nPass = ts > 0.05 ? 2 : 1;
+      for (let pass = 0; pass < nPass; pass++) {
+        for (let jr = 0; jr < rays.length; jr++) {
+          const ray = rays[jr], kmin = ray.kmin, z = ray.z;
+          let I = ray.core ? SArr[0] : 0;
+          Ip[jr] = 0; Im[jr] = 0;
+          if (!ray.core) {
+            for (let k = np - 1; k > kmin; k--) {
+              const Ia = I, dz = z[k - kmin] - z[k - 1 - kmin];
+              I = segStep(I, SArr[k], SArr[k - 1], (pts[k - 1].jumpAfter ? Math.min(chiArr[k], chiArr[k - 1]) : 0.5 * (chiArr[k] + chiArr[k - 1])) * dz);
+              if (kphPt === k - 1 && ray.p < rph_cm) {
+                const w = (pts[k].r - rph_cm) / Math.max(1e-30, pts[k].r - pts[k - 1].r);
+                Im[jr] = (1 - w) * Ia + w * I;
+              }
+            }
+          } else if (kphPt >= 0 && ray.p < rph_cm) {
+            let Iin = 0;
+            for (let k = np - 1; k > kphPt; k--) {
+              const Ia = Iin, dz = z[k] - z[k - 1];
+              Iin = segStep(Iin, SArr[k], SArr[k - 1], (pts[k - 1].jumpAfter ? Math.min(chiArr[k], chiArr[k - 1]) : 0.5 * (chiArr[k] + chiArr[k - 1])) * dz);
+              if (k - 1 === kphPt) {
+                const w = (pts[k].r - rph_cm) / Math.max(1e-30, pts[k].r - pts[k - 1].r);
+                Im[jr] = (1 - w) * Ia + w * Iin;
+              }
+            }
+          }
+          for (let k = kmin; k < np - 1; k++) {
+            const Ia = I, dz = z[k + 1 - kmin] - z[k - kmin];
+            I = segStep(I, SArr[k], SArr[k + 1], (pts[k].jumpAfter ? Math.min(chiArr[k], chiArr[k + 1]) : 0.5 * (chiArr[k] + chiArr[k + 1])) * dz);
+            if (kphPt === k && ray.p < rph_cm) {
+              const w = (rph_cm - pts[k].r) / Math.max(1e-30, pts[k + 1].r - pts[k].r);
+              Ip[jr] = (1 - w) * Ia + w * I;
+            }
+          }
+          Io[jr] = I;
+        }
+        if (pass + 1 < nPass) {
+          let Lsum = 0;
+          for (let j = 0; j < rays.length - 1; j++) Lsum += 0.5 * (Io[j] * rays[j].p + Io[j + 1] * rays[j + 1].p) * (rays[j + 1].p - rays[j].p);
+          const LedgeTmp = 8 * Math.PI * Math.PI * Lsum;
+          for (let k = 0; k < np; k++) {
+            if (tnu[k] < 5.0) {
+              const Hflux = LedgeTmp / (16 * Math.PI * Math.PI * pts[k].r * pts[k].r);
+              Jcont[k][i] = Math.max(Jcont[k][i], Hflux * (2 + 3 * tnu[k]));
+              SArr[k] = (kapArr[k] * SthArr[k] + sigArr[k] * Jcont[k][i]) / chiArr[k];
+            }
+          }
+        }
+      }
+      let Lsum = 0;
+      for (let j = 0; j < rays.length - 1; j++) Lsum += 0.5 * (Io[j] * rays[j].p + Io[j + 1] * rays[j + 1].p) * (rays[j + 1].p - rays[j].p);
+      Le[i] = 8 * Math.PI * Math.PI * Lsum;
+
+      if (kphPt >= 0) {
+        let Lq = 0, pl = 0, fl = 0;
+        for (let j = 0; j < rays.length; j++) {
+          if (rays[j].p >= rph_cm) break;
+          const fj = (Ip[j] - Im[j]) * rays[j].p;
+          if (j > 0) Lq += 0.5 * (fl + fj) * (rays[j].p - pl);
+          pl = rays[j].p; fl = fj;
+        }
+        Lq += 0.5 * fl * Math.max(0, rph_cm - pl);
+        Lp[i] = 8 * Math.PI * Math.PI * Lq;
+      } else Lp[i] = NaN;
+    }
+
+    let Lc_edge = 0, Lc_ph = 0;
+    for (let i = 0; i < nNu - 1; i++) {
+      const dnu = NU_GRID[i + 1] - NU_GRID[i];
+      Lc_edge += 0.5 * (Le[i] + Le[i + 1]) * dnu;
+      if (finite(Lp[i]) && finite(Lp[i + 1])) Lc_ph += 0.5 * (Lp[i] + Lp[i + 1]) * dnu;
+    }
+    Lc_edge /= LSUN;
+    Lc_ph = kphPt >= 0 ? Lc_ph / LSUN : NaN;
+    const nuLe_Lsun = Float64Array.from(Le, (v, i) => (NU_GRID[i] * v) / LSUN);
+    const nuLp_Lsun = Float64Array.from(Lp, (v, i) => finite(v) ? (NU_GRID[i] * v) / LSUN : NaN);
+
+    const NV = 101, VMAX = 600.0;
+    const vGrid = Float64Array.from({ length: NV }, (_, i) => -VMAX + (2 * VMAX * i) / (NV - 1));
+    const VCOARSE = Float64Array.of(-400, -180, -80, -25, 0, 25, 80, 130, 220, 400);
+    const rRsun = Float64Array.from(pts, p => p.r / RSUN);
+    const lRaysFull = rays.filter((_, idx) => idx < nCore || idx % 2 === 0 || idx === rays.length - 1);
+    const lRaysFast = rays.filter((_, idx) => idx === 0 || idx % 5 === 0 || idx === rays.length - 1);
+
+    function prepareLineCoeffs(il) {
+      const ln = LINE_DEFS[il], nu0 = ln.nu0;
+      let ic = 0;
+      while (ic < nNu - 2 && NU_GRID[ic + 1] < nu0) ic++;
+      const wc = Math.min(1, Math.max(0, (nu0 - NU_GRID[ic]) / Math.max(1, NU_GRID[ic + 1] - NU_GRID[ic])));
+      const chiC = new Float64Array(np), etaC = new Float64Array(np), Sc = new Float64Array(np);
+      const Kpt = new Float64Array(np), Ept = new Float64Array(np), Dpt = new Float64Array(np), Gpt = new Float64Array(np);
+      const tnu0 = new Float64Array(np);
+      let anyLine = false;
+      for (let k = 0; k < np; k++) {
+        const p = pts[k], c = continuumCoeffs(k, nu0, false);
+        const Jc = (1 - wc) * Jcont[k][ic] + wc * Jcont[k][ic + 1];
+        chiC[k] = c.kap + c.sig; etaC[k] = c.kap * c.Sth + c.sig * Jc; Sc[k] = etaC[k] / chiC[k];
+        let nl = 0, nu_pop = 0;
+        if (ln.atom === "H" || ln.atom === "He2") {
+          const pops = ln.atom === "H" ? popH[k] : popHe2[k];
+          nl = pops[ln.l]; nu_pop = pops[ln.u];
+        } else if (ln.atom === "He1") {
+          if (p.T > 2500 && (p.nHe0 > 0 || p.nHe1 > 0)) {
+            const kT = KB * p.T, lam3 = Math.pow((H * H) / (2 * Math.PI * ME * kT), 1.5);
+            if (ln.El_eV === 0) nl = p.nHe0;
+            else {
+              const b1 = p.nHe0 * (ln.gl / 1) * Math.exp(-Math.min(300, (ln.El_eV * EV) / kT));
+              const s1 = p.ne * p.nHe1 * (ln.gl / 4) * lam3 * Math.exp(Math.min(200, (CHI_HE1 - ln.El_eV * EV) / kT));
+              nl = p.taug > 10 ? s1 : Math.max(b1 * 0.1, s1);
+            }
+            const sU = p.ne * p.nHe1 * (ln.gu / 4) * lam3 * Math.exp(Math.min(200, (CHI_HE1 - ln.Eu_eV * EV) / kT));
+            const bU = nl * (ln.gu / ln.gl) * Math.exp(-Math.min(300, (H * nu0) / kT));
+            nu_pop = p.taug > 10 ? bU : Math.max(sU, 1e-4 * bU);
+          }
+        } else {
+          const nMol = ln.atom === "H2" ? p.nH2 : p.nHD;
+          if (nMol > 0 && p.T > 20 && p.T < 6000) {
+            const Zrot = Math.max(1, p.T / (ln.atom === "H2" ? 85.4 : 64.3));
+            const ncrit = ln.atom === "H2" ? 1e4 / Math.sqrt(Math.max(0.1, p.T / 500)) : 3e4;
+            const lteFactor = (p.nH0 + p.nH2) / ((p.nH0 + p.nH2) + ncrit);
+            nu_pop = nMol * (ln.gu / Zrot) * Math.exp(-Math.min(300, ln.Eu_K / p.T)) * lteFactor;
+            const El_K = Math.max(0, ln.Eu_K - (H * nu0) / KB);
+            nl = nMol * (ln.gl / Zrot) * Math.exp(-Math.min(300, El_K / p.T));
+          }
+        }
+        const Kval = Math.max(0, BCOEF * ln.f * (nl - (ln.gl / ln.gu) * nu_pop));
+        const Eval = (H * nu0 / (4 * Math.PI)) * nu_pop * ln.A;
+        Kpt[k] = Kval; Ept[k] = Eval;
+        if (Kval > 0 || Eval > 0) anyLine = true;
+        Dpt[k] = (nu0 / C) * Math.sqrt((2 * KB * p.T) / ln.mass + XI * XI);
+        const gammaRad = ln.A / (4 * Math.PI);
+        const gammaStark = ln.Z > 0 && p.ne > 0 ? 1.8e-5 * Math.pow(p.ne, 0.6667) * Math.max(1, ln.u * ln.u - ln.l * ln.l) / ln.Z : 0;
+        Gpt[k] = gammaRad + gammaStark;
+      }
+      for (let k = np - 2; k >= 0; k--) {
+        tnu0[k] = tnu0[k + 1] + (pts[k].jumpAfter ? Math.min(chiC[k], chiC[k + 1]) : 0.5 * (chiC[k] + chiC[k + 1])) * (pts[k + 1].r - pts[k].r);
+      }
+      return { ln, nu0, chiC, etaC, Sc, Kpt, Ept, Dpt, Gpt, tnu0, anyLine };
+    }
+
+    function evalProfileOnGrid(prep, vArr, raySet) {
+      const { nu0, chiC, etaC, Sc, Kpt, Ept, Dpt, Gpt, anyLine } = prep;
+      let LcSum = 0, prevIc = 0;
+      for (let jr = 0; jr < raySet.length; jr++) {
+        const ray = raySet[jr], kmin = ray.kmin, z = ray.z;
+        let I = ray.core ? Sc[0] : 0;
+        if (!ray.core) {
+          for (let k = np - 1; k > kmin; k--) I = segStep(I, Sc[k], Sc[k - 1], (pts[k - 1].jumpAfter ? Math.min(chiC[k], chiC[k - 1]) : 0.5 * (chiC[k] + chiC[k - 1])) * (z[k - kmin] - z[k - 1 - kmin]));
+        }
+        for (let k = kmin; k < np - 1; k++) I = segStep(I, Sc[k], Sc[k + 1], (pts[k].jumpAfter ? Math.min(chiC[k], chiC[k + 1]) : 0.5 * (chiC[k] + chiC[k + 1])) * (z[k + 1 - kmin] - z[k - kmin]));
+        if (jr > 0) LcSum += 0.5 * (prevIc * raySet[jr - 1].p + I * ray.p) * (ray.p - raySet[jr - 1].p);
+        prevIc = I;
+      }
+      const Lc_cgs = 8 * Math.PI * Math.PI * LcSum;
+      const nv = vArr.length, prof = new Float64Array(nv), LnuProf = new Float64Array(nv);
+      if (!anyLine) { prof.fill(1.0); LnuProf.fill(Lc_cgs); return { Lc_cgs, prof, LnuProf }; }
+
+      for (let iv = 0; iv < nv; iv++) {
+        const vObsCms = vArr[iv] * 1e5, nuObs = nu0 * (1 - vObsCms / C);
+        let Lsum = 0, prevI = 0;
+        for (let jr = 0; jr < raySet.length; jr++) {
+          const ray = raySet[jr], kmin = ray.kmin, z = ray.z;
+          let I = ray.core ? Sc[0] : 0;
+          if (!ray.core) {
+            for (let k = np - 1; k > kmin; k--) {
+              const dz = z[k - kmin] - z[k - 1 - kmin];
+              if (dz <= 0) continue;
+              const jmp = pts[k - 1].jumpAfter;
+              if (Kpt[k] === 0 && Ept[k] === 0 && Kpt[k - 1] === 0 && Ept[k - 1] === 0) {
+                I = segStep(I, Sc[k], Sc[k - 1], (jmp ? Math.min(chiC[k], chiC[k - 1]) : 0.5 * (chiC[k] + chiC[k - 1])) * dz);
+                continue;
+              }
+              const vza = (pts[k].v * (-z[k - kmin])) / pts[k].r, vzb = (pts[k - 1].v * (-z[k - 1 - kmin])) / pts[k - 1].r;
+              const vDmin = (C / nu0) * Math.min(Dpt[k], Dpt[k - 1]);
+              const nearRes = vObsCms >= Math.min(vza, vzb) - 5 * vDmin && vObsCms <= Math.max(vza, vzb) + 5 * vDmin;
+              const nSub = nearRes ? Math.min(12, Math.max(1, Math.ceil(Math.abs(vzb - vza) / Math.max(1.5e5, 0.55 * vDmin)))) : 1;
+              let phP = fastVoigt(nuObs * (1 - vza / C) - nu0, Dpt[k], Gpt[k]);
+              let chiP = chiC[k] + Kpt[k] * phP;
+              let SP = (Kpt[k] * phP > 1e-12 * chiC[k] || Ept[k] * phP > 1e-12 * etaC[k]) ? (etaC[k] + Ept[k] * phP) / chiP : Sc[k];
+              for (let s = 1; s <= nSub; s++) {
+                const w = s / nSub, vz = (1 - w) * vza + w * vzb;
+                const phA = fastVoigt(nuObs * (1 - vz / C) - nu0, Dpt[k], Gpt[k]), phB = fastVoigt(nuObs * (1 - vz / C) - nu0, Dpt[k - 1], Gpt[k - 1]);
+                const lChiA = Kpt[k] * phA, lEtaA = Ept[k] * phA, lChiB = Kpt[k - 1] * phB, lEtaB = Ept[k - 1] * phB;
+                const chiA = chiC[k] + lChiA, chiB = chiC[k - 1] + lChiB;
+                const SA = (lChiA > 1e-12 * chiC[k] || lEtaA > 1e-12 * etaC[k]) ? (etaC[k] + lEtaA) / chiA : Sc[k];
+                const SB = (lChiB > 1e-12 * chiC[k - 1] || lEtaB > 1e-12 * etaC[k - 1]) ? (etaC[k - 1] + lEtaB) / chiB : Sc[k - 1];
+                const chiN = (1 - w) * chiA + w * chiB, SN = (1 - w) * SA + w * SB;
+                I = segStep(I, SP, SN, (jmp ? Math.min(chiP, chiN) : 0.5 * (chiP + chiN)) * (dz / nSub));
+                chiP = chiN; SP = SN;
+              }
+            }
+          }
+          for (let k = kmin; k < np - 1; k++) {
+            const dz = z[k + 1 - kmin] - z[k - kmin];
+            if (dz <= 0) continue;
+            const jmp = pts[k].jumpAfter;
+            if (Kpt[k] === 0 && Ept[k] === 0 && Kpt[k + 1] === 0 && Ept[k + 1] === 0) {
+              I = segStep(I, Sc[k], Sc[k + 1], (jmp ? Math.min(chiC[k], chiC[k + 1]) : 0.5 * (chiC[k] + chiC[k + 1])) * dz);
+              continue;
+            }
+            const vza = (pts[k].v * z[k - kmin]) / pts[k].r, vzb = (pts[k + 1].v * z[k + 1 - kmin]) / pts[k + 1].r;
+            const vDmin = (C / nu0) * Math.min(Dpt[k], Dpt[k + 1]);
+            const nearRes = vObsCms >= Math.min(vza, vzb) - 5 * vDmin && vObsCms <= Math.max(vza, vzb) + 5 * vDmin;
+            const nSub = nearRes ? Math.min(12, Math.max(1, Math.ceil(Math.abs(vzb - vza) / Math.max(1.5e5, 0.55 * vDmin)))) : 1;
+            let phP = fastVoigt(nuObs * (1 - vza / C) - nu0, Dpt[k], Gpt[k]);
+            let chiP = chiC[k] + Kpt[k] * phP;
+            let SP = (Kpt[k] * phP > 1e-12 * chiC[k] || Ept[k] * phP > 1e-12 * etaC[k]) ? (etaC[k] + Ept[k] * phP) / chiP : Sc[k];
+            for (let s = 1; s <= nSub; s++) {
+              const w = s / nSub, vz = (1 - w) * vza + w * vzb;
+              const phA = fastVoigt(nuObs * (1 - vz / C) - nu0, Dpt[k], Gpt[k]), phB = fastVoigt(nuObs * (1 - vz / C) - nu0, Dpt[k + 1], Gpt[k + 1]);
+              const lChiA = Kpt[k] * phA, lEtaA = Ept[k] * phA, lChiB = Kpt[k + 1] * phB, lEtaB = Ept[k + 1] * phB;
+              const chiA = chiC[k] + lChiA, chiB = chiC[k + 1] + lChiB;
+              const SA = (lChiA > 1e-12 * chiC[k] || lEtaA > 1e-12 * etaC[k]) ? (etaC[k] + lEtaA) / chiA : Sc[k];
+              const SB = (lChiB > 1e-12 * chiC[k + 1] || lEtaB > 1e-12 * etaC[k + 1]) ? (etaC[k + 1] + lEtaB) / chiB : Sc[k + 1];
+              const chiN = (1 - w) * chiA + w * chiB, SN = (1 - w) * SA + w * SB;
+              I = segStep(I, SP, SN, (jmp ? Math.min(chiP, chiN) : 0.5 * (chiP + chiN)) * (dz / nSub));
+              chiP = chiN; SP = SN;
+            }
+          }
+          if (jr > 0) Lsum += 0.5 * (prevI * raySet[jr - 1].p + I * ray.p) * (ray.p - raySet[jr - 1].p);
+          prevI = I;
+        }
+        const Lval = 8 * Math.PI * Math.PI * Lsum;
+        LnuProf[iv] = Lval;
+        prof[iv] = Lc_cgs > 1e-35 ? Lval / Lc_cgs : 1.0;
+      }
+      return { Lc_cgs, prof, LnuProf };
+    }
+
+    const lineResults = [];
+    for (let il = 0; il < LINE_DEFS.length; il++) {
+      const prep = prepareLineCoeffs(il);
+      const { ln, nu0, Kpt, Ept, Dpt, Gpt, tnu0 } = prep;
+      const tau0 = new Float64Array(np), dLdr = new Float64Array(np);
+      let Lsob_erg = 0;
+      for (let k = np - 2; k >= 0; k--) {
+        const phiA = Dpt[k] > 0 ? fastVoigt(0, Dpt[k], Gpt[k]) : 0, phiB = Dpt[k + 1] > 0 ? fastVoigt(0, Dpt[k + 1], Gpt[k + 1]) : 0;
+        tau0[k] = tau0[k + 1] + 0.5 * (Kpt[k] * phiA + Kpt[k + 1] * phiB) * (pts[k + 1].r - pts[k].r);
+      }
+      for (let k = 0; k < np; k++) {
+        const p = pts[k], vth = Math.sqrt((2 * KB * p.T) / ln.mass + XI * XI);
+        const Qgrad = Math.max(vth / p.dr, 0.35 * (Math.abs(p.v) / p.r) + 0.35 * Math.abs(p.dvdr));
+        const jEsc = (4 * Math.PI * Ept[k]) * betaSobolev((Kpt[k] * C) / (nu0 * Qgrad)) * Math.exp(-Math.min(100, tnu0[k]));
+        dLdr[k] = (4 * Math.PI * p.r * p.r * p.r * jEsc) / LSUN;
+        if (k > 0 && !p.isSub) Lsob_erg += 4 * Math.PI * p.r * p.r * (p.r - pts[k - 1].r) * jEsc;
+      }
+
+      const useFull = il === selectedLine;
+      const va = useFull ? vGrid : VCOARSE;
+      const { Lc_cgs, prof, LnuProf } = evalProfileOnGrid(prep, va, useFull ? lRaysFull : lRaysFast);
+      let Lline_erg = 0, peakRatio = 1.0, minRatio = 1.0, vMin = 0, vPeak = 0;
+      for (let iv = 0; iv < va.length; iv++) {
+        if (iv > 0) Lline_erg += 0.5 * ((LnuProf[iv - 1] - Lc_cgs) + (LnuProf[iv] - Lc_cgs)) * ((nu0 * ((va[iv] - va[iv - 1]) * 1e5)) / C);
+        if (prof[iv] > peakRatio) { peakRatio = prof[iv]; vPeak = va[iv]; }
+        if (prof[iv] < minRatio) { minRatio = prof[iv]; vMin = va[iv]; }
+      }
+      if (!useFull && tau0[0] < 0.05 && Lsob_erg > 0 && Lline_erg >= 0) {
+        Lline_erg = Lsob_erg;
+        if (Lc_cgs > 1e-35) peakRatio = Math.max(peakRatio, 1 + Lsob_erg / (Lc_cgs * Math.sqrt(Math.PI) * Math.max(1e6, Dpt[Math.floor(np / 2)])));
+      }
+      const Lline_Lsun = Lline_erg / LSUN, nuLc_Lsun = (nu0 * Lc_cgs) / LSUN;
+      const EW_A = Lc_cgs > 1e-35 ? (-Lline_erg / Lc_cgs) * (C / (nu0 * nu0)) * 1e8 : 0;
+      lineResults.push({
+        def: ln, prof: useFull ? prof : null, _prep: prep,
+        Lc_Lsun: nuLc_Lsun, Lc_cgs, Lline_Lsun, Lline_erg, Lsob_Lsun: Lsob_erg / LSUN, EW_A,
+        peakRatio, minRatio, vPeak, vMin, hasInvPCyg: peakRatio > 1.03 && minRatio < 0.95 && vMin > 10,
+        tau0, dLdr, tau0Inner: tau0[0]
+      });
+    }
+
+    function ensureLineProfile(il) {
+      const item = lineResults[il];
+      if (!item || item.prof) return item;
+      const { Lc_cgs, prof, LnuProf } = evalProfileOnGrid(item._prep, vGrid, lRaysFull);
+      const nu0 = item.def.nu0;
+      let Lline_erg = 0, peakRatio = 1.0, minRatio = 1.0, vMin = 0, vPeak = 0;
+      for (let iv = 0; iv < vGrid.length; iv++) {
+        if (iv > 0) Lline_erg += 0.5 * ((LnuProf[iv - 1] - Lc_cgs) + (LnuProf[iv] - Lc_cgs)) * ((nu0 * ((vGrid[iv] - vGrid[iv - 1]) * 1e5)) / C);
+        if (prof[iv] > peakRatio) { peakRatio = prof[iv]; vPeak = vGrid[iv]; }
+        if (prof[iv] < minRatio) { minRatio = prof[iv]; vMin = vGrid[iv]; }
+      }
+      item.prof = prof; item.Lc_cgs = Lc_cgs; item.Lc_Lsun = (nu0 * Lc_cgs) / LSUN;
+      item.Lline_erg = Lline_erg; item.Lline_Lsun = Lline_erg / LSUN;
+      item.EW_A = Lc_cgs > 1e-35 ? (-Lline_erg / Lc_cgs) * (C / (nu0 * nu0)) * 1e8 : 0;
+      item.peakRatio = peakRatio; item.minRatio = minRatio; item.vPeak = vPeak; item.vMin = vMin;
+      item.hasInvPCyg = peakRatio > 1.03 && minRatio < 0.95 && vMin > 10;
+      return item;
+    }
+
+    // Balmer jump in dex across 3646 A
+    let balmerJumpDex = NaN;
+    const nuBalmLo = (CHI_H / 4 / H) * 0.985, nuBalmHi = (CHI_H / 4 / H) * 1.015;
+    let iLo = 0, iHi = 0;
+    for (let i = 0; i < nNu; i++) {
+      if (Math.abs(NU_GRID[i] - nuBalmLo) < Math.abs(NU_GRID[iLo] - nuBalmLo)) iLo = i;
+      if (Math.abs(NU_GRID[i] - nuBalmHi) < Math.abs(NU_GRID[iHi] - nuBalmHi)) iHi = i;
+    }
+    if (Le[iLo] > 0 && Le[iHi] > 0) balmerJumpDex = Math.log10(Le[iLo] / Le[iHi]);
+
+    const out = {
+      step: fr.s.step, lamLogUm: LAM_LOG_UM, nuGrid: NU_GRID,
+      nuLe_Lsun, nuLp_Lsun, Le_cgs: Le, Lp_cgs: Lp,
+      Lc_edge, Lc_ph, Lrun_edge: Lrun_edge / LSUN, Lrun_ph: Lrun_ph / LSUN,
+      rph_Rsun: rph_cm / RSUN, Teff, tau_es, np, nrefined, balmerJumpDex,
+      rTau23, procNames: PROC_NAMES, tauByProc23, tauByProcPh,
+      vGrid, rRsun, lines: lineResults, ensureLineProfile
+    };
+    if (CACHE.size >= 24) CACHE.delete(CACHE.keys().next().value);
+    CACHE.set(cacheKey, out);
+    return out;
+  }
+
+  return { computeFrame, lumDistCm, bnu, LINE_DEFS, LSUN, RSUN, C, H, KB, SIGMA_SB };
+})();
+
+// Populate line selector once
+{
+  const sel = $("flsel");
+  if (sel) {
+    sel.innerHTML = SpecLive.LINE_DEFS.map((d, i) =>
+      `<option value="${i}">${esc(d.name)} (${d.lam_um >= 1 ? d.lam_um.toPrecision(4) + " μm" : d.lamA.toFixed(1) + " Å"} · ${esc(d.series)})</option>`
+    ).join("");
+    sel.value = "0";
+    sel.addEventListener("change", () => { ST.specLine = +sel.value; safe(drawSpecTab); });
+  }
+}
+for (const id of ["specz", "specfuv"]) {
+  $(id)?.addEventListener("change", () => safe(drawSpecTab));
+}
+for (const b of document.querySelectorAll("#taud button")) {
+  b.addEventListener("click", () => {
+    ST.taud = +b.dataset.d;
+    for (const x of document.querySelectorAll("#taud button")) x.setAttribute("aria-pressed", String(+x.dataset.d === ST.taud));
+    safe(drawSpecTab);
+  });
+}
+
+let LAST_SPEC = null;
+function drawSpecTab() {
+  const R = RUNS[ST.run], fr = R?.frames[ST.i];
+  if (!R || !fr) return;
+  const fuvScale = Number($("specfuv")?.value ?? 1);
+  const zRed = Math.max(0, Number($("specz")?.value ?? 19) || 0);
+  const dL = SpecLive.lumDistCm(zRed);
+  const area4pi = 4 * Math.PI * dL * dL;
+  const sp = SpecLive.computeFrame(ST.run, fr, { fuvScale, selectedLine: ST.specLine });
+  LAST_SPEC = sp;
+  if (!sp) return;
+  sp.ensureLineProfile(ST.specLine);
+  const ca = col(ST.run);
+  const lamfmt = v => { const p = 10 ** v; return p >= 1 ? String(Math.round(p * 100) / 100) : p.toPrecision(1); };
+
+  // 1. Hero Observable Spectrum (#obs)
+  const ye = Array.from(sp.nuLe_Lsun, v => v > 0 && finite(v) ? Math.log10(v) : NaN);
+  const yp = Array.from(sp.nuLp_Lsun, v => v > 0 && finite(v) ? Math.log10(v) : NaN);
+  const spikes = [];
+  sp.lines.forEach((ln, idx) => {
+    if (!(ln.Lc_Lsun > 0)) return;
+    const ext = Math.abs(ln.peakRatio - 1) >= Math.abs(ln.minRatio - 1) ? ln.peakRatio : ln.minRatio;
+    if (Math.abs(ext - 1) < 0.015 && Math.abs(ln.Lline_Lsun) < 1e-4) return;
+    const y0 = Math.log10(ln.Lc_Lsun);
+    const yPeak = Math.log10(Math.max(1e-30, ln.Lc_Lsun * Math.max(ext, 1e-3)));
+    spikes.push({ idx, name: ln.def.name, lx: Math.log10(ln.def.lam_um), y0, y1: yPeak, em: ln.EW_A <= 0, L: Math.abs(ln.Lline_Lsun), EW: ln.EW_A, inv: ln.hasInvPCyg });
+  });
+
+  {
+    const cv = $("obs"), { g, w, h } = setup(cv);
+    const all = ye.concat(yp, spikes.map(s => s.y1)).filter(finite);
+    const top = all.length ? Math.ceil(Math.max(...all) + 0.35) : 1;
+    const xl = [-2.02, 3.02], yl = [top - 9.5, top];
+    const A = axes(g, w, h, xl, yl, { ylog: true, xint: true, xfmt: lamfmt, xlabel: "rest wavelength λ₀ (μm)" + (zRed > 0 ? `  ·  observed λ_obs = ${(1 + zRed).toFixed(1)} × λ₀` : "") });
+    g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
+    if (sp.Teff > 0 && sp.rph_Rsun > 0) {
+      const A4 = 4 * Math.PI * Math.pow(sp.rph_Rsun * SpecLive.RSUN, 2);
+      const bb = Array.from(sp.nuGrid, nu => {
+        const v = (A4 * Math.PI * nu * SpecLive.bnu(nu, sp.Teff)) / SpecLive.LSUN;
+        return v > 0 && finite(v) ? Math.log10(v) : NaN;
+      });
+      line(g, Array.from(sp.lamLogUm), bb, A.X, A.Y, tok("--faint"), 2, 1.2);
+    }
+    if (yp.some(finite)) line(g, Array.from(sp.lamLogUm), yp, A.X, A.Y, tok("--fg"), true, 1.5);
+    line(g, Array.from(sp.lamLogUm), ye, A.X, A.Y, ca, false, 2.0);
+    for (const z of spikes) {
+      if (!finite(z.y1) || z.lx < xl[0] || z.lx > xl[1]) continue;
+      const x = Math.round(A.X(z.lx)) + 0.5;
+      g.strokeStyle = tok(z.idx === ST.specLine ? "--c3" : (z.em ? "--c4" : "--c6"));
+      g.lineWidth = z.idx === ST.specLine ? 2.6 : 1.6;
+      g.beginPath(); g.moveTo(x, A.Y(z.y0)); g.lineTo(x, A.Y(Math.max(yl[0], z.y1))); g.stroke();
+    }
+    g.font = "10.5px " + tok("--mono"); g.textAlign = "center";
+    const used = [];
+    const ranked = spikes.slice().sort((a, b) => (a.idx === ST.specLine ? -1 : b.idx === ST.specLine ? 1 : b.L - a.L));
+    for (const z of ranked.slice(0, 11)) {
+      const x = A.X(z.lx);
+      if (z.lx < xl[0] || z.lx > xl[1] || used.some(u => Math.abs(u - x) < 6.5 * z.name.length + 8)) continue;
+      used.push(x);
+      g.fillStyle = z.idx === ST.specLine ? tok("--c3") : tok("--fg");
+      const y = Math.max(A.m.t + 11, Math.min(h - A.m.b - 6, A.Y(z.em ? z.y1 : z.y0) - 6));
+      g.fillText(z.name, x, y);
+    }
+    g.restore();
+    cv._specMap = { A, xl, spikes };
+    const gd = $("obs_guide");
+    if (gd) { gd.style.top = A.m.t + "px"; gd.style.bottom = A.m.b + "px"; gd.hidden = true; }
+    const selLn = sp.lines[ST.specLine];
+    const fObsSel = (Math.abs(selLn.Lline_erg) / area4pi);
+    $("obsv").textContent = `Selected: ${selLn.def.name} (λ₀ ${selLn.def.lam_um >= 1 ? selLn.def.lam_um.toPrecision(4) + " μm" : selLn.def.lamA.toFixed(1) + " Å"}` +
+      (zRed > 0 ? ` → λ_obs ${((1 + zRed) * selLn.def.lam_um).toPrecision(4)} μm` : "") + `) · L_line ${fmt(selLn.Lline_Lsun)} L☉ · EW₀ ${fmt(selLn.EW_A)} Å · F_obs ${fmt(fObsSel)} erg s⁻¹ cm⁻²`;
+  }
+
+  // 2. Selected Velocity-Resolved Line Profile (#flprof)
+  const sel = sp.lines[ST.specLine];
+  {
+    const cv = $("flprof"), { g, w, h } = setup(cv);
+    const pr = Array.from(sel.prof), vv = Array.from(sp.vGrid);
+    const fin = pr.filter(finite);
+    const lo = Math.min(0.95, ...fin), hi = Math.max(1.05, ...fin), pad = Math.max(0.04, 0.08 * (hi - lo));
+    const xl = [vv[0], vv[vv.length - 1]], yl = [Math.max(0, lo - pad), hi + pad];
+    const A = axes(g, w, h, xl, yl, { xlabel: "observer velocity v (km s⁻¹, + = redshift / infall)" });
+    g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
+    line(g, [xl[0], xl[1]], [1, 1], A.X, A.Y, tok("--faint"), 2, 1.1);
+    line(g, [0, 0], yl, A.X, A.Y, tok("--faint"), 2, 1.1);
+    line(g, vv, pr, A.X, A.Y, ca, false, 2.0);
+    g.restore();
+    cv._profMap = { A, xl, vv, pr, sel };
+    const gd = $("flprof_guide");
+    if (gd) { gd.style.top = A.m.t + "px"; gd.style.bottom = A.m.b + "px"; gd.hidden = true; }
+    $("flph").innerHTML = `${esc(sel.def.name)} profile L<sub>ν</sub> / L<sub>c</sub> (${sel.def.lam_um >= 1 ? sel.def.lam_um.toPrecision(4) + " μm" : sel.def.lamA.toFixed(1) + " Å"})` +
+      (sel.hasInvPCyg ? `<span class="invbadge">Inverse P-Cygni</span>` : "");
+    $("flpv").textContent = `L_line ${fmt(sel.Lline_Lsun)} L☉ (${fmt(sel.Lline_erg)} erg s⁻¹) · EW₀ ${fmt(sel.EW_A)} Å · peak ${sel.peakRatio.toFixed(2)}× (@ ${sel.vPeak >= 0 ? "+" : ""}${sel.vPeak.toFixed(0)} km/s) · min ${sel.minRatio.toFixed(2)}× (@ ${sel.vMin >= 0 ? "+" : ""}${sel.vMin.toFixed(0)} km/s)`;
+  }
+
+  // 3. Radial Line-Centre Optical Depth & Escaping Contribution Function (#fltau)
+  {
+    const cv = $("fltau"), { g, w, h } = setup(cv);
+    const xr = Array.from(sp.rRsun, r => Math.log10(r));
+    const yt = Array.from(sel.tau0, v => v > 1e-25 ? Math.log10(v) : NaN);
+    const yd = Array.from(sel.dLdr, v => v > 1e-25 ? Math.log10(v) : NaN);
+    const fin = yt.concat(yd).filter(finite);
+    const xl = [xr[0], xr[xr.length - 1]];
+    const yl = fin.length ? [Math.max(-18, Math.floor(Math.min(...fin, -1))), Math.ceil(Math.max(...fin, 1) + 0.3)] : [-2, 2];
+    const A = axes(g, w, h, xl, yl, { ylog: true, xlabel: "radius r (R☉)", xfmt: v => fmt(10 ** v) });
+    g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
+    line(g, xl, [0, 0], A.X, A.Y, tok("--faint"), 2, 1.1);
+    if (sp.rph_Rsun > 0) {
+      const xph = Math.log10(sp.rph_Rsun);
+      if (xph >= xl[0] && xph <= xl[1]) line(g, [xph, xph], yl, A.X, A.Y, tok("--muted"), true, 1.2);
+    }
+    line(g, xr, yt, A.X, A.Y, ca, false, 1.9);
+    if (yd.some(finite)) line(g, xr, yd, A.X, A.Y, tok("--c4"), true, 1.7);
+    g.restore();
+    cv._tauMap = { A, xl, xr, yt, yd };
+    const gd = $("fltau_guide");
+    if (gd) { gd.style.top = A.m.t + "px"; gd.style.bottom = A.m.b + "px"; gd.hidden = true; }
+    $("fltv").textContent = `solid: τ₀(r) (inner ${fmt(sel.tau0Inner)}) · dashed amber: escaping dL_line/d ln r (∫ = ${fmt(sel.Lsob_Lsun)} L☉)` +
+      (sp.rph_Rsun > 0 ? ` · vertical dashed: r_ph = ${fmt(sp.rph_Rsun)} R☉` : "");
+  }
+
+  // 4. Monochromatic Photosphere Radius r(tau_lam = 2/3) (#spect)
+  {
+    const cv = $("spect"), { g, w, h } = setup(cv);
+    const yr = Array.from(sp.rTau23, v => v > 0 && finite(v) ? Math.log10(v) : NaN);
+    const fin = yr.filter(finite);
+    const xl = [-2.02, 3.02];
+    if (!fin.length) {
+      note(g, "Optically thin (τ_λ < 2/3) across all continuum wavelengths at this snapshot.");
+      $("spv2").textContent = "τ_λ < 2/3 everywhere";
+    } else {
+      const rp = sp.rph_Rsun > 0 ? Math.log10(sp.rph_Rsun) : NaN;
+      if (finite(rp)) fin.push(rp);
+      const lo = Math.min(...fin), hi = Math.max(...fin), pad = Math.max(0.15, 0.08 * (hi - lo));
+      const A = axes(g, w, h, xl, [lo - pad, hi + pad], { ylog: true, xint: true, xfmt: lamfmt, xlabel: "rest wavelength λ₀ (μm)" });
+      g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
+      if (finite(rp)) line(g, xl, [rp, rp], A.X, A.Y, tok("--faint"), 2, 1.2);
+      line(g, Array.from(sp.lamLogUm), yr, A.X, A.Y, ca, false, 1.9);
+      g.restore();
+      $("spv2").textContent = sp.rph_Rsun > 0 ? `Grey photosphere r_ph = ${fmt(sp.rph_Rsun)} R☉ (dotted) · range ${fmt(10 ** lo)}–${fmt(10 ** hi)} R☉` : `Range ${fmt(10 ** lo)}–${fmt(10 ** hi)} R☉`;
+    }
+  }
+
+  // 5. Continuum Optical Depth by Opacity Process (#spectau)
+  {
+    const cv = $("spectau"), { g, w, h } = setup(cv);
+    const src = ST.taud === 1 && sp.rph_Rsun > 0 ? sp.tauByProcPh : sp.tauByProc23;
+    const xl = [-2.02, 3.02];
+    const series = sp.procNames.map(([name, cTok], q) => ({
+      name, col: tok(cTok), y: Array.from(src[q], v => v > 1e-12 && finite(v) ? Math.log10(v) : NaN)
+    })).filter(S => S.y.some(finite));
+    if (!series.length) {
+      note(g, ST.taud === 1 && !(sp.rph_Rsun > 0) ? "No grey photosphere (τ_R < 2/3) at this snapshot." : "Negligible continuum optical depth.");
+      $("spv3").textContent = ""; $("taukey").innerHTML = "";
+    } else {
+      const allY = series.flatMap(S => S.y).filter(finite);
+      const hi = Math.max(0.5, Math.ceil(Math.max(...allY) + 0.3)), lo = Math.max(hi - 7, Math.floor(Math.min(...allY)));
+      const A = axes(g, w, h, xl, [lo, hi], { ylog: true, xint: true, xfmt: lamfmt, xlabel: "rest wavelength λ₀ (μm)" });
+      g.save(); g.beginPath(); g.rect(A.m.l, A.m.t, w - A.m.l - A.m.r, h - A.m.t - A.m.b); g.clip();
+      line(g, xl, [Math.log10(2 / 3), Math.log10(2 / 3)], A.X, A.Y, tok("--faint"), 2, 1.1);
+      for (const S of series) line(g, Array.from(sp.lamLogUm), S.y, A.X, A.Y, S.col, false, 1.6);
+      g.restore();
+      $("taukey").innerHTML = series.map(S => `<span><i class="sw" style="background:${S.col}"></i>${esc(S.name)}</span>`).join("");
+      $("spv3").textContent = ST.taud === 1 ? `Accumulated inward to grey r_ph = ${fmt(sp.rph_Rsun)} R☉` : `Accumulated inward to monochromatic r(τ_λ = 2/3) (processes sum to 2/3)`;
+    }
+  }
+
+  // 6. Summary Chips, Legend, and Interactive 26-Line Table
+  const ha = sp.lines[0], hb = sp.lines[1];
+  const balmDec = ha && hb && ha.Lline_Lsun > 0 && hb.Lline_Lsun > 0 ? (ha.Lline_Lsun / hb.Lline_Lsun).toFixed(2) : "–";
+  const dL_Gpc = dL / (1e3 * 3.0856775814913673e24);
+  $("obschips").innerHTML = costChips([
+    ["Frame step", String(sp.step)],
+    ["r_ph (τ_R = 2/3)", sp.rph_Rsun > 0 ? fmt(sp.rph_Rsun) + " R☉" : "optically thin"],
+    ["T_eff", sp.Teff > 0 ? fmt(sp.Teff) + " K" : "–"],
+    ["Thomson τ_es", sp.tau_es.toFixed(2)],
+    ["∫L_ν dν (leaving grid)", fmt(sp.Lc_edge) + " L☉"],
+    ["Run L (outer edge)", fmt(sp.Lrun_edge) + " L☉"],
+    ["Balmer jump", finite(sp.balmerJumpDex) ? (sp.balmerJumpDex >= 0 ? "+" : "") + sp.balmerJumpDex.toFixed(2) + " dex" : "–"],
+    ["L(Hα) / EW₀(Hα)", ha ? `${fmt(ha.Lline_Lsun)} L☉ / ${fmt(ha.EW_A)} Å` : "–"],
+    ["Hα / Hβ decrement", balmDec],
+    [zRed > 0 ? `D_L (z = ${zRed})` : "Reference distance", zRed > 0 ? dL_Gpc.toFixed(2) + " Gpc" : "10 pc"]
+  ]);
+
+  $("obskey").innerHTML =
+    `<span><i class="sw" style="background:${ca}"></i>leaving the grid (observable)</span>` +
+    `<span><i class="sw dash" style="color:${tok("--fg")}"></i>through photosphere r_ph</span>` +
+    `<span><i class="sw" style="background:${tok("--c4")};width:2px;height:12px"></i>emission line</span>` +
+    `<span><i class="sw" style="background:${tok("--c6")};width:2px;height:12px"></i>absorption line</span>` +
+    `<span><i class="sw" style="background:${tok("--c3")};width:3px;height:12px"></i>selected line</span>` +
+    `<span><i class="sw dot" style="color:${tok("--faint")}"></i>blackbody T_eff at r_ph</span>`;
+
+  $("fltab").innerHTML = `<table><thead><tr><th>Line</th><th>Series</th><th>λ₀</th><th>${zRed > 0 ? `λ_obs (z=${zRed})` : "λ_obs"}</th><th>L_line (L☉)</th><th>F_obs (erg s⁻¹ cm⁻²)</th><th>EW₀ (Å)</th><th>Peak L_ν/L_c</th><th>Min L_ν/L_c</th><th>τ₀ inner</th><th>Regime</th></tr></thead><tbody>` +
+    sp.lines.map((l, j) => {
+      const lam0Str = l.def.lam_um >= 1 ? l.def.lam_um.toPrecision(4) + " μm" : l.def.lamA.toFixed(1) + " Å";
+      const lamObsUm = (1 + zRed) * l.def.lam_um;
+      const lamObsStr = lamObsUm >= 0.1 ? lamObsUm.toPrecision(4) + " μm" : (lamObsUm * 1e4).toFixed(1) + " Å";
+      const fObs = Math.abs(l.Lline_erg) / area4pi;
+      const reg = l.hasInvPCyg ? "inv. P-Cygni" : Math.abs(l.EW_A) < 0.05 && Math.abs(l.Lline_Lsun) < 1e-4 ? "continuum" : l.EW_A < 0 ? "emission" : "absorption";
+      return `<tr data-i="${j}"${j === ST.specLine ? ' class="sel"' : ""}><td>${esc(l.def.name)}</td><td>${esc(l.def.series)}</td><td class="mono">${lam0Str}</td><td class="mono">${lamObsStr}</td><td class="mono">${fmt(l.Lline_Lsun)}</td><td class="mono">${fmt(fObs)}</td><td class="mono">${fmt(l.EW_A)}</td><td class="mono">${l.peakRatio.toFixed(2)}</td><td class="mono">${l.minRatio.toFixed(2)}</td><td class="mono">${fmt(l.tau0Inner)}</td><td>${reg}</td></tr>`;
+    }).join("") + `</tbody></table>`;
+}
+
+// Interactive hover & click handlers on spectrum and line profile canvases
+{
+  const obsCv = $("obs");
+  if (obsCv) {
+    obsCv.addEventListener("pointermove", e => {
+      if (e.pointerType !== "mouse" || !obsCv._specMap || !LAST_SPEC) return;
+      const { A, xl, spikes } = obsCv._specMap, sp = LAST_SPEC;
+      const px = e.clientX - obsCv.getBoundingClientRect().left;
+      const xv = xl[0] + ((px - A.m.l) / Math.max(1, obsCv.clientWidth - A.m.l - A.m.r)) * (xl[1] - xl[0]);
+      const gd = $("obs_guide");
+      if (xv < xl[0] || xv > xl[1]) { if (gd) gd.hidden = true; return; }
+      if (gd) { gd.hidden = false; gd.style.left = px + "px"; }
+      let bi = 0, bd = Infinity;
+      for (let j = 0; j < sp.lamLogUm.length; j++) { const d = Math.abs(sp.lamLogUm[j] - xv); if (d < bd) { bd = d; bi = j; } }
+      let sz = null, sd = 0.028;
+      for (const z of spikes) { const d = Math.abs(z.lx - xv); if (d < sd) { sd = d; sz = z; } }
+      const zRed = Math.max(0, Number($("specz")?.value ?? 19) || 0);
+      const dL = SpecLive.lumDistCm(zRed);
+      const lam0 = 10 ** sp.lamLogUm[bi];
+      // Observed flux density f_nu_obs = (1+z) L_nu / (4 pi D_L^2) [erg s^-1 cm^-2 Hz^-1]; 1 nJy = 1e-32 erg s^-1 cm^-2 Hz^-1
+      const fnu_nJy = ((1 + zRed) * sp.Le_cgs[bi]) / (4 * Math.PI * dL * dL * 1e-32);
+      const abMag = fnu_nJy > 0 ? (-2.5 * Math.log10(fnu_nJy * 1e-9 / 3631)).toFixed(2) : "–";
+      $("obsv").textContent = `λ₀ ${fmt(lam0)} μm` + (zRed > 0 ? ` (λ_obs ${fmt((1 + zRed) * lam0)} μm)` : "") +
+        ` · νL_ν ${fmt(sp.nuLe_Lsun[bi])} L☉ · f_ν ${fmt(fnu_nJy)} nJy (AB ${abMag})` +
+        (sz ? ` · [${sz.name}: L ${fmt(sz.L)} L☉, EW₀ ${fmt(sz.EW)} Å]` : "");
+    });
+    obsCv.addEventListener("pointerleave", () => { const gd = $("obs_guide"); if (gd) gd.hidden = true; });
+    obsCv.addEventListener("click", e => {
+      if (!obsCv._specMap || !LAST_SPEC) return;
+      const { A, xl, spikes } = obsCv._specMap;
+      const px = e.clientX - obsCv.getBoundingClientRect().left;
+      const xv = xl[0] + ((px - A.m.l) / Math.max(1, obsCv.clientWidth - A.m.l - A.m.r)) * (xl[1] - xl[0]);
+      let sz = null, sd = 0.05;
+      for (const z of spikes) { const d = Math.abs(z.lx - xv); if (d < sd) { sd = d; sz = z; } }
+      if (sz) { ST.specLine = sz.idx; $("flsel").value = String(sz.idx); safe(drawSpecTab); }
+    });
+  }
+  const profCv = $("flprof");
+  if (profCv) {
+    profCv.addEventListener("pointermove", e => {
+      if (e.pointerType !== "mouse" || !profCv._profMap) return;
+      const { A, xl, vv, pr, sel } = profCv._profMap;
+      const px = e.clientX - profCv.getBoundingClientRect().left;
+      const v = xl[0] + ((px - A.m.l) / Math.max(1, profCv.clientWidth - A.m.l - A.m.r)) * (xl[1] - xl[0]);
+      const gd = $("flprof_guide");
+      if (v < xl[0] || v > xl[1]) { if (gd) gd.hidden = true; return; }
+      if (gd) { gd.hidden = false; gd.style.left = px + "px"; }
+      let bi = 0, bd = Infinity;
+      for (let j = 0; j < vv.length; j++) { const d = Math.abs(vv[j] - v); if (d < bd) { bd = d; bi = j; } }
+      $("flpv").textContent = `${sel.def.name} at v = ${vv[bi] >= 0 ? "+" : ""}${vv[bi].toFixed(1)} km s⁻¹ · L_ν / L_c = ${pr[bi].toFixed(4)} · νL_ν = ${fmt(sel.Lc_Lsun * pr[bi])} L☉`;
+    });
+    profCv.addEventListener("pointerleave", () => { const gd = $("flprof_guide"); if (gd) gd.hidden = true; });
+  }
+}
+
+document.addEventListener("click", e => {
+  const tr = e.target?.closest?.("#fltab tr[data-i]");
+  if (tr) {
+    ST.specLine = +tr.dataset.i;
+    if ($("flsel")) $("flsel").value = String(ST.specLine);
+    safe(drawSpecTab);
+  }
+});
+
+$("specContCSV")?.addEventListener("click", () => {
+  if (!LAST_SPEC || !RUNS[ST.run]) return;
+  const sp = LAST_SPEC, zRed = Math.max(0, Number($("specz")?.value ?? 19) || 0), dL = SpecLive.lumDistCm(zRed);
+  const rows = Array.from(sp.nuGrid, (nu, i) => {
+    const lam0 = (1e4 * SpecLive.C) / nu, lamObs = (1 + zRed) * lam0;
+    const fnu_nJy = ((1 + zRed) * sp.Le_cgs[i]) / (4 * Math.PI * dL * dL * 1e-32);
+    return [sp.step, lam0, lamObs, nu, sp.nuLe_Lsun[i], sp.nuLp_Lsun[i], fnu_nJy, sp.rTau23[i]];
+  });
+  downloadCSV(RUNS[ST.run], ["run", "source_sha256", "provenance_sha256", "step", "lambda_rest_um", "lambda_obs_um", "nu_Hz", "nuLnu_edge_Lsun", "nuLnu_phot_Lsun", "fnu_obs_nJy", "r_tau23_Rsun"], rows, "-spectrum-step-" + sp.step);
+});
+
+$("specLinesCSV")?.addEventListener("click", () => {
+  if (!LAST_SPEC || !RUNS[ST.run]) return;
+  const sp = LAST_SPEC, zRed = Math.max(0, Number($("specz")?.value ?? 19) || 0), dL = SpecLive.lumDistCm(zRed), area4pi = 4 * Math.PI * dL * dL;
+  const rows = sp.lines.map(l => [
+    sp.step, l.def.name, l.def.series, l.def.lamA, (1 + zRed) * l.def.lam_um,
+    l.Lline_Lsun, l.Lline_erg, l.Lline_erg / area4pi, l.EW_A, l.peakRatio, l.vPeak, l.minRatio, l.vMin, l.tau0Inner
+  ]);
+  downloadCSV(RUNS[ST.run], ["run", "source_sha256", "provenance_sha256", "step", "line", "series", "lambda_rest_A", "lambda_obs_um", "L_line_Lsun", "L_line_erg_s", "F_obs_erg_s_cm2", "EW_rest_A", "peak_over_cont", "v_peak_kms", "min_over_cont", "v_min_kms", "tau0_inner"], rows, "-lines-step-" + sp.step);
+});
+
 buildProfiles();
-window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get MAN() { return MAN } };
+window.__ex = { refresh, NOTES, ST, RUNS, PANELS, SpecLive, setTab, seek, selectRun, drawAll, get MAN() { return MAN } };
 (async () => {
   $("srcnote").textContent = "Data from " + new URL(BASE, location.href).href + " · Refreshes every 30 seconds";
   try { applyManifest(await getManifest()) } catch (e) { $("livestamp").textContent = "run list not available (" + e.message + ")"; $("chips").innerHTML = `<div class="empty err">No runs.json at ${esc(new URL(BASE, location.href).href)}: ${esc(e.message)}</div>`; return }
@@ -5036,6 +6439,8 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="forces") openProfile("struct","pressure_support",true);
   if (requested===ST.run && QS.get("view")==="contrasts") openProfile("struct","face_dlnrhoT",true);
   if (requested===ST.run && QS.get("view")==="gas-work") openProfile("struct","gravity_work_est",false);
+  if (QS.get("view")==="spectrum" || QS.get("tab")==="spec") setTab("spec");
+  else if (QS.get("tab") && TAB_SECTIONS[QS.get("tab")]) setTab(QS.get("tab"));
   showWarnings(); window.__ready = true;
   setInterval(refresh, 30000); setInterval(stamp, 15000);
 })();
