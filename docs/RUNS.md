@@ -264,6 +264,11 @@ budget and wall hours, and accepts managed resumes only.
 
 ## Inspect runs locally
 
+Open the HTTP address printed by `bin/titan explore` and keep that
+process running. The viewer generates the run catalog for the selected
+directories. Opening `explorer/index.html` directly cannot load it.
+To reuse a local bookmark, pass the same available `--port` at startup.
+
 ```sh
 bin/titan explore runs/cloud
 bin/titan explore runs/cloud runs/branch runs/previous/export
