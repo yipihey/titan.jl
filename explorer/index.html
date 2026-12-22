@@ -2212,6 +2212,10 @@ function densityPeak(f, s) {
     peak_r_solar: value("logr"), peak_m_solar: value("logm"), peak_T_K: value("logT")
   };
 }
+function sameRunInputs(a,b) {
+  return ["name","label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id",
+          "tracer_replay_id","ir_replay_id","depth_replay_id"].every(k=>a[k]===b[k]);
+}
 async function loadRun(e, retry=true) {
   const key = e.name, prev = RUNS[key], v = e.version || e.mtime || Date.now();
   if (!e.frames) {
@@ -2686,9 +2690,8 @@ async function loadRun(e, retry=true) {
     if (retry && err.status === 409 && e.provenance_id) {
       try {
         const next = (await getManifest()).runs.find(r => r.name === key);
-        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id","depth_replay_id"];
         if (!onTrack(key) || RUNS[key] !== prev) return;
-        if (next?.frames && next.version && next.version !== v && identity.every(k => e[k] === next[k])) {
+        if (next?.frames && next.version && next.version !== v && sameRunInputs(e,next)) {
           Object.assign(e, next);
           if (MAN.runs.includes(e)) applyManifest(MAN);
           return loadRun(e, false);
@@ -4794,7 +4797,9 @@ function drawAll() {
   if (!R || !R.frames.length) { $("chips").innerHTML = `<div class="empty">No frames in this run yet${R && R.err ? " (" + esc(R.err) + ")" : ""}.</div>`; safe(drawProfiles); return }
   safe(probe); safe(fillTrackSel); safe(chips); safe(drawProfiles); safe(drawTrack); safe(drawPhot); safe(drawNuc); safe(drawPerf);
 }
+let pendingLink;
 async function selectRun() {
+  if (pendingLink && pendingLink.name !== $("run").value) pendingLink = undefined;
   if (ST.run !== $("run").value) { ST.keepInitial=false; ST.abnNext=false; ST.pin = null; ST.cursor = null; ST.pfcur = null; if (ST.playing) $("play").click(); }
   ST.run = $("run").value; const e = MAN.runs.find(r => r.name === ST.run);
   if (!e) return;
@@ -4866,6 +4871,11 @@ async function refresh() {
     }
     showWarnings();
     const R = RUNS[ST.run]; if (R?.frames.length && todo.some(r => r.name === ST.run)) { $("frame").max = Math.max(0, R.frames.length - 1); seek(atEnd ? R.frames.length - 1 : Math.min(ST.i, R.frames.length - 1)) } else drawAll();
+    if (pendingLink && R?.frames.length && !R.err) {
+      const entry = pendingLink;
+      pendingLink = undefined;
+      if (sameRunInputs(entry,R.source)) openLinkedView(entry.name);
+    }
   } finally { if (btn) { btn.disabled = false; btn.textContent = "Refresh" } }
 }
 $("refreshbtn").addEventListener("click", refresh);
@@ -5008,6 +5018,16 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
     $("linkWarning").hidden = valid;
   }
   cmpUI(); await selectRun();
+  const entry = MAN.runs.find(r=>r.name===requested);
+  if (requested===ST.run && !RUNS[ST.run]?.frames.length && entry?.provenance_id) {
+    // Loading can race publication. Keep a link only for these inputs,
+    // until the first successful refresh or a user switch to another run.
+    pendingLink = {...entry};
+  } else if (RUNS[ST.run]?.frames.length) openLinkedView(requested);
+  showWarnings(); window.__ready = true;
+  setInterval(refresh, 30000); setInterval(stamp, 15000);
+})();
+function openLinkedView(requested) {
   const targetNH = Number(QS.get("nh"));
   if (requested===ST.run && finite(targetNH) && targetNH>0 && RUNS[ST.run]?.frames.length) {
     $("crossNH").value = String(targetNH);
@@ -5094,9 +5114,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, seek, selectRun, drawAll, get 
   if (requested===ST.run && QS.get("view")==="forces") openProfile("struct","pressure_support",true);
   if (requested===ST.run && QS.get("view")==="contrasts") openProfile("struct","face_dlnrhoT",true);
   if (requested===ST.run && QS.get("view")==="gas-work") openProfile("struct","gravity_work_est",false);
-  showWarnings(); window.__ready = true;
-  setInterval(refresh, 30000); setInterval(stamp, 15000);
-})();
+}
 </script>
 </body>
 </html>
