@@ -126,7 +126,8 @@ end
         Δv = weights[b]
         a = α*(ϕ*ds)
         j = η*(ϕ*ds)
-        e,q,w = mode === :variable ? _weights(a+c) : (ec,qc,wc)
+        e,q,w = mode === :variable ? _weights(a+c) :
+                mode === :thin ? _thin_weights(a+c) : (ec,qc,wc)
         incident = I[b,i]
         I[b,i] = incident*e + (j+S)*q
         external = incident*q + S*w
@@ -236,6 +237,13 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             elseif _continuum_profile(α,c,maxpath)
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
                     α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:continuum),unit_beta)
+            # Every rounded depth lies between these endpoints. Evaluate
+            # the same polynomial without a branch per frequency bin.
+            # This also gives the unit tuple for tiny depths (see
+            # _UNIT_ROUNDING). Keep the excess sweep on its original path.
+            elseif !diagnostics && max(abs(c),abs(α*maxpath+c)) < _THIN_DEPTH
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:thin),unit_beta)
             else
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
                     α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:variable),unit_beta)

@@ -36,6 +36,26 @@ end
     end
 end
 
+@testset "Population sweep on a uniformly thin profile" begin
+    h = H2Lines._UNIT_ROUNDING
+    edge = prevfloat(H2Lines._THIN_DEPTH)
+    profile = [0.,nextfloat(0.),h/edge,0.1,0.5,1.]
+    weights = [0.125,0.375,0.5,0.5,0.5,0.25]
+    for c in (-edge,-h,0.,h,edge), α in (-2edge,-edge,-h,0.,h,edge,2edge)
+        abs(c+α) < H2Lines._THIN_DEPTH || continue
+        for t in α .* profile .+ c
+            @test isequal(H2Lines._thin_weights(t),H2Lines._weights(t))
+        end
+        function sweep(mode)
+            I = reshape([0.,1.,3.,0.5,5.,7.],:,1)
+            moments = H2Lines._bins!(I,nothing,1,1,6,profile,weights,1.,α,0.3,c,
+                0.2,H2Lines._weights(c)...,1.,0.,0.,Val(false),mode,0.)
+            (I,moments)
+        end
+        @test isequal(sweep(Val(:thin)),sweep(Val(:variable)))
+    end
+end
+
 @testset "Only shorten an entire profile with unit transmission" begin
     h = H2Lines._UNIT_ROUNDING
     unit = H2Lines._unit_profile

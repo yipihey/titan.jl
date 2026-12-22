@@ -13,9 +13,13 @@ def molecular_fraction(ratio):
 
 
 def curvature(row):
-    a,b,c = (log(float(row[k])) for k in ("before","mid","after"))
+    """Logarithmic TR-BDF2 estimator for density, temperature and species."""
+    if row.get("family","rho") not in ("rho","T","x"):
+        raise ValueError("Expected a density, temperature or chemistry peak")
+    offset = float(row.get("scale",0))
+    a,b,c = (log(float(row[k])+offset) for k in ("before","mid","after"))
     g = 2-sqrt(2)
-    return (1-g)/3*abs((c-b)/(1-g)-(b-a)/g)/float(row["rtol"])
+    return float(row.get("weight",1))*(1-g)/3*abs((c-b)/(1-g)-(b-a)/g)/float(row["rtol"])
 
 
 def measure(root,history,tables):
@@ -37,7 +41,8 @@ def measure(root,history,tables):
         raise ValueError("Missing accepted estimates")
     prev = None
     for row,err in zip(data,errors,strict=True):
-        if err["family"]!="rho" or float(err["weight"])!=1 or float(err["dt_s"])!=float(row["dt_s"]):
+        if (err["family"]!="rho" or float(err["scale"])!=0 or float(err["weight"])!=1
+                or float(err["dt_s"])!=float(row["dt_s"])):
             raise ValueError("Expected unweighted density control at the recorded duration")
         e = curvature(err)
         # Each library log can differ by a last bit. The middle log

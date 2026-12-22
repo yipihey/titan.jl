@@ -1,3 +1,4 @@
+import csv
 import sys
 from pathlib import Path
 import unittest
@@ -34,6 +35,17 @@ class CollapseClock(unittest.TestCase):
             self.assertAlmostEqual(2*(1-x)**2/x,k)
         with self.assertRaises(ValueError):
             molecular_fraction(-1.)
+
+    def test_moving_chemistry_peak(self):
+        path = Path(__file__).resolve().parents[1]/"docs/verification/graded-transfer/profile/peaks.csv"
+        with path.open() as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([int(r["step"]) for r in rows if r["accepted"]=="true"],list(range(702,737)))
+        for r in rows:
+            self.assertEqual(r["k"],"15" if int(r["step"])<734 else "16")
+            self.assertEqual((r["family"],r["component"]),("T","0") if int(r["step"])<=705 else ("x","2"))
+            self.assertAlmostEqual(curvature(r),float(r["value"]),places=10)
+            self.assertEqual(curvature(r)<=float(r["limit"]),r["accepted"]=="true")
 
     def test_density_peak(self):
         self.assertEqual(curvature(dict(before=2,mid=2,after=2,rtol=.001)),0.)

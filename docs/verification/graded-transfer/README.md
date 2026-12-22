@@ -6,6 +6,9 @@ hydrogen nuclei cm⁻³ (steps 166, 353 and 438). The original
 [graded comparison](../graded-start/README.md) changed only the inner
 36 shells. Here every shell participates.
 
+See the [coupled step profile](profile/README.md) for the cost of these
+sweeps and the separate question of what limits the physical timestep.
+
 ## Results
 
 All three production replays reproduced the stored populations bit for
