@@ -115,3 +115,5 @@ python3 test/test_cloud_prefix.py
 The recorded pair shared one Julia process and table load, with 488
 first. Separate invocations include compilation again. Replays use
 fresh workspaces at each resolution.
+
+[Paired Newton and H₂ tolerance checks](tolerance/README.md) repeat the step 488 quarter steps to separate the central tracer and global energy residuals.
