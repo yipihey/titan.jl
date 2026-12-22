@@ -117,3 +117,5 @@ first. Separate invocations include compilation again. Replays use
 fresh workspaces at each resolution.
 
 [Paired Newton and H₂ tolerance checks](tolerance/README.md) repeat the step 488 quarter steps to separate the central tracer and global energy residuals.
+
+[The shell energy audit](ledger/README.md) traces the largest gas residuals to the massive outer envelope and tests the precision of the equation of state.

@@ -104,7 +104,7 @@ function convection_budget(before,stage,after,cfg,bc,L,dt;shells=false,momentum_
 end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
-                           momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing)
+                           momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,observe=nothing)
     convection = convection || shells || momentum_face != 1
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
@@ -191,6 +191,8 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                     error("Cannot compare this interval using TR-BDF2 only: $info")
                 end
                 ledger = check_trbdf2_energy(before,stage,st,cfg,bc,res.dt_used;h2=res.h2)
+                # Read-only diagnostics must copy any stage data before workspace reuse.
+                isnothing(observe) || observe(before,stage,st,cfg,bc,L,info,lines,res,ledger)
                 if convection
                     budget = convection_budget(before,stage,st,cfg,bc,L,res.dt_used;shells,momentum_face)
                     interval = (;step,bins=n,bin=i,from_s=before.time,time_s=st.time,res.dt_used)
