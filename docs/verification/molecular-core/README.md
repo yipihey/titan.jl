@@ -29,7 +29,18 @@ stayed below 8e−16 in those units throughout 380–404.
 These are endpoint chemical rates. A negative endpoint rate at the
 abundance maximum is compatible with formation earlier in the step.
 Closing the abundance change requires stage weights and transport.
-This check does not independently validate the equilibrium constant.
+An [ideal-gas cross-check](equilibrium.csv) reconstructs the reverse rate
+from translational partition functions, atomic spin weights and a direct
+sum over the hash-checked RACPPK table used by Run 106. At 385 the gross
+forward and reverse rates are 466.102 and 469.843 molecules cm⁻³ s⁻¹.
+Across 380–404 the maximum absolute discrepancy in the neutral net rate
+divided by the sum of gross rates is 7.43e−9 or less. Compare `net_full`
+with `recorded`. The legacy script names the alternative 258-level
+Dunham calculation `net_eos`. Using it at 404 changes the predicted net
+rate from −4551 to −3617. Near equilibrium even small changes in the
+partition function matter. This tests implementation consistency using
+the same binding energy, levels and abundances. It cannot establish the
+accuracy of those inputs or the three-body rate coefficient.
 
 The local free-fall reference time is √(3π/(32Gρ)) at the endpoint,
 using central gas density only. The logarithmic central density increase
@@ -56,10 +67,24 @@ again. Power columns are in erg/s. This endpoint check does not measure
 stage-lag errors, resolve individual line shapes or establish accuracy
 when continuum absorption dominates.
 
+## Solver work
+
+The [work table](work.csv) gives means per accepted step for three windows
+without retries. Both stages together account for all recorded Newton and
+GMRES work. The ratio of summed GMRES to summed Newton counts rises from
+3.97 to 5.19 to 11.18. In the last window the midpoint and endpoint
+average 118 and 123 GMRES iterations respectively. Both warrant inspection.
+The stage solve counts include the gas and line coupling iterations.
+Wall seconds per step peak in the middle window at 44.27 and fall to
+33.57 in the last one as the number of transfers and Newton iterations
+falls. These counters cannot assign wall time to individual kernels.
+Wall times are machine-specific and the sample excludes scheduling
+pauses. The 101-shell run differs from the older 300-shell run.
+
 ## Reproduction
 
 Use a managed copy of the run with checkpoints and exported frames
-through step 404. The script checks the frame geometry, gas fields and
+through step 410 (the work script reads through 409 and checks the next step number). The script checks the frame geometry, gas fields and
 velocity against the checkpoint after Float32 rounding. It integrates
 using full-precision checkpoint radii and verifies each timestep with
 the compensated clock. Stored radiation profiles still have Float32
@@ -69,5 +94,7 @@ precision. Supply a new output file.
 python3 test/test_molecular_core.py
 python3 scripts/audit_molecular_core.py "$RUN106" 300 399 "$OUT/history.csv"
 python3 scripts/cloud_chemistry.py "$RUN106" 380 404 > "$OUT/rates.csv"
+python3 scripts/cloud_dissociation.py "$TABLES" docs/verification/continuum/gain/coupled/long/chemistry/dissociation/dunham.csv "$OUT/rates.csv" > "$OUT/equilibrium.csv"
+python3 docs/verification/molecular-core/work.py "$RUN106" > "$OUT/work.csv"
 bin/titan test h2
 ```
