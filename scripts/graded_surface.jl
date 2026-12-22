@@ -1,0 +1,24 @@
+# Sample the actual face speeds used by the archived stellar estimator.
+include("refine_cloud_step.jl")
+using Titan.StellarDiagnostics: sound_speed, surfaces
+using Titan.Constants: M_SUN, R_SUN
+using Titan.PrimordialNet: I_H2
+
+function surface_profiles(lit,root,out,first_step,last_step)
+    replay_tables(lit,root)
+    _,cfg,_ = Experiment.restore(root;exact_runtime=true)
+    mkdir(out)
+    for step in parse(Int,first_step):parse(Int,last_step)
+        st,c = load_checkpoint(joinpath(root,"ck",@sprintf("ck_%09d.h5",step)))
+        c==cfg && st.r[1]==st.u[1]==0 || error("Unexpected configuration or origin")
+        diag = surfaces(st,cfg)
+        Experiment.append_row(joinpath(out,"criterion.csv"),(;step,diag...))
+        for k in 1:st.nz
+            row = (;step,k,r=st.r[k+1]/R_SUN,m=st.m[k+1]/M_SUN,rho=st.rho[k],
+                    T=st.T[k],xH2=st.x_chem[I_H2,k],u=st.u[k+1],cs=sound_speed(st,cfg,k))
+            Experiment.append_row(joinpath(out,"zones.csv"),row)
+        end
+    end
+end
+
+abspath(PROGRAM_FILE)==(@__FILE__) && surface_profiles(ARGS...)

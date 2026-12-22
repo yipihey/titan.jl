@@ -5,6 +5,9 @@ on solver 471c4992. This audit covers 75 consecutive steps and two
 single-step refinement experiments. The replays do not feed back into
 the live run.
 
+The [later surface audit](formation/README.md) checks whether the
+protostar criterion at step 574 coincides with a settled core.
+
 ## Why the timestep falls
 
 From 400 through 474, the [accepted duration](history.csv) falls by a
