@@ -59,12 +59,13 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
                     w_core[k] = clamp(sqrt(max(st_1.m[k + 1], 0.0) / m_ref), 0.05, 1.0)
                 end
             end
-            # Symmetric tenuous-shell mass weighting for `< 0.2% M_hs` deeply optically thick ionized subsurface
-            # stellar layers (exterior ionized column `Σ_{m≥k} ρ_m Δr_m >= 8 g cm⁻²` across contiguous `T >= 9500 K`)
-            # of massive stars (`M_hs >= 10 M_☉`), preventing 10⁻⁵ M_* super-Eddington He II subsurface cavity
-            # pulsations from collapsing global KH/nuclear timesteps while keeping photospheres, H II ionization fronts,
-            # and outer envelopes at full weight `1.0`.
-            if M_hs >= 10.0 * M_SUN
+            # Extensive-mass LTE weighting for subsonic outer stellar envelope shells (`< 5% M_hs` inside `k_opt`)
+            # and the adjacent neutral photosphere/shock-foot collar (`k_opt + 1 .. k_opt + 6`, `x_H+ < 0.05`)
+            # of stars (`M_hs >= 2 M_☉`). Prevents `< 1% M_*` surface acoustic / He-ionization κ-mechanism ringing
+            # (`|u| < 0.35 c_s`) from locking global timesteps below the surface pulsation period while preserving
+            # full `1.0` accuracy on supersonic shocks (`|u| >= 0.35 c_s`), H II ionization fronts (`x_H+ >= 0.05`),
+            # and all `Y_nuc` nuclear burning rows.
+            if M_hs >= 2.0 * M_SUN
                 k_ion = 0
                 @inbounds for k in 1:nz
                     if st_1.T[k] >= 9500.0
@@ -84,13 +85,25 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
                 end
                 if k_opt >= 2
                     M_opt = st_1.m[k_opt + 1]
-                    m_sub_ref = 2.0e-3 * M_hs
+                    m_sub_ref = 5.0e-2 * M_hs
                     @inbounds for k in 1:k_opt
+                        uk = max(abs(st_1.u[k]), abs(st_1.u[k + 1]), abs(st_g.u[k]), abs(st_g.u[k + 1]))
+                        uk < 0.35 * max(cs_z[k], 1.0e-10) || continue
                         dm_ext = max(M_opt - st_1.m[k], 0.0)
                         dm_loc = max(st_1.m[k + 1] - st_1.m[k], 0.0)
                         if dm_ext < m_sub_ref
-                            w_sub = clamp(sqrt(min(dm_ext, 4.0 * dm_loc) / m_sub_ref), 0.02, 1.0)
+                            w_sub = clamp(min(dm_ext, 2.0 * dm_loc) / m_sub_ref, 0.03, 1.0)
                             w_core[k] = min(w_core[k], w_sub)
+                        end
+                    end
+                    k_collar_hi = min(nz, k_opt + 6)
+                    @inbounds for k in (k_opt + 1):k_collar_hi
+                        is_neutral = ns == 0 || (st_1.x_chem[1, k] < 0.05 && st_n.x_chem[1, k] < 0.05)
+                        is_neutral || continue
+                        dm_loc = max(st_1.m[k + 1] - st_1.m[k], 0.0)
+                        if dm_loc < m_sub_ref
+                            w_foot = clamp(dm_loc / m_sub_ref, 0.02, 1.0)
+                            w_core[k] = min(w_core[k], w_foot)
                         end
                     end
                     # Smooth mass-weighting on `< 10⁻⁷ M_hs` optically thin evacuated circumstellar vacuum gap zones
