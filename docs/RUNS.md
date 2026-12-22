@@ -237,7 +237,10 @@ per Float64 precision bit aborts before the first step. Pressure differences
 below one spacing remain unresolved near zero.
 
 One test uses M = 72.48364088190752, the mass coordinate at the largest
-outward velocity in panel E. Repeat at other mass coordinates and resolutions
+outward velocity in panel E. This is a threshold. On the 101-shell
+grid of Run 106 the first enclosing face holds 126.79960 solar masses.
+Doubling all shells moves the join to 94.69494 solar masses. Check the
+reported mass and radius when comparing grids. Repeat at other mass coordinates and resolutions
 to assess the join. The signed velocity is sampled at the new enclosed
 masses, with homologous extrapolation to zero inside its first measurement.
 Radiation and molecular populations initialize on this new cloud.

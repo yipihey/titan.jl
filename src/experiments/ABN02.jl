@@ -378,7 +378,7 @@ function build_abn02_state(;
             throw(ArgumentError("Core support requires a positive z19 match mass on a fixed grid"))
         fit = _supported_core!(st,cfg,ext_halo,curves,support_msun)
         r_v = _mass_radius(st,10.0^first(v_lM)*M_SUN)
-        @info "ABN02 initial pressure support" fit mass_msun=st.m[fit.n+1]/M_SUN
+        @info "ABN02 initial pressure support" fit requested_msun=support_msun mass_msun=st.m[fit.n+1]/M_SUN radius_cm=st.r[fit.n+1]
     end
     # Resample signed velocity and the comoving CMB dipole on the final masses.
     st.u[1] = 0.0

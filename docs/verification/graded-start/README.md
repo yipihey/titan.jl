@@ -1,13 +1,18 @@
 # Graded z = 19 cloud startup
 
 Runs 106 and 107 use the 20,000 solar mass z = 19 profile, inner
-pressure fit through 72.48364088190752 solar masses, coupled H₂ transfer,
+pressure fit requested at 72.48364088190752 solar masses and applied
+through the first enclosing face at 126.79960 solar masses, coupled H₂ transfer,
 collision-induced absorption, matched IR and compatible gravity work.
 The 101-shell calculation used 471c4992. The 137-shell calculation used
 c345dfc6 and bisected the central sphere in radius and the next 35
 logarithmic shells. Both have a stationary left face at zero. The
 101-shell control on the second revision reproduced the original
 startup checkpoints in the shared prefix.
+
+The [envelope refinement](envelope/README.md) extends the nested grid
+through shell 60 and checks how the pressure fit changes on a fully
+subdivided grid.
 
 ## Common times
 
