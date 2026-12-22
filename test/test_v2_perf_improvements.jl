@@ -19,6 +19,7 @@ using Titan.ExplorerFrame
     include("test_cauchy_descent.jl")
     include("test_angular_preconditioner.jl")
     include("test_angular_gmres.jl")
+    include("test_nuclear_band.jl")
     include("test_lw_response.jl")
     include("test_thermal_closure.jl")
     include("test_atomic_precision.jl")

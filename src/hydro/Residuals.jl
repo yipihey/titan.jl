@@ -1177,6 +1177,11 @@ end
 
 include("ZoneResponse.jl")
 include("IRPower.jl")
+# Activation temperature of the existing implicit network (K). Keep the
+# transport correction and the band approximation consistent with the
+# residual. This is a numerical model cutoff, not a physical ignition point.
+const NUCLEAR_MIN_T = 1.0e5
+
 include("IsotopeFlux.jl")
 include("ResidualAssembly.jl")
 """
@@ -1277,7 +1282,7 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
             for i in 1:ny
                 Yθ_loc[i, k] = θ * Y_in[i, k] + (1.0 - θ) * old.Y_nuc[i, k]
             end
-            if Tθ[k] < 1.0e5
+            if Tθ[k] < NUCLEAR_MIN_T
                 for i in 1:ny
                     Ydot_loc[i, k] = 0.0
                 end
@@ -1362,7 +1367,7 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
                 A_k[i, i] = dk
                 rhs_k[i]  = -RY[i, k]
             end
-            if Tθ[k] >= 1.0e5
+            if Tθ[k] >= NUCLEAR_MIN_T
                 for i in 1:ny
                     Y_du[i] = DType(θ * Y_cur[i, k] + (1.0 - θ) * old.Y_nuc[i, k], unit_p[i])
                 end

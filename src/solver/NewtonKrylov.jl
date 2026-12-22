@@ -25,7 +25,7 @@ using ..FreeEnergyEOS: EOSConvergenceError
 using ..NucNet: NS as NNUC_NS, I_P, I_D, I_HE3, I_HE4
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, unpack_species_softmax
 using ..LinearResponse: LRespCache
-using ..Residuals: fixed_radius, inner_velocity, outer_velocity,
+using ..Residuals: fixed_radius, inner_velocity, outer_velocity, NUCLEAR_MIN_T,
                    BoundarySpec, EqLayout, NewtonScales, OldStageData, idx_E, idx_F,
                    SIMPLEX_COMP_MIN, _clamp_simplex_pair, _resid_ws, comp_moments,
                    compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!,

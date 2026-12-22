@@ -759,7 +759,7 @@ end
     proc_z  = diag_out === nothing ? nothing : zeros(Float64, 9, nz)   # sink: ε_nuc by process (NucNet `proc_out`)
     if lnuc
         titan_pfor(nz) do k
-            if pval(Tθ[k]) < 1.0e5
+            if pval(Tθ[k]) < NUCLEAR_MIN_T
                 @inbounds for i in 1:ny
                     Ydot_z[i, k] = zero(T)
                 end
