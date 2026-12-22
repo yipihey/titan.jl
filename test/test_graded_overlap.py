@@ -1,13 +1,59 @@
 import sys
 import unittest
+from math import exp,frexp,log
 from pathlib import Path
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from graded_overlap import coverage
-from graded_emission import region
+from graded_emission import region,signed_regions,CHANNELS
+from graded_exchange import check,read
 
 
 class Overlap(unittest.TestCase):
+    def test_neutral_cycle(self):
+        data = Path(__file__).resolve().parents[1]/"docs/verification/graded-start/cycle.csv"
+        rows = read(data)
+        self.assertEqual(len(rows),8)
+        for r in rows:
+            # Separate division, exponentiation and subtraction of log K
+            # introduce roundoff at the scale of the individual log constants.
+            expected = (4.51383-4.478007)*1.602176634e-12/(1.380649e-16*r["T"])
+            self.assertAlmostEqual(log(r["q3"]),expected,places=12)
+            self.assertAlmostEqual(r["log_cycle"],log(r["qex"]/r["guard"])-expected,places=12)
+            self.assertEqual(r["net_fraction"],abs(r["net"])/r["gross"])
+        r = rows[-1]
+        self.assertEqual((r["step"],r["k"]),(599,15))
+        self.assertLess(r["q3"]*r["guard"],r["q"])
+        self.assertLess(r["q"],r["qex"])
+        self.assertGreater(r["nx"],0.)
+        self.assertGreater(r["h2_3b"],0.)
+        self.assertLess(r["hd3"],0.)
+
+    def test_exchange_profile(self):
+        frame = {"logT":[3.]}
+        for name in (*CHANNELS,"net"):
+            x = {"neutral":3.,"hd":-2.,"net":1.}.get(name,0.)
+            frac,e = frexp(x)
+            frame["frac_h2_rate_"+name]=[frac]
+            frame["exp2_h2_rate_"+name]=[float(e)]
+        row = dict(k=1,q=1.,q3=2.,guard=1.,qex=2.,v=1.,h2_3b=3.,fr=-1.,nx=3.)
+        self.assertEqual(check([row],frame)["log_cycle"],0.)
+        with self.assertRaises(ValueError):
+            check([dict(row,nx=2.)],frame)
+
+    def test_signed_channels(self):
+        def shell(net,loss):
+            channels = {k+"_molecules_s":0. for k in CHANNELS}
+            channels.update(neutral_molecules_s=net+1,lw_molecules_s=-1.)
+            return dict(net_molecules_s=net,gas_loss_erg_s=loss,**channels)
+        a,b = signed_regions([shell(-2,9),shell(0,99),shell(2,-1)],[0,1,2,3],2)
+        self.assertEqual((a["net_s"],b["net_s"]),(2,-2))
+        self.assertEqual((a["inner_fraction"],b["inner_fraction"]),(0,1))
+        self.assertEqual((a["gas_loss_erg_s"],b["gas_loss_erg_s"]),(-1,9))
+        self.assertEqual((b["neutral_s"],b["lw_s"]),(-1,-1))
+        _,empty = signed_regions([shell(1,0)],[0,1],1)
+        self.assertIsNone(empty["inner_fraction"])
+
     def test_integrated_profile(self):
         grid = [0,1,2,4,8]
         self.assertEqual(region([2,-3,4,-1],grid,2),

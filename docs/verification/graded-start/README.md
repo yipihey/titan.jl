@@ -95,18 +95,36 @@ original grid including the outer boundary region. Compare a fresh
 101-shell control at the same revision and settings. This is a proposed
 comparison. The present pair establishes only inner-grid sensitivity.
 
+## Extension to higher density
+
+Both calculations crossed 10⁸ and 10⁹ cm⁻³ on steps 224 and 258.
+At 10⁹ the common central volume gives 649.217 K and xH₂ = 0.0133725.
+The fine minus coarse differences are −5.17e−7 K and +2.74e−11.
+Only 3.67e−10 of the absolute line power is inside the refined region
+at matched density. These comparisons do not yet test a stellar shock.
+
+At 10²¹ cm⁻³ on Run 106, the same region contains 96.0% of the
+absolute net chemistry but only 0.212% of the absolute line power.
+The [chemical rates](chemistry.csv) separate shells with net production
+and net destruction before integrating. Half of formation lies inside
+shell 14, half of destruction inside shell 17, and half of line power
+inside shell 53. The chemical sign is an instantaneous endpoint
+diagnostic. Read the [HD cycle check](cycle.md) before interpreting
+the near-cancelling channels.
+
 ### Reproduce the overlap check
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 438 and Run 107 through at least 188.
+Run 106 through step 599 and Run 107 through at least 259.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 7 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 9 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 awk -F, 'NR==1 || $2==1' "$OUT/pair/matched.csv" > "$OUT/central.csv"
 python3 test/test_graded_overlap.py
 python3 scripts/graded_overlap.py "$OUT/pair" > "$OUT/overlap.csv"
-python3 scripts/graded_emission.py "$F" > "$OUT/emission.csv"
+python3 scripts/graded_emission.py "$F" --through 21 > "$OUT/emission.csv"
+python3 scripts/graded_emission.py "$F" --through 21 --chemistry > "$OUT/chemistry.csv"
 ```

@@ -3,7 +3,7 @@ include("graded_ledger.jl")
 import Titan.Residuals as R
 using Titan.FreeEnergyEOS: E0_H
 
-function reference_probe(st,cfg,cols,k)
+function reference_composition(st,cfg,k)
     rho,T = st.rho[k],st.T[k]
     x = view(st.x_chem,:,k)
     inc = cfg.microphysics.include_deuterium
@@ -13,6 +13,11 @@ function reference_probe(st,cfg,cols,k)
     X,Y,doh,nn = R._chem_comp_from_nuc(Float64,rho,cfg,Y_nuc)
     d = R.species_densities(rho,X,Y,x[R.I_HP],x[R.I_H2],x[R.I_HEP],x[R.I_HEPP];
         include_D=inc,d_over_h=doh,xDp=inc ? x[R.I_DP] : 0.,xHD=inc ? x[R.I_HD] : 0.)
+    (;rho,T,x,Y_nuc,metals,par,d,nn)
+end
+
+function reference_probe(st,cfg,cols,k)
+    (;rho,T,x,Y_nuc,metals,par,d,nn) = reference_composition(st,cfg,k)
     H,He1,He2 = map(c->isnothing(c) ? nothing : c[k],cols)
     function energies(temp)
         p,u,_,a = R._eval_eos_cr(rho,temp,cfg;Y_nuc,x_chem=x,E_g=view(st.E,:,k),
