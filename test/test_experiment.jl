@@ -201,7 +201,10 @@ end
     d["solver"]["dterr_rtol"] = eps(Float64)
     strict = Titan.Config.config_from_dict(d)
     error_log = NamedTuple[]
-    r = advance_step!(st,nk,strict,bc,L;error_log)
+    stage_log = NamedTuple[]
+    r = advance_step!(st,nk,strict,bc,L;error_log,stage_log)
+    @test [e.stage for e in stage_log] == [:tr, :bdf]
+    @test all(e -> e.status == :converged && e.attempt == 1, stage_log)
     @test !r.ok && r.mode == :error_floor
     @test !only(error_log).accepted && only(error_log).value==r.err_est
     @test isfinite(r.err_est) && r.err_est > TRBDF2_ACCEPT_LIMIT
@@ -210,9 +213,20 @@ end
     @test NewtonKrylov._BAND_CHUNK == 25 && length(nk.δd_band) == nk.n
 
     stage = copy(st)
+    plain = copy(st)
+    plain_nk = NKWorkspace(L.neqn, st.nz+1)
+    traced_nk = NKWorkspace(L.neqn, st.nz+1)
     for _ in 1:2
         empty!(error_log)
-        step = advance_step!(st,nk,cfg,bc,L;st_g_out=stage,error_log)
+        empty!(stage_log)
+        gm = traced_nk.gmres_total
+        step = advance_step!(st,traced_nk,cfg,bc,L;st_g_out=stage,error_log,stage_log)
+        @test isequal(step,advance_step!(plain,plain_nk,cfg,bc,L))
+        @test isequal(st,plain)
+        @test sum(e.gmres for e in stage_log) == traced_nk.gmres_total - gm
+        @test all(e -> e.wall_s >= 0 && e.dt_s > 0, stage_log)
+        @test last(stage_log).dt_s == step.dt_used
+        @test sum(e.newton for e in stage_log if e.attempt == last(stage_log).attempt) == step.niters
         @test step.ok && step.mode == :trbdf2
         @test count(e->e.accepted,error_log)==1 && last(error_log).accepted
         @test last(error_log).value==step.err_est && last(error_log).dt_s==step.dt_used

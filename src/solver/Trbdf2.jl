@@ -227,9 +227,32 @@ function _check_ir(st,cfg,bc)
         throw(ArgumentError("Transient IR requires an initially isotropic lab-frame bath"))
 end
 
+@inline function _stage_work!(log, attempt, name, dt, lines, state, old, nk, args...; kwargs...)
+    log === nothing && return _solve_stage!(lines,state,old,nk,args...;kwargs...)
+    gmres = nk.gmres_total
+    start = time_ns()
+    result = nothing
+    try
+        result = _solve_stage!(lines,state,old,nk,args...;kwargs...)
+    finally
+        # A thrown EOS error still costs time and linear iterations. Leave
+        # the Newton count missing when the solver did not return a result.
+        elapsed = (time_ns()-start)*1e-9
+        push!(log,(;attempt, stage=name, dt_s=dt, wall_s=elapsed,
+                    status=result === nothing ? :exception : result.converged ? :converged : :failed,
+                    newton=result === nothing ? missing : result.niters,
+                    gmres=nk.gmres_total-gmres,
+                    cauchy=result === nothing ? missing : result.ncauchy))
+    end
+    result
+end
+
 """Advance one step, retrying failed stages. A failed result leaves the physical
 state untouched. Rejection counters include all attempted steps. A hard cap
-or physical bound below dt_min cannot be satisfied by rounding dt upward."""
+or physical bound below dt_min cannot be satisfied by rounding dt upward.
+Optional `stage_log` appends each stage solve, including retries within an
+attempt. Its dt_s is the proposed full step. Timing excludes step setup,
+error control and logging. Stage convergence alone does not imply acceptance."""
 function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::BoundarySpec,
                        L::EqLayout; dt_cap::Float64 = Inf, target::Float64 = Inf, u_grid_prescribed = nothing,
                        evolve_composition::Bool = true,
@@ -238,6 +261,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        st_g_out::Union{Nothing,SimState} = nothing,
                        midpoint_log = nothing,
                        error_log = nothing,
+                       stage_log = nothing,
                        lines::Union{Nothing,H2Coupling} = nothing)
     evolve_composition || throw(ArgumentError("Composition is evolved implicitly according to the configured network"))
     check_h2_mode(st, cfg, lines)
@@ -252,7 +276,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     nrej_err = 0
     radiation_retry = false
 
-    for _ in 1:cfg.solver.max_retries
+    for attempt in 1:cfg.solver.max_retries
         # An error retry can change a proposed landing on target into
         # a step leaving less than dt_min. Recheck the shortened proposal.
         if isfinite(target)
@@ -280,7 +304,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 copyto!(st_g, st_n)
                 old_n = build_old_stage(st_n, cfg)
                 _predict_lagrangian!(st_g, st_n, cfg, bc, GAMMA * dt)
-                res1 = _solve_stage!(lines, st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
+                res1 = _stage_work!(stage_log, attempt, :tr, dt, lines, st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
                                      u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
 
                 if res1.converged
@@ -313,7 +337,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     if old_s !== nothing
                         allow_csr = (res1.niters <= 10 && res1.ncauchy == 0)
                         line_seed = get(res1,:line_seed,nothing)
-                        res2 = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
+                        res2 = _stage_work!(stage_log, attempt, :bdf, dt, lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                              u_grid_prescribed = ug_step, trace_x_weight, underflow_guard, line_seed,
                                              allow_cross_stage_reuse = allow_csr)
                         st2_it     = res2.niters
@@ -328,7 +352,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         if !res2.converged && (need_csr_retry || line_seed !== nothing)
                             copyto!(st, st_g)
                             _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
-                            res2_fb = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
+                            res2_fb = _stage_work!(stage_log, attempt, :bdf_retry, dt, lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                                     u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
                                                     allow_cross_stage_reuse = false)
                             st2_it     = res2_fb.niters
@@ -424,7 +448,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 if nrej_newton >= 4
                     copyto!(st, st_n)
                     _predict_lagrangian!(st, st_n, cfg, bc, dt)
-                    res_be = _solve_stage!(lines, st, old_n, nk, cfg, bc, L, dt, 1.0;
+                    res_be = _stage_work!(stage_log, attempt, :be_fallback, dt, lines, st, old_n, nk, cfg, bc, L, dt, 1.0;
                                            u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                     if res_be.converged
                         _commit_step!(st,dt,clock)
@@ -443,7 +467,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 old_n = build_old_stage(st_n, cfg)
                 θ = cfg.solver.integrator == :be ? cfg.solver.theta_be : 1.0
                 _predict_lagrangian!(st, st_n, cfg, bc, dt)
-                res_be = _solve_stage!(lines, st, old_n, nk, cfg, bc, L, dt, θ;
+                res_be = _stage_work!(stage_log, attempt, :be, dt, lines, st, old_n, nk, cfg, bc, L, dt, θ;
                                        u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                 if res_be.converged
                     _commit_step!(st,dt,clock)
