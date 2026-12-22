@@ -2,6 +2,20 @@ module SurfaceWeightChecks
 using Test, Titan
 using Titan.Constants: M_SUN
 using Titan.Trbdf2: error_peak
+include("audit_collar.jl")
+
+@testset "Partial ionization and the zero-flux limit under shell subdivision" begin
+    for n in (1,2,4)
+        for speed in (-1e8,0.)
+            p = collar(n,speed)
+            @test p.weight == 1 && p.value > 1
+        end
+        stagnant = halo(n,0.)
+        @test stagnant.value == halo(n,1e-18).value
+        @test stagnant.weight == 1
+        @test halo(n,100.).value ≈ halo(1,100.).value
+    end
+end
 
 @testset "Surface mass weighting retains fast inflow" begin
     s,cfg,_ = Titan.ABN02.production(:eulerian;nz=12)

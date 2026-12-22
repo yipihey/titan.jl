@@ -1,5 +1,9 @@
 # Eulerian ABN02 solver audit
 
+The [follow-up at 8439758d](collar.md) tests the new infall and halo
+weights. It finds changes in acceptance under shell subdivision and
+at exactly zero radiation flux.
+
 **Recommendation.** Retain the nuclear band change for further testing.
 Treat the late stellar trajectory as experimental. The equal-time test
 cuts the cost of one warmed step by a factor of 3.52. The gravitational
