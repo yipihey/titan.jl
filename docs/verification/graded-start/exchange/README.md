@@ -35,6 +35,9 @@ charged pair. In particular, forcing neutral exchange to match the
 existing three-body ratio would still underestimate this reference
 by 43%. A rate-only substitution is inadequate as a physical repair.
 
+The [state sum, free-energy and cooling checks](spectrum.md) extend
+this comparison to the gas energy and the early Run 106 trajectory.
+
 ## Initial perturbation
 
 The [fixed-bath calculation](clock.csv) isolates the reaction
