@@ -8,6 +8,8 @@ hydrogen nuclei cm⁻³ (steps 166, 353 and 438). The original
 
 See the [coupled step profile](profile/README.md) for the cost of these
 sweeps and the separate question of what limits the physical timestep.
+The [line iteration comparison](options/README.md) tests two ways to
+reduce repeated solves at fixed physical time.
 
 ## Results
 

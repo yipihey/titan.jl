@@ -1,0 +1,91 @@
+"""Check physical intervals, stage closure and yield of the line predictors."""
+import csv
+from math import fsum, sqrt, ulp
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]/"docs/verification/graded-transfer/options"
+
+
+def read(path):
+    with path.open() as f:
+        return list(csv.DictReader(f))
+
+
+class LineControls(unittest.TestCase):
+    def test_free_interval(self):
+        folder = ROOT/"interval"
+        steps = read(folder/"steps.csv")
+        start = read(folder/"inputs.csv")[0]
+        control,both,restart = steps[:4],steps[4:8],steps[8:]
+        self.assertEqual(len(steps),10)
+        for label,series in (("control",control),("both",both)):
+            self.assertEqual([int(r["step"]) for r in series],list(range(310,314)))
+            last = start
+            for r in series:
+                self.assertEqual(r["label"],label)
+                self.assertTrue(0<=float(r["closure"])<=1e-6)
+                dt = fsum(float(r[key])-float(last[key]) for key in ("time","time_lo"))
+                self.assertEqual(dt,float(r["dt_used"]))
+                last = r
+            self.assertEqual(float(last["time_lo"]),0)
+        self.assertEqual(control[-1]["time"],both[-1]["time"])
+        for r,b in zip(restart,both[2:],strict=True):
+            self.assertEqual(r["label"],"restart")
+            for k in ("step","time","time_lo","dt_used","err_est","niters","gmres",
+                      "closure","imbalance","held_erg","escaped_erg"):
+                self.assertEqual(r[k],b[k])
+        profiles = read(folder/"profiles.csv")
+        self.assertEqual([int(p["k"]) for p in profiles],list(range(1,102)))
+        self.assertLess(max(abs(float(p["T1"])-float(p["T"])) for p in profiles),8.27e-6)
+        self.assertLess(max(abs(float(p["x1"])-float(p["x"])) for p in profiles),6.17e-10)
+
+    def test_work_windows(self):
+        data = read(ROOT/"windows.csv")
+        for run,last in (("cloud101",820),("cloud137",310)):
+            first = 1
+            for row in data:
+                if row["run"]!=run:
+                    continue
+                self.assertEqual(int(row["first"]),first)
+                first = int(row["last"])+1
+                self.assertLessEqual(float(row["final_relative_max"]),1e-6)
+                self.assertLessEqual(float(row["final_thermal_max"]),1e-6)
+                if int(row["retries"])==0:
+                    count = first-int(row["first"])
+                    self.assertEqual(int(row["transfers"])+int(row["reuse"])+int(row["held_repeats_no_retry"]),
+                                     int(row["gas_solves"])+2*count)
+            self.assertEqual(first,last+1)
+
+    def test_stages(self):
+        for step in ("310","820"):
+            folder = ROOT/step
+            work = read(folder/"work.csv")
+            states = read(folder/"states.csv")
+            stages = read(folder/"stages.csv")
+            self.assertEqual([w["label"] for w in work],["cold","seed","midpoint","both","control"])
+            self.assertEqual(len(stages),2*len(work))
+            for w,z,a,b in zip(work,states,stages[::2],stages[1::2],strict=True):
+                self.assertEqual({r["step"] for r in (w,z,a,b)},{step})
+                self.assertEqual({r["label"] for r in (w,z,a,b)},{w["label"]})
+                self.assertEqual(w["matched"],"true")
+                self.assertEqual(w["dt_used"],work[0]["dt_used"])
+                self.assertEqual((a["point"],b["point"]),("midpoint","endpoint"))
+                for key,target in (("newton","niters"),("gmres","gmres"),("predictions","predictions")):
+                    self.assertEqual(int(a[key])+int(b[key]),int(w[target]))
+                for stage in (a,b):
+                    for key in ("thermal","relative"):
+                        self.assertTrue(0<=float(stage[key])<=1e-6)
+                for key in ("held","escaped"):
+                    power = float(a[key])/sqrt(2)+(1-1/sqrt(2))*float(b[key])
+                    value = float(z[key+"_erg"])
+                    self.assertAlmostEqual(value,float(w["dt_used"])*power,delta=4*ulp(value))
+                if w["label"] in ("cold","control"):
+                    for key in ("max_rho","max_T","max_K","max_u","max_xH2","max_pop"):
+                        self.assertEqual(float(z[key]),0)
+            self.assertEqual(dict(states[0],label="control"),states[-1])
+
+
+if __name__=="__main__":
+    unittest.main()

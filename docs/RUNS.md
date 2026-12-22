@@ -309,6 +309,11 @@ an experimental change to the numerical trajectory. Check energy,
 profiles and work over the same physical interval before using it for
 science. The default is off.
 
+The [graded cloud comparison](verification/graded-transfer/options/README.md)
+measures these options separately and together on archived states. For
+new numerical comparisons the combined flags are
+`--h2-iteration midpoint_secant --h2-local-start`.
+
 On a fresh Eulerian cloud, `--h2-iteration midpoint_secant` also
 estimates the first endpoint field from the start and converged
 trapezoidal midpoint of this attempt. The time fraction of the latter
