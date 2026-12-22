@@ -141,16 +141,7 @@ function export_lines(st,cfg,bc,solved,analytic,out,label)
     frames.record_frame!(rec,st,cfg;bc,frame)
 end
 
-# Subdivide each shell for the transfer integral only. Preserve piecewise
-# constant temperature, composition and density and linear face velocities.
-function split_faces(x,n)
-    n == 1 && return copy(x)
-    sub = Float64[]
-    for k in 1:length(x)-1
-        append!(sub,range(x[k],x[k+1];length=n+1)[1:n])
-    end
-    push!(sub,last(x))
-end
+include("h2_subdivision.jl")
 
 function evaluate(label,lines,lv,out; thin_tol=0.01, ntol=1e-3, subdivisions=1, native=false, quadrature=(;), tables=nothing)
     st,cfg,bc = Experiment.reference(label,-1.0)
