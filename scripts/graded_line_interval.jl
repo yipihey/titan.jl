@@ -42,10 +42,12 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references)
     st
 end
 
-function line_interval(lit,root,out,first_step="309",mode="adaptive")
+function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4")
     mode in ("adaptive","fixed") || error("Expected adaptive or fixed")
     first = parse(Int,first_step)
-    steps = first:first+4
+    n = parse(Int,count)
+    n>=3 || error("Need a restart point before the two final control steps")
+    steps = first:first+n
     tables = replay_tables(lit,root)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     first>=0 && latest.step>=last(steps) && cfg.solver.h2_iteration===:secant && !cfg.solver.h2_local_start ||
@@ -62,7 +64,7 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive")
     end
     # Halfway through the next step avoids a tiny terminal interval caused by
     # a small change in adaptive proposals. Use the solver's normal output clock.
-    target = refs[first+3].time + refs[first+4].dt/2
+    target = refs[last(steps)-1].time + refs[last(steps)].dt/2
     trial = line_config(cfg,true,true)
     if mode=="fixed"
         fixed = evolve_interval(tables,trial,bc,refs[first],target,out,"fixed",refs)
@@ -76,7 +78,8 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive")
     control = evolve_interval(tables,cfg,bc,refs[first],target,out,"control",refs)
     control.step==last(steps) || error("Control missed the archived prefix")
     both = evolve_interval(tables,trial,bc,refs[first],target,out,"both",refs)
-    start,c = load_checkpoint(joinpath(out,"step-$(first+2).h5"))
+    start,c = load_checkpoint(joinpath(out,"step-$(both.step-2).h5"))
+    start.step>first || error("Not enough accepted steps for restart comparison")
     c==trial && start.time<target || error("Invalid restart")
     replay = evolve_interval(tables,trial,bc,start,target,out,"restart",refs)
     isequal(replay,both) && hashes==Experiment.digest.(paths) || error("Changed state")

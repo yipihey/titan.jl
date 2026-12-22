@@ -20,6 +20,15 @@ class LineControls(unittest.TestCase):
     def test_transition(self):
         self.check_interval(ROOT/"transition",350,0.00472,1.23e-6)
 
+    def test_extended_transition(self):
+        folder = ROOT/"extended"
+        self.check_interval(folder,350,0.001023,1.087e-6,count=10)
+        rows = read(folder/"steps.csv")
+        for series,expected in ((rows[:10],(151,324,1964)),(rows[10:20],(114,256,1517))):
+            self.assertEqual(tuple(sum(int(r[k]) for r in series)
+                                   for k in ("transfers","niters","gmres")),expected)
+        self.assertEqual(rows[0]["dt_used"],rows[10]["dt_used"])
+
     def test_fixed_schedule(self):
         folder = ROOT/"transition"
         trial = folder/"fixed"
@@ -39,18 +48,18 @@ class LineControls(unittest.TestCase):
             for key,bound in (("T",1.93e-4),("x",2.06e-9),("u",0.00557)):
                 self.assertLess(abs(float(r[key])-float(s[key])),bound)
 
-    def check_interval(self,folder,first,t_max,x_max):
+    def check_interval(self,folder,first,t_max,x_max,count=4):
         steps = read(folder/"steps.csv")
         inputs = read(folder/"inputs.csv")
         start = inputs[0]
-        self.assertEqual([int(r["step"]) for r in inputs],list(range(first,first+5)))
-        control,both,restart = steps[:4],steps[4:8],steps[8:]
-        for r,s in zip(control[:3],inputs[1:4],strict=True):
+        self.assertEqual([int(r["step"]) for r in inputs],list(range(first,first+count+1)))
+        control,both,restart = steps[:count],steps[count:-2],steps[-2:]
+        for r,s in zip(control[:-1],inputs[1:-1],strict=True):
             for k in ("time","time_lo"):
                 self.assertEqual(r[k],s[k])
-        self.assertEqual(len(steps),10)
+        self.assertEqual(len(steps),2*count+2)
         for label,series in (("control",control),("both",both)):
-            self.assertEqual([int(r["step"]) for r in series],list(range(first+1,first+5)))
+            self.assertEqual([int(r["step"]) for r in series],list(range(first+1,first+count+1)))
             last = start
             for r in series:
                 self.assertEqual(r["label"],label)
@@ -60,7 +69,7 @@ class LineControls(unittest.TestCase):
                 last = r
             self.assertEqual(float(last["time_lo"]),0)
         self.assertEqual(control[-1]["time"],both[-1]["time"])
-        for r,b in zip(restart,both[2:],strict=True):
+        for r,b in zip(restart,both[-2:],strict=True):
             self.assertEqual(r["label"],"restart")
             for k in ("step","time","time_lo","dt_used","err_est","niters","gmres",
                       "closure","imbalance","held_erg","escaped_erg"):

@@ -121,6 +121,32 @@ difference falls from 1.123e−5 to 3.369e−8. This isolates the effect
 of changing the step sequence for this particular interval. It does
 not establish which numerical path is closer to the physical solution.
 
+## Extending through step 360
+
+From the same checkpoint 350, stop halfway through archived step 360.
+The [two trajectories](extended/steps.csv) each advanced 526,394,323.57 s
+in ten steps with the same first duration. The control reproduced the
+first nine archived states exactly. Reloading the accelerated checkpoint
+358 reproduced the final two states exactly in fresh workspaces.
+
+| Ten steps | Control | Both predictors |
+|---|---:|---:|
+| Transfers | 151 | 114 |
+| Newton iterations | 324 | 256 |
+| GMRES iterations | 1964 | 1517 |
+| Peak closure defect | 2.0471e−7 | 4.1621e−7 |
+| H₂ escape (erg) | 7.25439195e44 | 7.25439597e44 |
+| Signed energy imbalance (erg) | −7.101e37 | −2.719e37 |
+| Last nine steps (wall seconds) | 358.75 | 247.15 |
+
+The warm time decreased 31.1%. The [endpoint profiles](extended/profiles.csv)
+differed by at most 1.246e−5 in relative density, 0.001023 K in
+temperature, 0.361 cm/s in face velocity, 1.087e−6 in xH₂ and
+1.771e−7 in level fraction. The integrated escaping energy difference
+was 5.54e−7 relative. The closure test applies to individual stages,
+not accumulated abundance error. This trial overlaps the four-step
+comparison and does not provide an independent sample of a new regime.
+
 ## Reproduce
 
 Use the audit checkout for scripts, the original archived projects
@@ -137,5 +163,6 @@ julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/gr
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/interval"
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/transition" 350
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/transition/fixed" 350 fixed
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/extended" 350 adaptive 10
 python3 -B test/test_graded_lines.py
 ```
