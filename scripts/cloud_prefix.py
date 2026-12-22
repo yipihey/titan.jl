@@ -100,6 +100,18 @@ def clock(path, *, precise=False):
     return (int(step), *map(float,parts))
 
 
+def time_sum(a,b):
+    """TwoSum, with the same separate roundings as solver/TargetTime.jl."""
+    hi = a+b
+    v = hi-a
+    return hi,(a-(hi-v))+(b-v)
+
+
+def clock_after(previous,dt):
+    hi,error = time_sum(previous[0],dt)
+    return time_sum(hi,error+previous[1])
+
+
 def valid_advance(previous, current, dt):
     t, lo = previous
     end, tail = current
@@ -107,14 +119,8 @@ def valid_advance(previous, current, dt):
         return False
     # Reproduce each rounding separately. A requested output may discard
     # only the rounding of its final duration, never a tick at the epoch.
-    hi = t + dt
-    v = hi - t
-    residual = ((t - (hi - v)) + (dt - v)) + lo
-    if hi + residual != end:
-        return False
-    v = end - hi
-    error = (hi - (end - v)) + (residual - v)
-    return tail == error or (tail == 0 and math.fsum((end,-t,-lo)) == dt)
+    hi,error = clock_after(previous,dt)
+    return hi == end and (tail == error or (tail == 0 and math.fsum((end,-t,-lo)) == dt))
 
 
 def collect(run, stop, *, input_files=INPUTS, start=0):

@@ -14,6 +14,7 @@
 # each shell's convective heat from flux differences at the same stages.
 include("experiment.jl")
 include("replay_tables.jl")
+include("refinement_clock.jl")
 using Titan
 using Titan.EnergyLedger: check_trbdf2_energy
 using Titan.Trbdf2: H2Coupling, advance_step!, check_h2_mode, _line_snapshot,
@@ -117,7 +118,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
     initial,a = load_checkpoint(paths[1])
     expected,b = load_checkpoint(paths[2])
     a == cfg == b && initial.step == step-1 && expected.step == step &&
-        initial.time < expected.time && initial.r == expected.r || error("Invalid reference interval")
+        refinement_clock(initial) < refinement_clock(expected) && initial.r == expected.r || error("Invalid reference interval")
     L = Experiment.check_layout(initial,cfg)
     if convection
         cfg.mesh.geometry === :spherical && cfg.mesh.mode === :eulerian &&
@@ -129,10 +130,18 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
         Experiment.append_row(joinpath(out,"trial.csv"),
             (;step,initial_sha256=hashes[1],trial_sha256=hashes[2]))
     end
+    precise = hasproperty(initial,:time_lo)
+    free = !target_step && window_s === nothing
+    start,finish = refinement_clock(initial),refinement_clock(expected)
+    if precise && free
+        Titan.State.clock_after(start...,expected.dt)==finish ||
+            error("Not a free checkpoint interval. Check --target-step")
+    end
     stop = expected.time
     if window_s !== nothing
         stop = initial.time + window_s
-        initial.time < stop < expected.time || error("Window must end strictly inside the step")
+        finish = (stop,0.)
+        start < finish < refinement_clock(expected) || error("Window must end strictly inside the step")
         refine_cloud_step(tables,dir,joinpath(out,"reference"),step,[1];
                           convection,shells,momentum_face,target_step,trial_reference)
         hashes == Experiment.digest.(paths) || error("Reference files changed")
@@ -145,13 +154,28 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
         check_h2_mode(st,cfg,lines)
         escape = imbalance = 0.0
         for i in 1:n
-            target = i == n ? stop : initial.time + (stop-initial.time)*(i/n)
-            st.time < target || error("Unresolvable output time")
-            while st.time < target
+            goal = if i == n
+                finish
+            elseif precise && free
+                Titan.State.clock_after(start...,expected.dt*(i/n))
+            else
+                (initial.time + (stop-initial.time)*(i/n),0.)
+            end
+            target,tail = goal
+            refinement_clock(st) < goal || error("Unresolvable output time")
+            while refinement_clock(st) < goal
                 before,gm = copy(st),nk.gmres_total
-                cap = n==1 && !target_step && window_s === nothing ? Inf :
+                cap = if n==1 && free
+                    Inf
+                elseif precise && free
+                    refinement_cap(refinement_clock(st),goal,st.dt_next,cfg.solver.dt_min)
+                elseif precise
+                    Titan.State.target_cap(st.time,target,st.dt_next,cfg.solver.dt_min;lo=st.time_lo)
+                else
                     Experiment.target_cap(st.time,target,st.dt_next,cfg.solver.dt_min)
-                elapsed = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage)
+                end
+                landing = precise && !free ? (;target) : (;)
+                elapsed = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap=cap,st_g_out=stage,landing...)
                 res = elapsed.value
                 info = (;step,bins=n,bin=i,from_s=before.time,target_s=target,time_s=st.time,
                         res.dt_used,res.mode,res.niters,gmres=nk.gmres_total-gm,
@@ -159,7 +183,10 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                         proposal_s=before.dt_next,cap_s=cap,next_s=st.dt_next,
                         rejected_newton=st.ctrl.n_reject_newton-before.ctrl.n_reject_newton,
                         rejected_error=st.ctrl.n_reject_err-before.ctrl.n_reject_err)
-                if !(res.ok && res.mode==:trbdf2 && before.time < st.time <= target)
+                if precise
+                    info = (;info...,from_lo_s=before.time_lo,target_lo_s=tail,time_lo_s=st.time_lo)
+                end
+                if !(res.ok && res.mode==:trbdf2 && refinement_clock(before) < refinement_clock(st) <= goal)
                     Experiment.append_row(joinpath(out,"incomplete.csv"),info)
                     error("Cannot compare this interval using TR-BDF2 only: $info")
                 end
@@ -190,7 +217,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
             end
         end
         hashes == Experiment.digest.(paths) || error("Reference files changed")
-        st.time == stop && st.r == expected.r || error("Unmatched endpoint")
+        refinement_clock(st) == finish && st.r == expected.r || error("Unmatched endpoint")
         if n==1
             st.step == step || error("Single interval required multiple accepted steps")
             window_s === nothing && !isequal(st,expected) && error("Original step did not reproduce from disk")
@@ -203,6 +230,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
                imbalance_erg=imbalance,delta_rho_max=rel(st.rho,base.rho),
                delta_T_max=rel(st.T,base.T),delta_xH2_max=maximum(abs,st.x_chem[I_H2,:]-base.x_chem[I_H2,:]),
                delta_escape_erg=previous === nothing ? missing : escape-previous.escape)
+        precise && (row = (;row...,time_lo_s=st.time_lo))
         Experiment.append_row(joinpath(out,"resolution.csv"),row)
         println(row)
         flush(stdout)
