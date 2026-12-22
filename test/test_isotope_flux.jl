@@ -40,15 +40,36 @@ using Titan.NewtonKrylov: NKWorkspace, _row_weights, _apply_active_floor_project
         end
     end
     # A steep rising profile on a mesh expanding outwards. For
-    # inward velocity the legacy 4-arg centre-spaced slope gives a negative face abundance,
-    # whereas both `graded_face` and face-monotone 5-arg `vanleer_face` remain bounded in `(q[1], q[2])`.
+    # inward velocity the old slope gives a negative face abundance.
     r = [0.,1.,3.,7.]
     rc = [0.5,2.,5.]
     q = [1.e-18,1.e-7,7.e-6]
-    @test q[2] - Titan.MeshMotion.vanleer_slope(q,rc,2,3)*(rc[2]-r[2]) < 0
-    @test q[1] < vanleer_face(q,r,rc,-1.,2,3) < q[2]
+    @test vanleer_face(q,r,rc,-1.,2,3)<0
     @test q[1]<graded_face(q,r,rc,-1.,2,3)<q[2]
     @test graded_face(reverse(q),-reverse(r),-reverse(rc),1.,3,3)==graded_face(q,r,rc,-1.,2,3)
+end
+
+@testset "Residual and trial isotope rows use bounded material transport" begin
+    r = [0.,1.,3.,7.]
+    rc = [0.5,2.,5.]
+    ws = (;rθ=r,rcθ=rc,ur=[0.,-1.,-1.,-1.],C_mix=[0.,2.,1.,0.])
+    bc = Titan.Residuals.BoundarySpec(outer_kind=:inflow,Y_outer=[0.25])
+    function row(q; balanced=nothing,lagrangian=false,mixing=true)
+        face,mix = similar(q,4),similar(q,4)
+        Titan.Residuals._isotope_row!(similar(q),face,mix,reshape(q,1,3),1,
+                                      balanced,ws,bc,3,lagrangian,mixing)
+        face,mix
+    end
+    q = [1.e-18,1.e-7,7.e-6]
+    face,mix = row(q)
+    @test face == [q[1],graded_face(q,r,rc,-1.,2,3),q[3],0.25]
+    @test q[1] < face[2] < q[2]
+    @test mix == [0.,-2*(q[2]-q[1]),-(q[3]-q[2]),0.]
+    @test first(row(q;balanced=[0. 0.1 0.2])) == [q[1],0.1,0.2,0.25]
+    @test first(row(q;lagrangian=true))[2:3] == [0.,0.]
+    @test all(iszero,last(row(q;mixing=false)))
+    @test ForwardDiff.gradient(x->first(row(x))[2],q) ==
+          ForwardDiff.gradient(x->graded_face(x,r,rc,-1.,2,3),q)
 end
 
 @testset "Infall across the molecular maximum in Run 104" begin
@@ -56,8 +77,7 @@ end
     r = [3746756476434.5151,4851390489500.2031,6281697203873.3154,8133692772526.1338]
     rc = (r[1:end-1]+r[2:end])/2
     x = [0.99997397260092191,0.998013503168107,0.96298053094598002]
-    @test x[2] - Titan.MeshMotion.vanleer_slope(x,rc,2,3)*(rc[2]-r[2]) > 1
-    @test x[2] < vanleer_face(x,r,rc,-1.,2,3) < x[1]
+    @test vanleer_face(x,r,rc,-1.,2,3)>1
     face(q) = graded_face(q,r,rc,-1.,2,3)
     @test x[2]<face(x)<x[1]
     @test face(1 .- x) ≈ 1-face(x) atol=eps()
@@ -71,8 +91,7 @@ end
     r = [35798240552.326385,46352423716.009674,60018234170.13937,77713054552.90594]
     rc = (r[1:end-1]+r[2:end])/2
     energy = [1.555573997762727e10,-1.6994081404035784e10,-1.788764782676401e12]
-    @test energy[2] - Titan.MeshMotion.vanleer_slope(energy,rc,2,3)*(rc[2]-r[2]) > energy[1]
-    @test energy[2] < vanleer_face(energy,r,rc,-1.,2,3) < energy[1]
+    @test vanleer_face(energy,r,rc,-1.,2,3)>energy[1]
     face(q) = graded_face(q,r,rc,-1.,2,3)
     @test energy[2]<face(energy)<energy[1]
     @test face(energy) ≈ 1.4968543379974146e10
@@ -83,8 +102,7 @@ end
     r = [5866597885.009305,7596212180.872832,9835758411.921436,12735576789.347569]
     rc = (r[1:end-1]+r[2:end])/2
     he3 = [1.e-250,1.9200004010368923e-221,1.0000000082696295e-30]
-    @test he3[2] - Titan.MeshMotion.vanleer_slope(he3,rc,2,3)*(rc[2]-r[2]) < 0
-    @test vanleer_face(he3,r,rc,-1.,2,3) == 0.0 < he3[1]
+    @test vanleer_face(he3,r,rc,-1.,2,3)<0
     @test face(he3)==he3[1]
     @test all(isfinite,ForwardDiff.gradient(face,he3))
 end

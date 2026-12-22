@@ -1260,7 +1260,7 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
     Ydot_loc = zeros(Float64, ny, nz)
     RY       = Matrix{Float64}(undef, ny, nz)
     RY_cand  = Matrix{Float64}(undef, ny, nz)
-    faces_j  = joint ? Matrix{Float64}(undef, ny, nz) : Matrix{Float64}(undef, 0, 0)
+    faces_j  = joint ? Matrix{Float64}(undef, ny, nz) : nothing
     Ys_row   = Vector{Float64}(undef, nz)
     Yf_row   = Vector{Float64}(undef, nb)
     fm_row   = Vector{Float64}(undef, nb)
@@ -1287,18 +1287,7 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
         end
         joint && balanced_faces!(faces_j, Yθ_loc, rθ, rcθ, ur, nz)
         @inbounds for i in 1:ny
-            for k in 1:nz
-                Ys_row[k] = Yθ_loc[i, k]
-            end
-            Yf_row[1] = Ys_row[1]
-            fm_row[1] = 0.0
-            for j in 2:nz
-                Yf_row[j] = joint ? faces_j[i, j] : (is_lag ? 0.0 : vanleer_face(Ys_row, rθ, rcθ, ur[j], j, nz))
-                fm_row[j] = ltdc ? (-C_mix[j] * (Ys_row[j] - Ys_row[j - 1])) : 0.0
-            end
-            Yf_row[nb] = (bc.outer_kind == :inflow && ur[nb] < 0.0 && bc.Y_outer !== nothing && i <= length(bc.Y_outer)) ?
-                         Float64(bc.Y_outer[i]) : Ys_row[nz]
-            fm_row[nb] = 0.0
+            _isotope_row!(Ys_row,Yf_row,fm_row,Yθ_loc,i,faces_j,rws,bc,nz,is_lag,ltdc)
             for k in 1:nz
                 out[i, k] = (dmn[k] * Y_in[i, k] - old.dm[k] * old.Y_nuc[i, k]) / dt +
                             (dmdt[k + 1] * Yf_row[k + 1] - dmdt[k] * Yf_row[k]) +

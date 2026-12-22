@@ -1384,8 +1384,8 @@ end
         Ys_row = rws.row_z
         Yf_row = rws.row_f1
         fm_row = rws.row_f2
-        joint = cfg.hydro.balanced_isotope_flux
-        if joint
+        faces = nothing
+        if cfg.hydro.balanced_isotope_flux
             # Use the as-yet unwritten nuclear rows for the interior face
             # values. Each species copies its own faces into Yf_row before
             # overwriting that row. No temporary Dual matrix per assembly.
@@ -1394,19 +1394,8 @@ end
         end
         for i in 1:ny
             iy = idx_Y(L, i)
-            @inbounds for k in 1:nz
-                Ys_row[k] = Yθ[i, k]
-            end
-            Yf_row[1] = Ys_row[1]
-            fm_row[1] = zero(T)
-            @inbounds for j in 2:nz
-                Yf_row[j] = joint ? R[(j-1)*neqn+iy] :
-                    cfg.mesh.mode == :lagrangian ? zero(T) : graded_face(Ys_row, rθ, rcθ, ur[j], j, nz)
-                fm_row[j] = ltdc ? (-C_mix[j] * (Ys_row[j] - Ys_row[j - 1])) : zero(T)
-            end
-            Yf_row[nb] = (bc.outer_kind == :inflow && value(ur[nb]) < 0.0 && bc.Y_outer !== nothing && i <= length(bc.Y_outer)) ?
-                         T(bc.Y_outer[i]) : Ys_row[nz]
-            fm_row[nb] = zero(T)
+            _isotope_row!(Ys_row,Yf_row,fm_row,Yθ,i,faces,rws,bc,nz,
+                          cfg.mesh.mode == :lagrangian,ltdc)
             @inbounds for k in 1:nz
                 off = (k - 1) * neqn
                 R[off + iy] = (dmn[k] * Yn[i, k] - old.dm[k] * old.Y_nuc[i, k]) / dt +
