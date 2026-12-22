@@ -22,12 +22,12 @@ using Titan.Residuals: _absorbing_front_chi, _face_tie
             @test c_new === c_old
         end
 
-        # 2. Outgoing H- stellar photosphere (chi_up >> chi_dn, h = +0.55): bit-identical to SLABFLUX (n = ∞ SG)
+        # 2. Outgoing H- stellar photosphere (chi_up >> chi_dn, h = +0.55): bit-identical to SLABFLUX (n = 2 geometric)
         c_ph_old = interface_chi(10.0, 1.0e-3, 4e28, 4e28, 1e26, true)
         c_ph_new = _absorbing_front_chi(10.0, 1.0e-3, 0.10, 1.0e-4, 4e28, 4e28, 1e26, 0.55, true)
-        c_ph_sg  = log(10.0 / 1.0e-3) / (1.0 / 1.0e-3 - 1.0 / 10.0)
+        c_ph_geo = sqrt(10.0 * 1.0e-3)
         @test c_ph_new === c_ph_old
-        @test isapprox(c_ph_old, c_ph_sg; rtol = 1.0e-3)
+        @test isapprox(c_ph_old, c_ph_geo; rtol = 1.0e-12)
 
         # 3. Outgoing H II ionization front (thin cavity -> thick cold neutral absorber, h >= 0.50):
         #    tau_face = M_j * chi / A_j must collapse from >1e4 (arithmetic) to tau_m + tau_{s,p} + 1.0 (~1.015)

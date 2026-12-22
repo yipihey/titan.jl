@@ -110,47 +110,29 @@ end
 
 """
 Interface effective opacity `avchi` [cm² g⁻¹] between zones `j-1` and `j`:
-- Standard mass-weighted harmonic mean of `χ_m`, `χ_p`
-- When `slab_flux == true`, replaces with the Scharfetter-Gummel (`n = ∞`) slab effective
-  opacity across a steep transparency cliff (eliminating the dark-photosphere trap).
+- Standard mass-weighted arithmetic mean `(dm_m * χ_m + dm_p * χ_p) / (dm_m + dm_p)` when `slab_flux == false`
+  or optically thin (`τ_m + τ_p ≤ 0.05`).
+- When `slab_flux == true` and `τ_m + τ_p ≥ 0.50`, uses the `n = 2` (`χ ∝ (τ + τ_0)²`) geometric slab mean
+  `√(χ_m * χ_p)` from the `POPIII_SLABFLUX` family, avoiding both `n = 1` photospheric blackout/fold damming
+  and `n = ∞` over-cooling oscillations in convective stellar envelopes, with a smooth log-opacity ramp across
+  `0.05 < τ_m + τ_p < 0.50`.
 """
 @inline function interface_chi(chi_m, chi_p, dm_m, dm_p, A_j, slab_flux::Bool)
-    # chi_m, chi_p are mass opacities [cm² g⁻¹]; dm_m, dm_p are zone masses [g]
-    # Standard mass-weighted harmonic mean: (dm_m + dm_p) / (dm_m/chi_m + dm_p/chi_p)
-    # Wait: TITAN's standard interface opacity is mass-weighted arithmetic average for
-    # radiation force & diffusion: (dm_m * chi_m + dm_p * chi_p) / (dm_m + dm_p),
-    # while SLABFLUX uses harmonic/Scharfetter-Gummel across jumps.
     m_tot = dm_m + dm_p
     chi_arith = (dm_m * chi_m + dm_p * chi_p) / m_tot
     if !slab_flux
         return chi_arith
     end
-    # Half-zone column depths τ_m = χ_m * (dm_m / (2 A_j)), τ_p = χ_p * (dm_p / (2 A_j))
     M_m = 0.5 * dm_m / A_j
     M_p = 0.5 * dm_p / A_j
     tau_m = chi_m * M_m
     tau_p = chi_p * M_p
-    # Scharfetter–Gummel (n = ∞, exponential-in-τ) Bernoulli effective opacity across jumps:
-    #   χ_sg = ln(χ_m / χ_p) / (1/χ_p - 1/χ_m) = (χ_m * χ_p) / χ_lm,
-    # lying strictly between harmonic and geometric means so an opaque ionizing zone (χ_- ≫ χ_+)
-    # never dams its outgoing photospheric cooling flux (∂ln F / ∂ln T_- > 0).
-    ratio = chi_p / chi_m
-    u = ratio - 1.0
-    # Smooth C∞ logarithmic mean χ_lm = (χ_p - χ_m) / ln(χ_p / χ_m) (4th-order Taylor series for |u| < 1e-4
-    # matches to full 64-bit precision without jumping to mass-weighted chi_arith when dm_m != dm_p).
-    chi_lm = if abs(value(u)) < 1.0e-4
-        chi_m * (1.0 + u * (0.5 + u * (-1.0 / 12.0 + u * (1.0 / 24.0 - (19.0 / 720.0) * u))))
-    else
-        (chi_p - chi_m) / log(ratio)
-    end
-    chi_sg = (chi_m * chi_p) / chi_lm
-    # Blend toward arithmetic when optically thin (τ_m + τ_p ≤ 0.05) so thin radiation force is exact,
-    # reaching pure Scharfetter–Gummel χ_sg for τ_m + τ_p ≥ 0.50 with zero 1/(1+τ) arithmetic tail.
+    chi_slab = sqrt(chi_m * chi_p)
     tau_sum = tau_m + tau_p
     value(tau_sum) <= 0.05 && return chi_arith
-    value(tau_sum) >= 0.50 && return chi_sg
+    value(tau_sum) >= 0.50 && return chi_slab
     w_thick = smooth_ramp(tau_sum, 0.05, 0.50)
-    return chi_arith * exp(w_thick * log(chi_sg / chi_arith))
+    return chi_arith * exp(w_thick * log(chi_slab / chi_arith))
 end
 
 """
