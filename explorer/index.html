@@ -3453,7 +3453,10 @@ function chips() {
   const add = (lab, v) => c.push(`<div class="chip"><span>${lab}</span><b>${v}</b></div>`);
   add("step", s.step); add("t", finite(s.t_yr) ? s.t_yr.toExponential(6) + " yr" : "–"); add("Δt", fmt(s.dt_s) + " s"); add("log₁₀(ρ_c/m_H) in cm⁻³", finite(s.logn_c) ? s.logn_c.toFixed(2) : "–");
   add("T_c", fmt(s.T_c) + " K");
-  if (finite(s.has_protostar)) add("Protostar criterion", s.has_protostar ? "met" : "unmet");
+  if (finite(s.has_protostar)) {
+    add("Protostar criterion", s.has_protostar ? "met" : "unmet");
+    if (finite(s.centre_growth_ff)) add("Centre · Δln ρ per free-fall time", fmt(s.centre_growth_ff));
+  }
   if (finite(s.lw_outside_zones)) {
     const uncertain = RUNS[ST.run].frames[ST.i].f.lw_outside_fit?.some(Number.isNaN);
     add("Outside LW fit · 10–10,000 K", (uncertain ? "≥" : "") + s.lw_outside_zones + (s.lw_outside_zones===1 ? " shell" : " shells"));
