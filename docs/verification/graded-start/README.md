@@ -142,6 +142,13 @@ first face. Fine minus coarse gives +0.04034 K and −4.576e−6 in xH₂.
 The refined region contains only 2.23e−5 of the absolute line power
 and 3.53e−6 of the absolute net molecular production on the coarse grid.
 
+At 10¹⁴ cm⁻³ the crossings occur at steps 411 and 413. The central
+sphere has already passed a [maximum in molecular fraction](turnover/README.md).
+Linear matching gives 1758.764 K and xH₂ = 0.964574. Fine minus
+coarse is −0.0210 K and −3.10e−6. Both quadratic fits give a positive
+temperature difference (+0.0671 to +0.0752 K). The sign is unresolved.
+The refined region still contains only 0.0162% of the absolute line power.
+
 ### Sensitivity to interpolation
 
 The [density fits](interpolation.csv) repeat the common-sphere
@@ -172,11 +179,11 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 387.
+Run 106 through step 599 and Run 107 through at least 414.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 13 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 14 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 python3 -B scripts/graded_interpolation.py "$F" "$J" "$OUT/ages.csv" > "$OUT/interpolation.csv"
 python3 -B test/test_graded_interpolation.py

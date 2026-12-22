@@ -1,0 +1,42 @@
+"""Locate the change of sign in central H₂ chemistry on the two fixed grids."""
+from math import fsum
+from pathlib import Path
+import sys
+import csv
+
+from audit_inner_density import M_H, X
+from cloud_chemistry import CHANNELS
+from compare_cloud_states import shell_volume
+from compare_cloud_forces import snapshot
+from compare_line_profiles import combine, endpoint, write_table
+
+
+def turnover(roots,ages):
+    radius = None
+    for root,nz,count,column in zip(roots,(101,137),(1,2),("step","fine_cross"),strict=True):
+        first,last = (int(ages[n][column]) for n in (13,14))
+        for step in range(first-1,last+1):
+            snap = snapshot(root,step)
+            r = snap.state["r"][count]
+            if radius is None:
+                radius = r
+            if r!=radius or len(snap.mass)!=nz or snap.state["r"][0]!=0:
+                raise ValueError("Inconsistent central sphere")
+            # Exhaust the iterator to verify the line power at the surface.
+            shells = list(endpoint(root,step,snap,integrals=True))
+            s = combine(shells[:count])
+            rates = {k:s[k+"_molecules_s"] for k in (*CHANNELS,"net")}
+            scale = fsum(abs(rates[k]) for k in CHANNELS)
+            if abs(fsum(rates[k] for k in CHANNELS)-rates["net"]) > 2**-23*scale:
+                raise ValueError("Unresolved channel sum")
+            yield dict(nz=nz,step=step,time_s=snap.time,time_lo_s=snap.time_lo,r_cm=r,
+                       nH=s["mass_g"]*X/(M_H*shell_volume(0,r)),T=s["T_mass_K"],
+                       xH2=s["xH2"],hydrogen=s["hydrogen"],molecules=s["molecules"],
+                       **rates,scale=scale)
+
+
+if __name__=="__main__":
+    coarse,fine,path = map(Path,sys.argv[1:])
+    with path.open() as f:
+        ages = {int(r["logn"]):r for r in csv.DictReader(f)}
+    write_table(sys.stdout,list(turnover((coarse,fine),ages)))
