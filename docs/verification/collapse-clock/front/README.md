@@ -71,8 +71,8 @@ multiplied by the interval, is −0.058. This is a conditioning measure,
 not a trajectory prediction. The actual change in x was +1.11e−5.
 Temperature sensitivity and cancellations between large opposing
 channels also matter. In shell 15 the single-increment tests alone
-do not explain the closure gap. Separate the effects of solver error,
-state representation and rate evaluation before changing tolerances.
+do not explain the closure gap. The [tolerance and arithmetic tests](precision/README.md)
+isolate two sources of sensitivity at the same endpoint.
 Avoid interpreting the sign of the plotted snapshot rate as proof of
 net formation or destruction in the hot interior.
 

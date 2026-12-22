@@ -1,6 +1,6 @@
 # Replay the same quarter steps at one-decade changes in the two stopping
 # tolerances. Control must reproduce a verified refinement before trials.
-include("refine_cloud_step.jl")
+include("graded_front.jl")
 
 function trial_config(cfg,nt,ht)
     d = Titan.Config.config_to_dict(cfg)

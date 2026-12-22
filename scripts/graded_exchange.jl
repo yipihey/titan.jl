@@ -2,7 +2,7 @@
 include("graded_reference.jl")
 import Titan.PrimordialNet as P
 
-function neutral_cycle(st,cfg,k)
+function neutral_inputs(st,cfg,k)
     (;rho,T,d,metals,par) = reference_composition(st,cfg,k)
     ne = isnothing(metals) ? d.ne : d.ne+R.metal_ions_fixed_hhe(rho,T,d.nH2,d.nH,d.nHp,
         d.nHe,d.nHep,d.nHepp,d.ne,metals;par,mode=cfg.microphysics.metal_eos_mode).ne_I
@@ -10,6 +10,11 @@ function neutral_cycle(st,cfg,k)
     # No photon inputs needed for the dissociation constants or neutral rates.
     ions = P._molecular_intermediates(T,d,d.nH,ne,eq,Float64[],Float64[],nothing,true,Float64)
     h = P._neutral_h2(T,d,d.nH,ne,eq,Float64[],nothing,0.,ions.Btot,Float64)
+    (;rho,T,d,ne,eq,ions,h)
+end
+
+function neutral_cycle(st,cfg,k)
+    (;rho,T,d,ne,eq,ions,h) = neutral_inputs(st,cfg,k)
     df = P._scx(-eq.lnK_H,d.nDp,ne)
     dm = P._smooth_min4(d.nD,1e6*df+1e3*d.nD_tot*h.mol_t_gate)
     hd3 = h.R_3b_neu*(h.nH_mol*dm-P._xexp(ions.lnK_HD,d.nHD))

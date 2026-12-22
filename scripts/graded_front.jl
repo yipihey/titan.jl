@@ -13,7 +13,8 @@ function front_stage(st,old,cfg,bc,L,dt,θ,shells)
     # before the next residual evaluation reuses the workspace.
     map(shells) do k
         (;g=w.dmn[k],dm=w.dmdt[k]-w.dmdt[k+1],adv=adv(k)-adv(k+1),
-          mix=mix(k)-mix(k+1),chem=w.dmθ[k]*s[:dxH2_dt][k])
+          mix=mix(k)-mix(k+1),chem=w.dmθ[k]*s[:dxH2_dt][k],
+          residual=s[:residual][(k-1)*L.neqn+Titan.Residuals.idx_x(L,I_H2)])
     end
 end
 
