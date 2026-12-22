@@ -5,8 +5,8 @@ The indicator alone does not establish a hydrostatic protostar or a
 resolved accretion shock. These are diagnostic events only. They save
 milestone checkpoints without changing the step or physics.
 
-The [24 consecutive intervals](history.csv) use checkpoints from steps
-560–584 of the [101-shell cloud](../README.md). At steps 573 and 574
+The [92 consecutive intervals](history.csv) use checkpoints from steps
+560–652 of the [101-shell cloud](../README.md). At steps 573 and 574
 the slow region ended at face 15 and the inward sonic candidate was at
 face 21. The central density was already above 1e−4 g/cm³. The fraction
 of hydrogen nuclei in H₂ fell from 0.2592 to 0.2460, crossing 0.25.
@@ -24,6 +24,17 @@ fixed radius 0.307 R☉ were rising at logarithmic rates of 1.226 and
 By step 584 the central density rate was still 1.009. Before assigning
 a formation time, follow the subsequent deceleration and support over
 time and compare the shock structure and fluxes on a finer grid.
+
+The first positive velocity moment change in this window occurs at
+step 647 and remains positive through step 652. All nine interior
+faces in the ten-shell slow core still have negative velocity over
+those six steps. At 652, velocity_rate is +0.00303 and loading_rate
+is −0.02438. Accumulating inward-moving mass explains why the momentum
+rate can stay negative while infall slows. Central density and enclosed
+mass rates are still +0.301 and +0.258 per local free-fall time.
+This short interval does not establish sustained hydrostatic balance.
+The [HD exchange discrepancy](../../graded-start/cycle.md) also affects
+the interpretation of the dense chemistry.
 
 ## Reading the data
 
@@ -63,7 +74,7 @@ measurements. The scripts regenerate the detailed face records.
 ```sh
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 julia --startup-file=no --project="$SOURCE" --compiled-modules=existing \
-  scripts/graded_surface.jl "$TABLES" "$F" "$OUT" 560 584
+  scripts/graded_surface.jl "$TABLES" "$F" "$OUT" 560 652
 python3 -B scripts/graded_surface.py "$F" "$OUT" > "$OUT/history.csv"
 cmp "$OUT/history.csv" docs/verification/collapse-clock/formation/history.csv
 python3 -B test/test_graded_surface.py
