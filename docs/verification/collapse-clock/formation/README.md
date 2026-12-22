@@ -84,6 +84,8 @@ node test/explorer_formation.cjs "$URL" "$OUT/history.csv"
 ## Does the slow core gain mass as the centre expands?
 
 Run 106 continued through repeated reversals of central density.
+The [time refinement and chemical check](reversal/README.md) follows
+the minimum near step 835 without resetting the intermediate state.
 Across steps 701–862 the pressure moment inside the selected slow
 core ranged from 0.953 to 1.100 times the magnitude of gravity.
 Central density peaked locally at 0.08916 g cm⁻³ on step 701 and

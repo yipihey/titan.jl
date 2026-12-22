@@ -104,7 +104,8 @@ function convection_budget(before,stage,after,cfg,bc,L,dt;shells=false,momentum_
 end
 
 function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=false,
-                           momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,observe=nothing)
+                           momentum_face=1,target_step=false,window_s=nothing,trial_reference=nothing,observe=nothing,
+                           previous_interval=nothing)
     convection = convection || shells || momentum_face != 1
     first(bins)==1 && all(>(0),diff(bins)) || error("Start with one interval, then increase")
     latest,cfg,bc = Experiment.restore(dir;exact_runtime=true)
@@ -132,6 +133,8 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
     end
     precise = hasproperty(initial,:time_lo)
     free = !target_step && window_s === nothing
+    previous_interval === nothing || (precise && free && trial_reference === nothing) ||
+        error("Continuation requires archived free steps with exact clocks")
     start,finish = refinement_clock(initial),refinement_clock(expected)
     if precise && free
         Titan.State.clock_after(start...,expected.dt)==finish ||
@@ -148,7 +151,16 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
     end
     previous = nothing
     for n in bins
-        st,stage = copy(initial),copy(initial)
+        st = copy(initial)
+        if previous_interval !== nothing
+            # Keep each refinement on its own trajectory across output times.
+            st,c = load_checkpoint(joinpath(previous_interval,"bins-$n.h5"))
+            c == cfg && refinement_clock(st) == start && st.r == initial.r ||
+                error("Incompatible continuation for $n bins")
+            n == 1 && !isequal(st,initial) && error("Control diverged before step $step")
+        end
+        stage = copy(st)
+        first_step = st.step
         nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
         lines = H2Coupling(tables,st.nz)
         check_h2_mode(st,cfg,lines)
@@ -227,7 +239,7 @@ function refine_cloud_step(tables,dir,out,step,bins;convection=false,shells=fals
         save_checkpoint(joinpath(out,"bins-$n.h5"),st,cfg)
         base = previous === nothing ? (window_s === nothing ? expected : st) : previous.st
         rel(x,y) = maximum(abs,(x .- y)./y)
-        row = (;step,bins=n,accepted=st.step-initial.step,time_s=st.time,
+        row = (;step,bins=n,accepted=st.step-first_step,time_s=st.time,
                rho=st.rho[1],T=st.T[1],xH2=st.x_chem[I_H2,1],escaped_erg=escape,
                imbalance_erg=imbalance,delta_rho_max=rel(st.rho,base.rho),
                delta_T_max=rel(st.T,base.T),delta_xH2_max=maximum(abs,st.x_chem[I_H2,:]-base.x_chem[I_H2,:]),
