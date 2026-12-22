@@ -146,6 +146,84 @@ spatial sensitivity tests on a frozen profile. Evolve matched grids and
 compare pressure balance and the full signed ledger over equal time
 before using the trajectory for a stellar endpoint.
 
+## Why the linear solves were expensive
+
+The active network evaluates deuterium burning starting at 100,000 K.
+Below 500,000 K with nearly primordial hydrogen and helium totals, the
+old band approximation could seed all isotope columns in one derivative
+lane and keep only diagonal isotope entries. This drops the coupling
+from deuterium to helium-3. Inner shells in this experiment lie precisely
+in that temperature range. The [band change](../../../src/solver/BandAssembly.jl)
+uses the residual's existing threshold to retain individual columns if
+either stage endpoint can activate burning. No reaction, tolerance,
+Newton limit or time controller changed in this comparison.
+
+In a [separate diagnostic replay](krylov.csv), 19 of 25 GMRES calls on
+step 3871 exhausted 40 iterations and missed the requested linear target.
+In each, the largest remaining weighted equation was number 26, helium-3
+for this layout. These 19 calls used 760 of 796 iterations. An ordinary
+fresh band can still return a finite inexact direction that passes the
+nonlinear line search. A linear miss alone does not imply rejection.
+With the revised band, all 28 calls met the requested linear target in
+119 iterations. Both replays used the same recorded state. The separate
+14-iteration cross-stage stop did not trigger on this step.
+
+The independent residual check uses the unmodified Jacobian and records
+the worst one-based row after each solve. In this log `before` used
+`64094f0c`, and `after` used the solver source in `0ff3ee03`. Balanced
+isotope transport was enabled throughout. The matched experiment below
+isolates the band change including its effect on Newton scaling and
+the active set.
+
+## Equal-time comparison
+
+Use [the interval driver](../../../test/audit_surface_interval.jl) with
+the same starting state and a fresh workspace per process. The timestep
+caps are the accepted intervals of the reference history. Each solver
+reached both caps without retries. [Stage work and ledger](interval.csv)
+include all solves and exclude checkpoint writes, residual probes and
+ledger construction from the step timer.
+
+| Step | Revision | Newton | GMRES | Wall s | Accepted seconds |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 3871 | b8b681ec | 15 | 796 | 471.74 | 132953820.55 |
+| 3871 | 0ff3ee03 | 28 | 119 | 408.56 | 132953820.55 |
+| 3872 | b8b681ec | 12 | 753 | 146.04 | 79772292.33 |
+| 3872 | 0ff3ee03 | 10 | 79 | 41.52 | 79772292.33 |
+
+The second, warmed step was 3.52 times faster. First steps include
+compilation. Total elapsed step time fell from 617.78 to 450.08 s
+including compilation. This is one paired replay on a shared machine.
+In particular, the BDF part of the first step took more Newton iterations
+and longer with the revised band. Do not extrapolate this speedup to
+other stages of the collapse.
+
+[State differences](difference.csv) cover every nonempty array in both
+checkpoints, in native units. At the second endpoint, the largest
+pointwise relative changes in density and temperature were 2.91e-10 and
+3.31e-10. The largest absolute differences in chemical and nuclear
+abundances were 9.95e-11 or less and 7.18e-13 or less. Turbulent speed
+was more sensitive. The maximum absolute difference was 1.096 cm/s at
+face 21 after step 3871 and 0.514 cm/s at face 23 after step 3872.
+The set of faces with positive turbulent speed was unchanged. Resolve
+this sensitivity against tighter nonlinear solves before interpreting
+weak mixing. Agreement between implementations does not establish
+physical accuracy.
+
+Both revisions retain approximately +2.315e47 erg of signed imbalance
+over the interval, 18.74% of the net boundary work. The stepwise
+residuals divided by the ledger's stored-energy scale are only 1.54e-6
+and 9.25e-7. The implied average excess power is close to the
+instantaneous gravity discrepancy. Establish its share with a
+stage-resolved decomposition before attributing the whole excess to
+gravity. This is a material limitation on the stellar interpretation.
+
+With free timestep selection in the separate diagnostic replay, the
+revised controller proposal for step 3872 was 113,010,747 s after the
+longer BDF solve. It succeeded on the first attempt, advancing farther
+than the old accepted 79,772,292 s. These endpoints differ. Only the
+matched intervals above are used for the timing ratio.
+
 ## Reproduction
 
 Use a local copy of the original performance CSV and checkpoint directory.
@@ -175,4 +253,18 @@ julia --project=. --startup-file=no -t1 -O0 test/audit_surface_weights.jl \
   "$OUT/weights.csv" "$RUN"/ck/ck_000{2700,3000,3200,3300,3400,3500,3600,3700,3800,3870}.h5
 julia --project=. --startup-file=no --compiled-modules=existing -t1 -O1 \
   test/audit_surface_step.jl "$RUN" 3870 2
+```
+
+For the matched replay, set `BASE` and `CANDIDATE` to instantiated
+source snapshots at `b8b681ec` and `0ff3ee03` with the same relative-path
+manifest. Run the following from the audit checkout with the interval
+driver. Both output directories must be new.
+
+```sh
+julia --project="$BASE" --startup-file=no --compiled-modules=existing -t1 -O1 \
+  test/audit_surface_interval.jl "$RUN" "$OUT/original"
+julia --project="$CANDIDATE" --startup-file=no --compiled-modules=existing -t1 -O1 \
+  test/audit_surface_interval.jl "$RUN" "$OUT/candidate"
+julia --project="$CANDIDATE" --startup-file=no --compiled-modules=existing -t1 -O0 \
+  test/audit_surface_interval.jl compare "$OUT/original" "$OUT/candidate"
 ```
