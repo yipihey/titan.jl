@@ -24,7 +24,8 @@ second halving. The maximum absolute H₂ fraction change falls to
 5.32e−7 and 1.05e−6 or less. No attempt was rejected. The largest
 line closure defect was 1.32e−10. The energy ratio above uses
 the absolute values of imbalance and dE_tot in erg across both
-intervals. The increase calls for a separate [energy audit](../../ledger/README.md).
+intervals. The [stage audit](ledger/README.md) localizes most of
+the imbalance to the ten outermost shells.
 These two intervals do not bound long-term phase error, startup
 effects or radial discretization error.
 

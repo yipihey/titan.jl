@@ -78,7 +78,7 @@ function probe_spacing(energy,T,dm)
     (;nd,down,nu,up,e)
 end
 
-function decompose(root,folder,out,cfg,bc,row)
+function decompose(root,folder,out,cfg,bc,row;previous_interval=nothing)
     step,n,i = (parse(Int,row[key]) for key in ("step","bins","bin"))
     tag = (;step,bins=n,bin=i)
     stem = joinpath(folder,"$n-$i")
@@ -88,8 +88,13 @@ function decompose(root,folder,out,cfg,bc,row)
         st
     end
     a,s,b = map(restore,("start","tr-only","end"))
-    predecessor = i==1 ? joinpath(root,"ck",@sprintf("ck_%09d.h5",step-1)) :
-                          joinpath(folder,"$n-$(i-1)-end.h5")
+    predecessor = if i>1
+        joinpath(folder,"$n-$(i-1)-end.h5")
+    elseif previous_interval !== nothing
+        joinpath(previous_interval,"bins-$n.h5")
+    else
+        joinpath(root,"ck",@sprintf("ck_%09d.h5",step-1))
+    end
     isequal(a,first(load_checkpoint(predecessor))) || error("Broken replay sequence")
     if i==n
         path = n==1 ? joinpath(root,"ck",@sprintf("ck_%09d.h5",step)) : joinpath(folder,"bins-$n.h5")
@@ -127,19 +132,27 @@ function decompose(root,folder,out,cfg,bc,row)
     flush(stdout)
 end
 
-function audit_components(lit,root,inputs,out)
+function audit_components(lit,root,inputs,out,steps...)
     replay_tables(lit,root)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
     cfg.mesh.mode==:eulerian && cfg.hydro.compatible_gravity_work &&
         cfg.hydro.gravity==:newtonian && bc.outer_kind==:inflow || error("Unexpected gravity or grid")
+    continuous = !isempty(steps)
+    continuous && !all(==(1),diff(parse.(Int,collect(steps)))) &&
+        error("Expected consecutive steps")
     mkdir(out)
-    for step in ("488","530")
+    previous_interval = nothing
+    for step in (continuous ? steps : ("488","530"))
         folder = joinpath(inputs,step)
+        cp(joinpath(folder,"ledger.csv"),joinpath(out,"$step.csv"))
         rows = readlines(joinpath(folder,"ledger.csv"))
         header = split(first(rows),',')
         for line in rows[2:end]
-            decompose(root,folder,out,cfg,bc,Dict(zip(header,split(line,','))))
+            row = Dict(zip(header,split(line,',')))
+            row["step"] == step || error("Unexpected ledger step")
+            decompose(root,folder,out,cfg,bc,row;previous_interval)
         end
+        continuous && (previous_interval = folder)
     end
 end
 

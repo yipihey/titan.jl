@@ -118,7 +118,6 @@ julia --startup-file=no --project="$SOURCE" --compiled-modules=existing \
 julia --startup-file=no --project="$SOURCE" --compiled-modules=existing \
   scripts/graded_ledger.jl "$TABLES" "$F" "$CAPTURE" "$OUT"
 for k in 488 530; do
-  cp "$CAPTURE/$k/ledger.csv" "$OUT/$k.csv"
   python3 scripts/refinement_cost.py "$F" "$CAPTURE/$k"
   h5diff -q "$F/ck/ck_000000$k.h5" "$CAPTURE/$k/bins-1.h5"
 done

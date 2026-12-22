@@ -49,19 +49,31 @@ def verify(terms,ledger,cells):
                 max_ulps_up=max(int(s["nu"]) for s in cells[-10:]))
 
 
-def audit(root):
+def audit(root, steps=()):
     cells = read(root/"shells.csv")
     terms = read(root/"terms.csv")
-    ledgers = read(root/"488.csv")+read(root/"530.csv")
-    expected = [(488,1,1),*((488,4,i) for i in range(1,5)),(530,1,1)]
+    if steps and any(b != a + 1 for a,b in zip(steps,steps[1:])):
+        raise ValueError("Expected consecutive steps")
+    schedule = [(k,(1,2,4)) for k in steps] if steps else [(488,(1,4)),(530,(1,))]
+    ledgers = [r for step,_ in schedule for r in read(root/f"{step}.csv")]
+    expected = [(step,n,i) for step,bins in schedule for n in bins for i in range(1,n+1)]
     if list(map(key,terms))!=expected or len(cells)!=101*len(expected):
         raise ValueError("Incomplete ledger")
     for i,(t,l) in enumerate(zip(terms,ledgers,strict=True)):
-        yield verify(t,l,cells[101*i:101*(i+1)])
+        zones = cells[101*i:101*(i+1)]
+        result = verify(t,l,zones)
+        if steps:
+            # Thermalized rows already include exchange. Combine within
+            # each shell before attributing the net energy residual.
+            net = [fsum((s["mid"],s["endpoint"],s["radiation"])) for s in zones]
+            result.update(net=fsum(net),outer_net=fsum(net[-10:]),
+                          unsigned=fsum(map(abs,net)),outer_unsigned=fsum(map(abs,net[-10:])),
+                          net_peak=1+max(range(len(net)),key=lambda j:abs(net[j])))
+        yield result
 
 
 if __name__=="__main__":
-    rows = list(audit(Path(sys.argv[1])))
+    rows = list(audit(Path(sys.argv[1]),list(map(int,sys.argv[2:]))))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)

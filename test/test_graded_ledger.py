@@ -10,6 +10,18 @@ ROOT = Path(__file__).resolve().parents[1]/"docs/verification/collapse-clock/led
 
 
 class LedgerTests(unittest.TestCase):
+    def test_reversal(self):
+        folder = ROOT.parent/"formation/reversal/ledger"
+        rows = list(audit(folder,[835,836]))
+        self.assertEqual(rows,read(folder/"summary.csv"))
+        self.assertEqual(len(rows),14)
+        for bins in (1,2,4):
+            group = [r for r in rows if r["bins"]==bins]
+            share = sum(r["outer_unsigned"] for r in group)/sum(r["unsigned"] for r in group)
+            self.assertGreater(share,0.87)
+        with self.assertRaises(ValueError):
+            list(audit(folder,[835,837]))
+
     def test_reference_probe(self):
         rows = read(ROOT/"reference.csv")
         self.assertEqual(len(rows),606)
