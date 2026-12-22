@@ -131,6 +131,29 @@ The refined region contributes only 2.66e−6 of the absolute line
 power at matched density. Convergence of the emitting envelope
 requires a different spatial test.
 
+At 10¹³ cm⁻³ the first crossings occurred at steps 384 and 385.
+Linear matching gives 1505.445 K and xH₂ = 0.989697 inside the original
+first face. Fine minus coarse gives +0.04034 K and −4.576e−6 in xH₂.
+The refined region contains only 2.23e−5 of the absolute line power
+and 3.53e−6 of the absolute net molecular production on the coarse grid.
+
+### Sensitivity to interpolation
+
+The [density fits](interpolation.csv) repeat the common-sphere
+comparison with a third checkpoint immediately before or after each
+crossing bracket. Interpolate local clock offsets, temperature times
+gas mass, hydrogen count and the number of hydrogen nuclei in H₂ as
+quadratics in enclosed gas mass. Form ratios only after interpolation.
+These are sensitivity tests, not bounds on the integration error.
+
+At 10¹³ cm⁻³ the quadratic temperature differences are +0.02909
+and +0.03240 K. Both molecular fraction differences are negative,
+between −1.76e−6 and −1.51e−6. At 10¹² cm⁻³ both quadratic fits
+reverse the signs of the linear timing and molecular differences.
+Neither of those signs is resolved. The origin remains included on
+both meshes. This comparison covers the same physical volume even
+though the central zone on the finer mesh has one eighth its volume.
+
 At 10²¹ cm⁻³ on Run 106, the same region contains 96.0% of the
 absolute net chemistry but only 0.212% of the absolute line power.
 The [chemical rates](chemistry.csv) separate shells with net production
@@ -144,12 +167,14 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 355.
+Run 106 through step 599 and Run 107 through at least 387.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 12 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 13 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
+python3 -B scripts/graded_interpolation.py "$F" "$J" "$OUT/ages.csv" > "$OUT/interpolation.csv"
+python3 -B test/test_graded_interpolation.py
 awk -F, 'NR==1 || $2==1' "$OUT/pair/matched.csv" > "$OUT/central.csv"
 python3 test/test_graded_overlap.py
 python3 scripts/graded_overlap.py "$OUT/pair" > "$OUT/overlap.csv"
