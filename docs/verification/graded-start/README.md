@@ -54,3 +54,59 @@ python3 test/test_inner_crossing.py
 python3 scripts/audit_inner_density.py "$F" "$J" "$OUT/crossings.csv" 115 \
   3.25 3.4 3.5 3.6 3.65 3.75 3.85 3.9
 ```
+
+## What the inner refinement resolves
+
+The [age brackets](ages.csv) put both runs' first crossings of 10⁶
+and 10⁷ hydrogen nuclei cm⁻³ at steps 166 and 187 respectively.
+At each density, interpolate the shell integrals in mass inside
+the original first face, then divide to obtain intensive quantities.
+This compares [the same central sphere](central.csv) on both grids.
+Mass-weighted temperatures differ by at most 6.06e−8 K and the fraction
+of hydrogen nuclei in H₂ differs by less than 4.74e−14. The interpolated
+delays (284 and 1501 s) are tiny compared with the bracketing steps
+of order 10¹¹ s. A physical lag is unresolved.
+
+The [overlap table](overlap.csv) compares corresponding shells at the
+coarse crossing time (`moments`) and at equal central sphere density
+(`matched`). Each fraction sums absolute contributions inside original
+shells 1–36 and divides by the total across shells 1–101. The L1 columns
+sum absolute differences divided by the sum of absolute coarse values
+over the indicated region. Shell zero in the comparison files is an
+aggregate and is excluded. The line field integrates flux divergence,
+the gas field integrates net H₂ gas loss, and chemistry uses the net
+molecular production rate. A negative shell contributes its magnitude.
+These are spatial diagnostics, not signed luminosities or gross reaction
+rates. Cancellation inside a shell remains possible.
+
+At 10⁷ cm⁻³ the refined sphere carries only about 10⁻¹⁴ of the absolute
+line power. The [101-shell milestone profiles](emission.csv) track this
+fraction forward. Even at 10¹⁵ cm⁻³ the inner 0.91 AU contains 0.081%
+of the absolute line power and 1.09% of the absolute net chemistry.
+Half the cumulative line power is reached in shell 53 (57–74 AU).
+The `shell90` column gives the first shell enclosing at least 90%.
+Both the 50% and 90% markers describe the spatial distribution of the
+signal. They do not bound the error in transport.
+
+A further resolution test should subdivide the envelope. At the ten
+sampled densities the largest 90% shell index is 96. The existing
+`--nz 202 --core-cells 2 --bisect-log 100` would bisect the entire
+original grid including the outer boundary region. Compare a fresh
+101-shell control at the same revision and settings. This is a proposed
+comparison. The present pair establishes only inner-grid sensitivity.
+
+### Reproduce the overlap check
+
+Use the same verification checkout as above at cefeefff on
+`science-red-verification`. Supply both managed runs with milestone files,
+Run 106 through step 438 and Run 107 through at least 188.
+
+```sh
+PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 7 --density-match
+cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
+awk -F, 'NR==1 || $2==1' "$OUT/pair/matched.csv" > "$OUT/central.csv"
+python3 test/test_graded_overlap.py
+python3 scripts/graded_overlap.py "$OUT/pair" > "$OUT/overlap.csv"
+python3 scripts/graded_emission.py "$F" > "$OUT/emission.csv"
+```
