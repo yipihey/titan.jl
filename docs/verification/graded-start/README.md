@@ -101,7 +101,15 @@ Both calculations crossed 10⁸ and 10⁹ cm⁻³ on steps 224 and 258.
 At 10⁹ the common central volume gives 649.217 K and xH₂ = 0.0133725.
 The fine minus coarse differences are −5.17e−7 K and +2.74e−11.
 Only 3.67e−10 of the absolute line power is inside the refined region
-at matched density. These comparisons do not yet test a stellar shock.
+at matched density.
+
+Both runs crossed 10¹⁰ cm⁻³ at step 290. Inside the original first
+face the mass-weighted temperature was 776.569 K and xH₂ was 0.133828.
+The fine minus coarse differences were −4.65e−8 K and +5.59e−9.
+The interpolated crossing delay of 3160 s is much smaller than the
+1.05e9 s fine bracket. Only 2.50e−8 of the absolute line power is
+inside the refined region. This tests inner remapping during molecular
+formation and leaves envelope transport and shock resolution open.
 
 At 10²¹ cm⁻³ on Run 106, the same region contains 96.0% of the
 absolute net chemistry but only 0.212% of the absolute line power.
@@ -116,11 +124,11 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 259.
+Run 106 through step 599 and Run 107 through at least 291.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 9 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 10 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 awk -F, 'NR==1 || $2==1' "$OUT/pair/matched.csv" > "$OUT/central.csv"
 python3 test/test_graded_overlap.py
