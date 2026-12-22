@@ -86,6 +86,41 @@ Use both options for further controlled trials. The current results
 are short replays on fixed grids. They do not bound long-term drift
 through protostar formation. Neither original trajectory changed.
 
+## How much of the difference comes from the timestep sequence?
+
+Repeat at [the 10¹² cm⁻³ crossing](../../graded-start/README.md).
+Start from Run 106 checkpoint 350 and end halfway through the
+original step 354. All paths cover 222,211,530.45 physical seconds.
+Compare both predictors on the [adaptive schedule](transition/steps.csv)
+and on the [original schedule](transition/fixed/steps.csv). For the
+latter, cap proposals at the archived durations and require exact
+agreement of both clock components. No tolerance changes are made.
+
+| Four accepted steps | Control | Both, adaptive | Both, original schedule |
+|---|---:|---:|---:|
+| Transfers | 61 | 45 | 47 |
+| Newton iterations | 124 | 98 | 99 |
+| GMRES iterations | 724 | 564 | 565 |
+| Maximum line closure defect | 1.795e−7 | 8.389e−7 | 3.418e−7 |
+| H₂ escape (erg) | 2.96216917e44 | 2.96217221e44 | 2.96216923e44 |
+| Signed energy imbalance (erg) | −2.787e37 | −9.267e36 | −1.428e37 |
+| Last three wall times summed (s) | 114.08 | 78.29 | 82.72 |
+
+The first step duration was identical, so the remaining physical
+interval is also identical. The warm portion took 31.4% less wall
+time with adaptive proposals and 27.5% less on the original schedule.
+These are single timings. Both predictor trials reduced the actual
+number of transfers and Krylov iterations. The adaptive restart from
+352 reproduced steps 353 and 354 exactly with fresh workspaces.
+
+Maximum absolute [adaptive endpoint](transition/profiles.csv)
+differences from the control are 0.004711 K and 1.229e−6 in xH₂.
+On the [original schedule](transition/fixed/profiles.csv) they are
+0.000193 K and 2.055e−9 or less. The maximum relative density
+difference falls from 1.123e−5 to 3.369e−8. This isolates the effect
+of changing the step sequence for this particular interval. It does
+not establish which numerical path is closer to the physical solution.
+
 ## Reproduce
 
 Use the audit checkout for scripts, the original archived projects
@@ -100,5 +135,7 @@ python3 -B scripts/graded_line_work.py "$F" "$J" > "$OUT/windows.csv"
 julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_line_options.jl "$LIT" "$J" "$OUT/310" 310
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_options.jl "$LIT" "$F" "$OUT/820" 820
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/interval"
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/transition" 350
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/transition/fixed" 350 fixed
 python3 -B test/test_graded_lines.py
 ```

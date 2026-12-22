@@ -118,6 +118,19 @@ compared with the 2.51e8 s bracket. The refined region still accounts
 for only 4.09e−7 of the unsigned line power and 5.47e−7 of the absolute
 net molecular production summed over shells.
 
+At 10¹² cm⁻³ the first accepted crossings are at steps 353 and 354.
+Matching the mass inside the original central sphere gives 1255.639 K
+and xH₂ = 0.9229943 on the coarse grid. Fine minus coarse is +0.02764 K
+and +2.921e−6. The interpolated fine crossing is 2.17e5 s earlier,
+within the 5.85e7 s fine bracket. The step numbers alone would suggest
+the opposite ordering. The timing difference is unresolved. At the
+time of coarse step 353, linear interpolation instead gives changes of
++0.09840 K and +3.930e−5. The fine central temperature from adjacent
+quadratic fits spans 1256.770–1256.788 K, bracketing the coarse value.
+The refined region contributes only 2.66e−6 of the absolute line
+power at matched density. Convergence of the emitting envelope
+requires a different spatial test.
+
 At 10²¹ cm⁻³ on Run 106, the same region contains 96.0% of the
 absolute net chemistry but only 0.212% of the absolute line power.
 The [chemical rates](chemistry.csv) separate shells with net production
@@ -131,11 +144,11 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 321.
+Run 106 through step 599 and Run 107 through at least 355.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 11 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 12 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 awk -F, 'NR==1 || $2==1' "$OUT/pair/matched.csv" > "$OUT/central.csv"
 python3 test/test_graded_overlap.py

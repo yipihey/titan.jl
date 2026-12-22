@@ -10,12 +10,17 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references)
     while refinement_clock(st)<(target,0.)
         before = copy(st)
         gm,nt,nr = nk.gmres_total,lines.transfers,lines.reuses
-        tm = @timed advance_step!(st,nk,cfg,bc,L;lines,st_g_out=stage,target)
+        fixed = label=="fixed" && st.step+1<maximum(keys(references))
+        dt_cap = fixed ? references[st.step+1].dt : Inf
+        tm = @timed advance_step!(st,nk,cfg,bc,L;lines,st_g_out=stage,target,dt_cap)
         r = tm.value
         r.ok && r.mode===:trbdf2 && refinement_clock(before)<refinement_clock(st)<=(target,0.) ||
             error("Cannot compare physical intervals")
-        if label=="control" && st.step<=312
+        if label=="control" && st.step<maximum(keys(references))
             isequal(st,references[st.step]) || error("Changed archived prefix at $(st.step)")
+        elseif fixed
+            refinement_clock(st)==refinement_clock(references[st.step]) ||
+                error("Cannot match control step $(st.step) by capping the proposal")
         end
         ledger = check_trbdf2_energy(before,stage,st,cfg,bc,r.dt_used;h2=r.h2)
         closure = maximum(max(b.relative,b.thermal) for b in (lines.midpoint,lines.endpoint))
@@ -26,7 +31,7 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references)
         Experiment.append_row(joinpath(out,"steps.csv"),row)
         println(row)
         flush(stdout)
-        if label=="both"
+        if label in ("both","fixed")
             save_checkpoint(joinpath(out,"step-$(st.step).h5"),st,cfg)
         elseif label=="restart"
             archived,c = load_checkpoint(joinpath(out,"step-$(st.step).h5"))
@@ -37,16 +42,19 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references)
     st
 end
 
-function line_interval(lit,root,out)
+function line_interval(lit,root,out,first_step="309",mode="adaptive")
+    mode in ("adaptive","fixed") || error("Expected adaptive or fixed")
+    first = parse(Int,first_step)
+    steps = first:first+4
     tables = replay_tables(lit,root)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
-    latest.step>=313 && cfg.solver.h2_iteration===:secant && !cfg.solver.h2_local_start ||
+    first>=0 && latest.step>=last(steps) && cfg.solver.h2_iteration===:secant && !cfg.solver.h2_local_start ||
         error("Expected secant control")
     mkdir(out)
-    paths = [joinpath(root,"ck",@sprintf("ck_%09d.h5",i)) for i in 309:313]
+    paths = [joinpath(root,"ck",@sprintf("ck_%09d.h5",i)) for i in steps]
     hashes = Experiment.digest.(paths)
     refs = Dict{Int,SimState}()
-    for (i,path,hash) in zip(309:313,paths,hashes)
+    for (i,path,hash) in zip(steps,paths,hashes)
         s,c = load_checkpoint(path)
         c==cfg && s.step==i || error("Wrong checkpoint")
         refs[i] = s
@@ -54,11 +62,21 @@ function line_interval(lit,root,out)
     end
     # Halfway through the next step avoids a tiny terminal interval caused by
     # a small change in adaptive proposals. Use the solver's normal output clock.
-    target = refs[312].time + refs[313].dt/2
+    target = refs[first+3].time + refs[first+4].dt/2
     trial = line_config(cfg,true,true)
-    control = evolve_interval(tables,cfg,bc,refs[309],target,out,"control",refs)
-    both = evolve_interval(tables,trial,bc,refs[309],target,out,"both",refs)
-    start,c = load_checkpoint(joinpath(out,"step-311.h5"))
+    if mode=="fixed"
+        fixed = evolve_interval(tables,trial,bc,refs[first],target,out,"fixed",refs)
+        fixed.step==last(steps) && hashes==Experiment.digest.(paths) || error("Invalid fixed trial")
+        for k in 1:fixed.nz
+            row = (;k,r_cm=fixed.r[k+1],rho=fixed.rho[k],T=fixed.T[k],u=fixed.u[k+1],x=fixed.x_chem[I_H2,k])
+            Experiment.append_row(joinpath(out,"profiles.csv"),row)
+        end
+        return
+    end
+    control = evolve_interval(tables,cfg,bc,refs[first],target,out,"control",refs)
+    control.step==last(steps) || error("Control missed the archived prefix")
+    both = evolve_interval(tables,trial,bc,refs[first],target,out,"both",refs)
+    start,c = load_checkpoint(joinpath(out,"step-$(first+2).h5"))
     c==trial && start.time<target || error("Invalid restart")
     replay = evolve_interval(tables,trial,bc,start,target,out,"restart",refs)
     isequal(replay,both) && hashes==Experiment.digest.(paths) || error("Changed state")

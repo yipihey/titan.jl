@@ -15,13 +15,42 @@ def read(path):
 
 class LineControls(unittest.TestCase):
     def test_free_interval(self):
-        folder = ROOT/"interval"
+        self.check_interval(ROOT/"interval",309,8.27e-6,6.17e-10)
+
+    def test_transition(self):
+        self.check_interval(ROOT/"transition",350,0.00472,1.23e-6)
+
+    def test_fixed_schedule(self):
+        folder = ROOT/"transition"
+        trial = folder/"fixed"
+        self.assertEqual(read(folder/"inputs.csv"),read(trial/"inputs.csv"))
+        base = read(folder/"steps.csv")[:4]
+        fixed = read(trial/"steps.csv")
+        for r,s in zip(base,fixed,strict=True):
+            self.assertEqual(s["label"],"fixed")
+            for field in ("step","time","time_lo","dt_used"):
+                self.assertEqual(r[field],s[field])
+            self.assertTrue(0 <= float(s["closure"]) <= 1e-6)
+        for field in ("transfers","niters","gmres"):
+            self.assertLess(sum(int(s[field]) for s in fixed),sum(int(r[field]) for r in base))
+        for r,s in zip(read(folder/"profiles.csv"),read(trial/"profiles.csv"),strict=True):
+            self.assertEqual((r["k"],r["r_cm"]),(s["k"],s["r_cm"]))
+            self.assertLess(abs(float(r["rho"])-float(s["rho"]))/float(r["rho"]),3.37e-8)
+            for key,bound in (("T",1.93e-4),("x",2.06e-9),("u",0.00557)):
+                self.assertLess(abs(float(r[key])-float(s[key])),bound)
+
+    def check_interval(self,folder,first,t_max,x_max):
         steps = read(folder/"steps.csv")
-        start = read(folder/"inputs.csv")[0]
+        inputs = read(folder/"inputs.csv")
+        start = inputs[0]
+        self.assertEqual([int(r["step"]) for r in inputs],list(range(first,first+5)))
         control,both,restart = steps[:4],steps[4:8],steps[8:]
+        for r,s in zip(control[:3],inputs[1:4],strict=True):
+            for k in ("time","time_lo"):
+                self.assertEqual(r[k],s[k])
         self.assertEqual(len(steps),10)
         for label,series in (("control",control),("both",both)):
-            self.assertEqual([int(r["step"]) for r in series],list(range(310,314)))
+            self.assertEqual([int(r["step"]) for r in series],list(range(first+1,first+5)))
             last = start
             for r in series:
                 self.assertEqual(r["label"],label)
@@ -38,8 +67,8 @@ class LineControls(unittest.TestCase):
                 self.assertEqual(r[k],b[k])
         profiles = read(folder/"profiles.csv")
         self.assertEqual([int(p["k"]) for p in profiles],list(range(1,102)))
-        self.assertLess(max(abs(float(p["T1"])-float(p["T"])) for p in profiles),8.27e-6)
-        self.assertLess(max(abs(float(p["x1"])-float(p["x"])) for p in profiles),6.17e-10)
+        self.assertLess(max(abs(float(p["T1"])-float(p["T"])) for p in profiles),t_max)
+        self.assertLess(max(abs(float(p["x1"])-float(p["x"])) for p in profiles),x_max)
 
     def test_work_windows(self):
         data = read(ROOT/"windows.csv")
