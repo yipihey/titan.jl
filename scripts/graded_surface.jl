@@ -2,7 +2,7 @@
 include("refine_cloud_step.jl")
 using Titan.StellarDiagnostics: sound_speed, surfaces
 using Titan.Constants: M_SUN, R_SUN
-using Titan.PrimordialNet: I_H2
+using Titan.PrimordialNet: I_H2, I_HP
 
 function surface_profiles(lit,root,out,first_step,last_step)
     replay_tables(lit,root)
@@ -15,7 +15,8 @@ function surface_profiles(lit,root,out,first_step,last_step)
         Experiment.append_row(joinpath(out,"criterion.csv"),(;step,diag...))
         for k in 1:st.nz
             row = (;step,k,r=st.r[k+1]/R_SUN,m=st.m[k+1]/M_SUN,rho=st.rho[k],
-                    T=st.T[k],xH2=st.x_chem[I_H2,k],u=st.u[k+1],cs=sound_speed(st,cfg,k))
+                    T=st.T[k],xH2=st.x_chem[I_H2,k],u=st.u[k+1],cs=sound_speed(st,cfg,k),
+                    xHp=st.x_chem[I_HP,k])
             Experiment.append_row(joinpath(out,"zones.csv"),row)
         end
     end

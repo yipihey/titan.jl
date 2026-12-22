@@ -1,0 +1,79 @@
+"""Track the steepest outward H₂ jump and audit fixed-time TR-BDF2 replays."""
+import csv
+from itertools import groupby
+from math import fsum, isfinite
+from pathlib import Path
+import sys
+
+from central_h2_budget import tracer_change
+from graded_ledger import read as numeric
+from graded_surface import candidate
+from graded_timestep import read
+from refinement_cost import interval, stamp
+
+
+def track(folder, peaks):
+    accepted = [r for r in read(peaks) if r["accepted"]=="true"]
+    errors = {int(r["step"]):r for r in accepted}
+    if not errors or len(errors)!=len(accepted):
+        raise ValueError("Missing or repeated accepted estimates")
+    expected = list(range(min(errors),max(errors)+1))
+    groups = groupby(numeric(folder/"zones.csv"),key=lambda r:int(r["step"]))
+    states = ((i,list(g)) for i,g in groups if i in errors)
+    for step,(i,z) in zip(expected,states,strict=True):
+        if i!=step or [r["k"] for r in z]!=list(range(1,len(z)+1)):
+            raise ValueError("Missing or unordered profiles")
+        p = errors[step]
+        k = int(p["k"])
+        field = {("T","0"):"T",("x","2"):"xH2",("x","1"):"xHp"}[p["family"],p["component"]]
+        if z[k-1][field]!=float(p["after"]):
+            raise ValueError("Peak and profile disagree")
+        # Interface j is the OUTER face of shell j (Julia face j+1).
+        j = max(range(1,len(z)),key=lambda q:z[q]["xH2"]-z[q-1]["xH2"])
+        a,b = z[j-1:j+1]
+        cross = candidate(z)
+        yield dict(step=step,dt=float(p["dt_s"]),peak=field,shell=k,jump_face=j,
+                   sonic_face=cross["sonic"]-1 if cross["sonic"] else None,
+                   r_solar=a["r"],u_cm_s=a["u"],T_in=a["T"],T_out=b["T"],
+                   x_in=a["xH2"],x_out=b["xH2"],jump=b["xH2"]-a["xH2"])
+
+
+def budgets(folder):
+    work = read(folder/"substeps.csv")
+    start,end = stamp(work[0],"from"),stamp(work[0],"time")
+    dt = float(work[0]["dt_used"])
+    data = numeric(folder/"front.csv")
+    shells = sorted({r["k"] for r in data})
+    if not shells or len(data)!=7*len(shells) or len(work)!=7:
+        raise ValueError("Expected one accepted step per bin and shell")
+    initial = {}
+    for n in (1,2,4):
+        rows = [r for r in work if int(r["bins"])==n]
+        interval(rows,start[0],end[0],n,tails=(start[1],end[1]),free_dt=dt)
+        for k in shells:
+            terms = [r for r in data if r["bins"]==n and r["k"]==k]
+            for a,b in zip(terms,rows,strict=True):
+                if (a["step"]!=int(work[0]["step"]) or a["bin"]!=int(b["bin"]) or
+                        a["dt"]!=float(b["dt_used"]) or not all(map(isfinite,a.values()))):
+                    raise ValueError("Budget and substep disagree")
+            for a,b in zip(terms,terms[1:]):
+                if a["final_g"]!=b["initial_g"] or a["final_x"]!=b["initial_x"]:
+                    raise ValueError("Discontinuous shell history")
+            first,last = terms[0],terms[-1]
+            sums = (fsum(r[key] for r in terms) for key in ("dm_g","adv_g","mix_g","chem_g"))
+            start_state = first["initial_g"],first["initial_x"]
+            if initial.setdefault(k,start_state)!=start_state:
+                raise ValueError("Mismatched starting state")
+            change = tracer_change(first["initial_g"],first["initial_x"],
+                                   last["final_g"],last["final_x"],*sums)
+            inferred = fsum((change["delta_x"],-change["advection_x"],-change["mixing_x"]))
+            yield dict(step=int(first["step"]),bins=n,k=int(k),T=last["final_T"],
+                       outer_u=last["outer_u"],x=last["final_x"],inferred_x=inferred,**change)
+
+
+if __name__=="__main__":
+    args = list(map(Path,sys.argv[1:]))
+    rows = list(budgets(*args) if len(args)==1 else track(*args))
+    writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)

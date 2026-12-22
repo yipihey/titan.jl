@@ -54,10 +54,12 @@ Temperature controlled steps 702–705 in shell 15, which heated from
 8335 to 9264 K. H₂ in the same shell controlled steps 706–733. At steps 734–736 the peak moved to shell 16.
 At 706 the normalized curvature of log(xH₂ + 0.05) reached 1.251
 against a limit of 1.2. The retry reduced the interval from 588 to
-412 s and the estimate to 0.572. The clock test recomputes all 36
+412 s and the estimate to 0.572. The clock test recomputes all 75
 estimates from the recorded initial, intermediate and final values.
 This checks controller arithmetic. Resolving the front requires time
-and spatial refinement. No tolerances were changed.
+and spatial refinement. The [follow-up](../../collapse-clock/front/README.md)
+tracks the peak through step 775 and checks the chemistry balance.
+No tolerances were changed.
 
 ## Reproduction
 
