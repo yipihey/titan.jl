@@ -393,6 +393,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     prev_polish_dmax  = Inf
     prev_merit_ratio  = 1.0
     prev_merit1       = Inf
+    best_merit        = Inf
+    best_merit_it     = 1
     prev_gmres_iters  = 999
     row_jmax          = zeros(Float64, n)
     row_mer           = zeros(Float64, n)
@@ -1418,6 +1420,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             force_reassemble = true
             n_stag_cauchy    = 0
             n_stag_fold      = 0
+            best_merit       = Inf
+            best_merit_it    = it
             warm_pre         = nothing
             if use_lcache
                 trial_pre_cur = LRespCache(st.nz)
@@ -1455,6 +1459,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 force_reassemble = true
                 n_stag_cauchy    = 0
                 n_stag_fold      = 0
+                best_merit       = Inf
+                best_merit_it    = it
                 warm_pre         = nothing
                 if use_lcache
                     trial_pre_cur = LRespCache(st.nz)
@@ -1469,6 +1475,12 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
         else
             n_stag_fold = 0
+        end
+        if merit1_acc < 0.85 * best_merit
+            best_merit    = merit1_acc
+            best_merit_it = it
+        elseif !did_crease && it >= 12 && (it - best_merit_it) >= 5 && trueres > max(1.0e3 * tol, 1.0e-3)
+            return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
         end
 
         # `nk.R_try` already holds the exact residual at the accepted `st` (`δ = 0`, independent of `sc`).

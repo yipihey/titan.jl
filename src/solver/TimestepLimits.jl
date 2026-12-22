@@ -109,6 +109,14 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
             dt_k = max(0.22 * dt / dlnT, 0.25 * dt)
             dt_k < dt_c && (dt_c = dt_k)
         end
+        # Proactive Frank-Kamenetskii blowup pacing on the Saha H⁻ opacity cliff (4850 ≤ T ≤ 6600 K,
+        # e-folding scale T_s ≈ 150 K where dT/dt ∝ exp(T / T_s) accelerates super-exponentially).
+        dT_heat = T1 - T0
+        if ρ1 * drk >= 10.0 && dT_heat > 15.0 && 4850.0 <= T1 <= 6600.0
+            T_s = 150.0
+            dt_fk = max(0.60 * (T_s / dT_heat) * dt * exp(-dT_heat / T_s), 0.08 * dt)
+            dt_fk < dt_c && (dt_c = dt_fk)
+        end
         if st_1.nspecies >= 3
             dx_ph = max(abs(st_1.x_chem[1, k] - st_n.x_chem[1, k]),
                         abs(st_1.x_chem[3, k] - st_n.x_chem[3, k]))
