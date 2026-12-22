@@ -80,3 +80,48 @@ cmp "$OUT/history.csv" docs/verification/collapse-clock/formation/history.csv
 python3 -B test/test_graded_surface.py
 node test/explorer_formation.cjs "$URL" "$OUT/history.csv"
 ```
+
+## Does the slow core gain mass as the centre expands?
+
+Run 106 continued through repeated reversals of central density.
+Across steps 701–862 the pressure moment inside the selected slow
+core ranged from 0.953 to 1.100 times the magnitude of gravity.
+Central density peaked locally at 0.08916 g cm⁻³ on step 701 and
+fell to 0.06532 at 794. Subsequent local extrema were at 816, 835,
+856 and 860. The changing integration boundary and appreciable residual
+forces preclude treating this interval as static. See [samples](core.csv).
+
+Over the next 103374 s after step 701, the Mach 0.1 core grew by
+0.000422 M☉. Changes of the selected face contributed +0.000602 M☉
+and mass flow contributed −0.000181 M☉. On step 859 the boundary
+retreated from 15 to 14 shells. The enclosed mass fell by 0.000479 M☉
+while mass inside the new radius rose by 0.00000847 M☉.
+
+For each interval compare the current core mass to the previous mass
+at **the current radius**. The remaining change measures the boundary
+shift at the earlier time. The separate accreting surface uses the
+larger of the two radii. It gained 0.000824 M☉, including 0.000450 M☉
+from net inflow and 0.000375 M☉ from boundary changes. These sums
+follow different radii over time. Neither is the time integral of
+`Mdot_surface`, an instantaneous estimate two faces farther out.
+
+The explorer links `?run=run106&view=core-flow` and
+`?run=run106&view=core-shift` select the fixed-radius rate in central
+free-fall units and the boundary term in M☉. On fixed Eulerian clouds
+with verified central work inputs, a full-precision mass at the
+previous core, surface or shock radius takes precedence. Otherwise
+the viewer reconstructs the earlier mass from a Float32 logarithm.
+It displays the rounding bound and suppresses unresolved terms.
+All 302 steps through 862 passed the phone viewport test, including
+11 boundary changes and 10 reconstructions from the mass profile.
+
+Use a new OUT and the same project as above. The CSV includes every
+interval. The archive keeps boundary changes, surface changes and
+density reversals with their neighboring extrema.
+
+```sh
+julia --startup-file=no --project="$SOURCE" --compiled-modules=existing \
+  scripts/graded_surface.jl "$TABLES" "$F" "$OUT" 560 862
+python3 -B scripts/core_mass.py "$F" "$OUT" > "$OUT/core.csv"
+node test/explorer_core_mass.cjs "$URL&view=core-flow" "$OUT/core.csv" "$PWD/explorer/index.html"
+```

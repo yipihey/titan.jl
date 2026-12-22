@@ -111,6 +111,13 @@ The interpolated crossing delay of 3160 s is much smaller than the
 inside the refined region. This tests inner remapping during molecular
 formation and leaves envelope transport and shock resolution open.
 
+At 10¹¹ cm⁻³ both grids crossed at step 320. The same central volume
+reached 1013.222 K and xH₂ = 0.619336. The fine minus coarse changes
+were +0.000281 K and +1.38e−7. The interpolated 9930 s delay is small
+compared with the 2.51e8 s bracket. The refined region still accounts
+for only 4.09e−7 of the unsigned line power and 5.47e−7 of the absolute
+net molecular production summed over shells.
+
 At 10²¹ cm⁻³ on Run 106, the same region contains 96.0% of the
 absolute net chemistry but only 0.212% of the absolute line power.
 The [chemical rates](chemistry.csv) separate shells with net production
@@ -124,11 +131,11 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 291.
+Run 106 through step 599 and Run 107 through at least 321.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 10 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 11 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 awk -F, 'NR==1 || $2==1' "$OUT/pair/matched.csv" > "$OUT/central.csv"
 python3 test/test_graded_overlap.py

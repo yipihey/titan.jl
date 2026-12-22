@@ -1707,6 +1707,43 @@ for (const key of ["R_accretion_shock","M_enclosed_shock"]) couplingNotes[key] =
 couplingNotes.has_protostar = "A sampled diagnostic based on central density, molecular fraction and flow. The six-face search covers less distance on a finer grid and can delay the flag. Compare the central density and H₂ criterion. " + surfaceNote;
 couplingNotes.central_criterion = "Central density ≥ 10⁻³ g cm⁻³, or ≥ 10⁻⁴ g cm⁻³ with less than 25% of hydrogen nuclei in H₂. This part of the protostar test ignores flow. Gaps mark missing or ambiguous Float32 data.";
 couplingNotes.Mdot_surface = "Positive inward. Titan estimates −4πr²ρu two faces outside the selected surface, limited to the last interior face. It averages the two adjacent densities. The conservative mass flux uses the solver’s reconstructed density. Movement of the selected surface also affects the enclosed mass.";
+const coreMassLabels = {
+  core_step_growth: ["Mach 0.1 core · total mass change (M☉)",false],
+  core_step_flow: ["Mach 0.1 core · net inflow at fixed radius (M☉)",false],
+  core_step_shift: ["Mach 0.1 core · boundary selection (M☉)",false],
+  core_step_error: ["Mach 0.1 core · mass split uncertainty (M☉)",false],
+  core_growth_ff: ["Mach 0.1 core · fixed-radius Δln M per free-fall time",false]
+};
+const coreMassNote = "Compare consecutive steps at the current Mach 0.1 core radius. Net inflow is the change in mass inside that fixed radius. Boundary selection is the earlier mass between the two radii, negative for retreat. Their sum gives the total change. The split uncertainty covers Float32 log mass rounding when the earlier profile supplies the mass. Unresolved terms leave gaps.";
+for (const key of Object.keys(coreMassLabels)) couplingNotes[key] = coreMassNote;
+couplingNotes.core_growth_ff = "Log change in enclosed mass divided by Δt / t_ff using the endpoint central density. " + coreMassNote;
+function coreMassStep(previous,current) {
+  const a=previous.s, b=current.s, j=b.j_hydrostatic-2;
+  if (!Number.isInteger(j) || j<0 || !sameCentre(previous,b,current.f) ||
+      ![a.M_hydrostatic,b.M_hydrostatic,a.R_hydrostatic,b.R_hydrostatic].every(v=>finite(v) && v>0)) return;
+  const radius=b.R_hydrostatic, logR=Math.fround(Math.log10(radius));
+  if (current.f.logr_o[j]!==logR || previous.f.logr_o[j]!==logR) return;
+  let old, error=0;
+  if (a.R_hydrostatic===radius) old=a.M_hydrostatic;
+  else if (a.R_surface===radius) old=a.M_surface;
+  else if (a.R_accretion_shock===radius) old=a.M_enclosed_shock;
+  else {
+    const log=previous.f.logm_o[j];
+    if (!finite(log)) return;
+    old=10**log;
+    error=old*Math.expm1(logExportError(log));
+  }
+  if (!(finite(old) && old>0 && finite(error))) return;
+  const flow=b.M_hydrostatic-old, shift=old-a.M_hydrostatic;
+  b.core_step_growth=b.M_hydrostatic-a.M_hydrostatic;
+  b.core_step_error=error;
+  if (!error || Math.abs(shift)>error) b.core_step_shift=shift;
+  if (!error || Math.abs(flow)>error) {
+    b.core_step_flow=flow;
+    const rate=Math.log1p(flow/old)/b.centre_dt_over_ff;
+    if (finite(rate)) b.core_growth_ff=rate;
+  }
+}
 // Compare full precision enclosed masses at a radius measured at both
 // ends of a step. A one-face retreat puts the old surface at today's
 // candidate shock. For an advance use the earlier shock instead.
@@ -2096,6 +2133,7 @@ function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
 const SLAB = {
   "@accretion":["Surface mass budget · cumulative (M☉)",false],
   "@accretion-step":["Surface mass budget · per step (M☉)",false],
+  ...coreMassLabels,
   ...surfaceLabels,
   ...photLabels,
   ...fuelLabels,
@@ -2658,6 +2696,11 @@ async function loadRun(e, retry=true) {
     if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face","core_static_at_peak");
     if (frames.some(fr=>finite(fr.s.core_viscosity_at_peak))) derived.push("core_viscosity_at_peak");
     if (frames.some(fr=>finite(fr.s.core_previous_extent))) derived.push("core_previous_extent");
+    if (e.regular_sphere===true && e.central_work && desc.logm_o?.includes("[M_sun]") &&
+        desc.logr_o?.includes("[R_sun]") && Object.keys(coreMassLabels).every(k=>!meta.scalars.includes(k))) {
+      for (let i=1;i<frames.length;i++) coreMassStep(frames[i-1],frames[i]);
+      for (const key of Object.keys(coreMassLabels)) if (frames.some(fr=>finite(fr.s[key]))) derived.push(key);
+    }
     if (e.regular_sphere===true && frames.some(fr=>fr.s.has_protostar===1) &&
         Object.keys(surfaceLabels).every(k=>!meta.scalars.includes(k)) &&
         surfaceHistory(frames,e.central_work && desc.logm_o?.includes("[M_sun]") && desc.logr_o?.includes("[R_sun]"))) {
@@ -6421,6 +6464,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, SpecLive, setTab, seek, select
     ["lw-range","lw_outside_zones"],
     ["lw-energy","lw_peak_energy_fraction"],
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
+    ["core-flow","core_growth_ff"],["core-shift","core_step_shift"],
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
     ["pressure-precision","centre_pressure_precision"],
     ["step-acceleration","centre_step_accel"],
