@@ -70,4 +70,17 @@ using Titan.State: SimState
     c = NK.gmres_solve!(δ,short,args...,ω;angular_response=response,
                         precond_scale=ones(nk.n),rtol_override=eps()^2)
     @test c == a && δ == ordinary
+
+    # A failed cross-stage trial must yield to a fresh solve. Exercise the
+    # exact boundary and confirm no partial direction escapes on exhaustion.
+    full = NK.gmres_solve!(ordinary,nk,args...,ω;rtol_override=eps()^2)
+    @test full.iters > 1
+    work = nk.gmres_total
+    limited = NK.gmres_solve!(δ,nk,args...,ω;rtol_override=eps()^2,reuse_limit=1)
+    @test !limited.ok && all(iszero,δ)
+    @test nk.gmres_total-work == limited.iters == 1
+    retry = NK.gmres_solve!(δ,nk,args...,ω;rtol_override=eps()^2,reuse_limit=full.iters)
+    @test retry == full && isequal(δ,ordinary)
+    angular = NK.gmres_solve!(δ,nk,args...,ω;angular_response=response,reuse_limit=1)
+    @test angular == result
 end

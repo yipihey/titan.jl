@@ -820,7 +820,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 # An optional derivative belongs to the incoming candidate.
                 # A lifted state, reused band or later iterate invalidates it.
                 response = it == 1 && !used_reuse && !did_wake_lift ? angular_response : nothing
+                reuse_limit = used_reuse && cross_stage_band ? 14 : typemax(Int)
                 gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
+                                    reuse_limit,
                                     row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
                                     rtol_override = rtol_gm, ω_mer = ω_mer, mer_abs_tol = mer_abs_t,
                                     angular_response = response,
@@ -862,7 +864,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                     end
                 end
-                if used_reuse && (gres.relres > rtol_gm || !gres.mer_ok || (cross_stage_band && gres.iters > 14))
+                if used_reuse && (gres.relres > rtol_gm || !gres.mer_ok || gres.iters > reuse_limit)
                     continue
                 end
                 gmres_it = gres.iters
