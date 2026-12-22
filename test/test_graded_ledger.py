@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 import unittest
+from math import ulp
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from graded_ledger import audit,read,verify
@@ -9,6 +10,26 @@ ROOT = Path(__file__).resolve().parents[1]/"docs/verification/collapse-clock/led
 
 
 class LedgerTests(unittest.TestCase):
+    def test_reference_probe(self):
+        rows = read(ROOT/"reference.csv")
+        self.assertEqual(len(rows),606)
+        for r,s in zip(rows,read(ROOT/"shells.csv"),strict=True):
+            for name in ("step","bins","bin","k","T","spacing","nd","nu"):
+                self.assertEqual(r[name],s[name])
+            self.assertEqual(r["shift_spacing"]/r["spacing"],ulp(r["v"])/ulp(r["u"]))
+            # Observed bounds for these two archived evaluations only.
+            self.assertLessEqual(abs(r["u"]-s["e"]),2*ulp(r["u"]))
+            self.assertLess(abs(r["error_ulps"]),2.22)
+            if r["k"]>=92:
+                self.assertEqual(r["u"],s["e"])
+                self.assertEqual(r["spacing"],128*r["shift_spacing"])
+                self.assertLess(r["down"],0)
+                self.assertGreater(r["up"],0)
+        outer = [r for r in rows if r["k"]>=92]
+        self.assertEqual(len(outer),60)
+        for names,hits in [(("nd","nu"),2),(("snd","snu"),104)]:
+            self.assertEqual(sum(r[n]==1 for r in outer for n in names),hits)
+
     def test_replay(self):
         summaries = list(audit(ROOT))
         self.assertEqual(summaries,read(ROOT/"summary.csv"))

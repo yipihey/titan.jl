@@ -51,6 +51,34 @@ advection, boundary enthalpy and stage storage. Simply subtracting a
 reference after evaluating the energy cannot recover those bits.
 No change to physical energy or solver tolerance was made.
 
+### Removing the neutral hydrogen reference before summation
+
+The [fixed-state comparison](reference.csv) evaluates the existing
+neutral reference with the same atomic excitation, nuclear composition,
+metal ions and H₂ levels. Pressure was identical at every probe. Adding
+back `(nH_tot + nD_tot) * E0_H / rho` in BigFloat recovered the ordinary
+specific energy to within 2.22 Float64 increments over all 606 samples.
+This checks the reference transformation using the EOS number densities.
+It does not independently validate the conversion of isotope abundances
+to number densities.
+
+In shells 92–101 the energy spacing decreased 128-fold. Of 120 adjacent
+temperature probes, 104 changed the energy, up from two. Only one of
+60 samples stayed flat in both directions, down from 58. All outer
+baseline energies matched shells.csv. In the interior 27 baseline
+energies differed by one or two increments between the standalone
+and ledger evaluations for reasons still unresolved. Three shifted
+probes had a jump opposite to the perturbation in shells 14, 15 and
+29. These finite differences at rounding scale cannot measure heat
+capacity reliably.
+
+Columns u and v give original and shifted specific energies in erg/g.
+error_ulps is reconstructed minus original, in increments of u.
+shift_spacing, snd, snu, down and up use the shifted energy, with the
+same units as the corresponding shell probes. No speedup is inferred.
+Nuclear reactions can change the reference inventory, so dropping it
+from the evolution would change energy accounting.
+
 ## Definitions and limits
 
 All terms are in erg unless specified. The signed component sum includes
@@ -95,5 +123,8 @@ for k in 488 530; do
   h5diff -q "$F/ck/ck_000000$k.h5" "$CAPTURE/$k/bins-1.h5"
 done
 python3 scripts/graded_ledger.py "$OUT" > "$OUT/summary.csv"
+julia --startup-file=no --project="$SOURCE" --compiled-modules=existing \
+  scripts/graded_reference.jl "$TABLES" "$F" "$CAPTURE" "$OUT/reference"
+cp "$OUT/reference/reference.csv" "$OUT/"
 python3 test/test_graded_ledger.py
 ```

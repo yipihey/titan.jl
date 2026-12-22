@@ -56,6 +56,10 @@ function energy_spacing(st,cfg,cols,k)
     end
     T = st.T[k]
     dm = st.rho[k]*Titan.MeshMotion.zone_volume(st.r[k],st.r[k+1],true)
+    probe_spacing(energy,T,dm)
+end
+
+function probe_spacing(energy,T,dm)
     e = energy(T)
     # Sample a geometric sequence. Rounding can make this map
     # non-monotone, so this gives an upper bound on the first change.
