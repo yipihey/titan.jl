@@ -67,6 +67,47 @@ All 44 were at Mach 12.81–23.62. The other 56 weights were unchanged.
 This establishes a factor of 50 in sensitivity for those probes. Actual
 step acceptance depends on which component dominates the full estimate.
 
+## Replay of the expensive retry
+
+On source `3d0fd305` with the speed guard and stage logging, start at
+step 3870 with a fresh workspace. Use Julia 1.12.6, one Julia thread and
+one BLAS thread. The stored four solver chunks and relative tolerance
+0.02 are unchanged. Wall times include first-use compilation, particularly
+on the first TR solve. They cannot be compared directly against the
+running four-thread process.
+
+| Step | Attempt | Proposed seconds | Stage | Outcome | Newton | GMRES | Cauchy | Wall s |
+| --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 3871 | 1 | 132953820.55 | TR | converged | 10 | 575 | 0 | 428.94 |
+| 3871 | 1 | 132953820.55 | BDF | converged | 5 | 221 | 0 | 43.47 |
+| 3872 | 1 | 159544584.66 | TR | converged | 10 | 679 | 0 | 141.81 |
+| 3872 | 1 | 159544584.66 | BDF | failed | 5 | 350 | 2 | 83.24 |
+| 3872 | 2 | 79772292.33 | TR | converged | 7 | 455 | 0 | 95.63 |
+| 3872 | 2 | 79772292.33 | BDF | converged | 5 | 298 | 0 | 51.49 |
+
+Both accepted timesteps and retry counts match the history. The second
+accepted attempt needed 12 Newton iterations in this replay versus 11 in
+the original. The complete call took 372.52 s. Its failed proposal took
+225.06 s, including a successful TR stage. Total work was 27 Newton and
+1,782 GMRES iterations. Stage timings exclude step setup and acceptance.
+
+Re-evaluating the upstream estimator on identical converged stages yields
+the same maxima on both steps. On 3871, shell 44 rises from 5.175 through
+6.463 to 7.105 million K. Its temperature term is 0.08795 with the inner
+weight 0.08430. Without that weight this term alone would be 1.043,
+below the current acceptance limit of 1.2. The next accepted step is
+controlled by species 1 in shell 141 at 0.02193 with unit weight. Neither
+observation establishes the local truncation error. Compare equal-time
+refinements before changing the core policy.
+
+For the optional linear diagnostic, run `test/audit_surface_krylov.jl` in
+place of `test/audit_surface_step.jl` in a standalone process. It checks
+the returned direction by applying the full directional derivative once
+more. That extra product contributes to stage time and is excluded from
+the GMRES iteration count. Shell and equation numbers are one-based.
+The direct residual uses the masked Krylov weights. It is distinct from
+the nonlinear merit used by the line search.
+
 ## Reproduction
 
 Use a local copy of the original performance CSV and checkpoint directory.
