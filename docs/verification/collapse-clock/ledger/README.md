@@ -78,6 +78,8 @@ shift_spacing, snd, snu, down and up use the shifted energy, with the
 same units as the corresponding shell probes. No speedup is inferred.
 Nuclear reactions can change the reference inventory, so dropping it
 from the evolution would change energy accounting.
+The [isotope inventory](inventory.md) checks the mass and number
+conventions behind this reference.
 
 ## Definitions and limits
 

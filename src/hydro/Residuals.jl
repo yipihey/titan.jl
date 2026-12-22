@@ -516,13 +516,18 @@ function eval_eos(rho, Tgas, cfg::TitanConfig;
     return (p, u, cs)
 end
 
+# Nuclear mass fractions shared by the EOS, chemistry and column integrals.
+# Keep the historical total hydrogen convention, including deuterium.
+@inline _hydrogen_fraction(yp,yd) = NUC_AA[I_P]*yp + NUC_AA[I_D]*yd
+@inline _helium_fraction(y3,y4) = NUC_AA[I_HE3]*y3 + NUC_AA[I_HE4]*y4
+
 """Compute `(Ye, z2y, X, Y_he)` from `Y_nuc` if present, else primordial config composition."""
 @inline function comp_moments(cfg::TitanConfig, Y_nuc::Union{Nothing,AbstractVector})
     if Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
         Ye  = ye_of(Y_nuc)
         z2y = z2y_of(Y_nuc)
-        X   = NUC_AA[I_P] * Y_nuc[I_P] + NUC_AA[I_D] * Y_nuc[I_D]
-        Yhe = NUC_AA[I_HE3] * Y_nuc[I_HE3] + NUC_AA[I_HE4] * Y_nuc[I_HE4]
+        X   = _hydrogen_fraction(Y_nuc[I_P],Y_nuc[I_D])
+        Yhe = _helium_fraction(Y_nuc[I_HE3],Y_nuc[I_HE4])
         return (Ye, z2y, X, Yhe)
     end
     X   = cfg.microphysics.x_primordial
@@ -536,8 +541,8 @@ end
     if Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
         Ye  = convert(S, ye_of(Y_nuc))
         z2y = convert(S, z2y_of(Y_nuc))
-        X   = convert(S, NUC_AA[I_P] * Y_nuc[I_P] + NUC_AA[I_D] * Y_nuc[I_D])
-        Yhe = convert(S, NUC_AA[I_HE3] * Y_nuc[I_HE3] + NUC_AA[I_HE4] * Y_nuc[I_HE4])
+        X   = convert(S, _hydrogen_fraction(Y_nuc[I_P],Y_nuc[I_D]))
+        Yhe = convert(S, _helium_fraction(Y_nuc[I_HE3],Y_nuc[I_HE4]))
         return (Ye, z2y, X, Yhe)
     end
     X   = cfg.microphysics.x_primordial
@@ -560,8 +565,8 @@ end
     if Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
         Yp  = Y_nuc[I_P]
         Yd  = Y_nuc[I_D]
-        X_c = convert(S, NUC_AA[I_P] * Yp + NUC_AA[I_D] * Yd)
-        Y_c = convert(S, NUC_AA[I_HE3] * Y_nuc[I_HE3] + NUC_AA[I_HE4] * Y_nuc[I_HE4])
+        X_c = convert(S, _hydrogen_fraction(Yp,Yd))
+        Y_c = convert(S, _helium_fraction(Y_nuc[I_HE3],Y_nuc[I_HE4]))
         doh = cfg.microphysics.include_deuterium ?
               convert(S, _doh_from_yp_yd(Yp, Yd)) :
               convert(S, D_OVER_H)
@@ -939,60 +944,35 @@ function accum_lyman_cols!(N_col_H::Vector{T}, N_col_He1::Vector{T}, N_col_He2::
                            Y_nuc::Union{Nothing,AbstractMatrix} = nothing) where {T<:Real}
     nz = length(d)
     has_y = Y_nuc !== nothing && size(Y_nuc, 1) == NNUC_NS
-    if freeze_nonlocal
-        acc_H = 0.0; acc_He1 = 0.0; acc_He2 = 0.0
-        @inbounds for k in nz:-1:1
-            xDp_k = inc_D ? x[I_DP, k] : zero(T)
-            xHD_k = inc_D ? x[I_HD, k] : zero(T)
-            if has_y
-                Yp = Y_nuc[I_P, k]; Yd = Y_nuc[I_D, k]
-                X_k = convert(T, NUC_AA[I_P] * Yp + NUC_AA[I_D] * Yd)
-                Y_k = convert(T, NUC_AA[I_HE3] * Y_nuc[I_HE3, k] + NUC_AA[I_HE4] * Y_nuc[I_HE4, k])
-                doh_k = inc_D ? convert(T, _doh_from_yp_yd(Yp, Yd)) : convert(T, D_OVER_H)
-                sp = species_densities(d[k], X_k, Y_k, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
-                                       xDp = xDp_k, xHD = xHD_k, include_D = inc_D, d_over_h = doh_k)
-            else
-                sp = species_densities(d[k], X, Y, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
-                                       xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
-            end
-            dr_k = r[k + 1] - r[k]
-            N_out_H   !== nothing && (N_out_H[k]   = T(acc_H))
-            N_out_He1 !== nothing && (N_out_He1[k] = T(acc_He1))
-            N_out_He2 !== nothing && (N_out_He2[k] = T(acc_He2))
-            N_col_H[k]   = T(acc_H)   + sp.nH   * dr_k
-            N_col_He1[k] = T(acc_He1) + sp.nHe  * dr_k
-            N_col_He2[k] = T(acc_He2) + sp.nHep * dr_k
-            dr_f = value(dr_k)
-            acc_H   += value(sp.nH)   * dr_f
-            acc_He1 += value(sp.nHe)  * dr_f
-            acc_He2 += value(sp.nHep) * dr_f
+    acc_H = acc_He1 = acc_He2 = zero(T)
+    @inbounds for k in nz:-1:1
+        xDp_k = inc_D ? x[I_DP, k] : zero(T)
+        xHD_k = inc_D ? x[I_HD, k] : zero(T)
+        if has_y
+            Yp = Y_nuc[I_P, k]; Yd = Y_nuc[I_D, k]
+            X_k = convert(T, _hydrogen_fraction(Yp,Yd))
+            Y_k = convert(T, _helium_fraction(Y_nuc[I_HE3,k],Y_nuc[I_HE4,k]))
+            doh_k = inc_D ? convert(T, _doh_from_yp_yd(Yp, Yd)) : convert(T, D_OVER_H)
+        else
+            X_k, Y_k, doh_k = X, Y, D_OVER_H
         end
-    else
-        acc_H = zero(T); acc_He1 = zero(T); acc_He2 = zero(T)
-        @inbounds for k in nz:-1:1
-            xDp_k = inc_D ? x[I_DP, k] : zero(T)
-            xHD_k = inc_D ? x[I_HD, k] : zero(T)
-            if has_y
-                Yp = Y_nuc[I_P, k]; Yd = Y_nuc[I_D, k]
-                X_k = convert(T, NUC_AA[I_P] * Yp + NUC_AA[I_D] * Yd)
-                Y_k = convert(T, NUC_AA[I_HE3] * Y_nuc[I_HE3, k] + NUC_AA[I_HE4] * Y_nuc[I_HE4, k])
-                doh_k = inc_D ? convert(T, _doh_from_yp_yd(Yp, Yd)) : convert(T, D_OVER_H)
-                sp = species_densities(d[k], X_k, Y_k, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
-                                       xDp = xDp_k, xHD = xHD_k, include_D = inc_D, d_over_h = doh_k)
-            else
-                sp = species_densities(d[k], X, Y, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
-                                       xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
-            end
-            dr_k = r[k + 1] - r[k]
-            N_out_H   !== nothing && (N_out_H[k]   = acc_H)
-            N_out_He1 !== nothing && (N_out_He1[k] = acc_He1)
-            N_out_He2 !== nothing && (N_out_He2[k] = acc_He2)
-            acc_H   = acc_H   + sp.nH   * dr_k
-            acc_He1 = acc_He1 + sp.nHe  * dr_k
-            acc_He2 = acc_He2 + sp.nHep * dr_k
-            N_col_H[k]   = acc_H
-            N_col_He1[k] = acc_He1
-            N_col_He2[k] = acc_He2
+        sp = species_densities(d[k], X_k, Y_k, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
+                               xDp=xDp_k, xHD=xHD_k, include_D=inc_D, d_over_h=doh_k)
+        dr_k = r[k + 1] - r[k]
+        N_out_H   !== nothing && (N_out_H[k]   = acc_H)
+        N_out_He1 !== nothing && (N_out_He1[k] = acc_He1)
+        N_out_He2 !== nothing && (N_out_He2[k] = acc_He2)
+        acc_H   += sp.nH   * dr_k
+        acc_He1 += sp.nHe  * dr_k
+        acc_He2 += sp.nHep * dr_k
+        N_col_H[k]   = acc_H
+        N_col_He1[k] = acc_He1
+        N_col_He2[k] = acc_He2
+        # Drop partials only after storing this shell's live diagonal.
+        if freeze_nonlocal
+            acc_H = T(value(acc_H))
+            acc_He1 = T(value(acc_He1))
+            acc_He2 = T(value(acc_He2))
         end
     end
     return nothing

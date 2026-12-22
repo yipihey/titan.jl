@@ -1329,7 +1329,7 @@ function _accum_h2_col!(N_H2_col::Vector{T}, rθ::Vector{T}, dθ::Vector{T}, xθ
     if freeze_nonlocal
         acc_f = 0.0
         @inbounds for k in nz:-1:1
-            X_kf = has_y ? (NUC_AA[I_P] * value(Y_nuc[I_P, k]) + NUC_AA[I_D] * value(Y_nuc[I_D, k])) : X
+            X_kf = has_y ? _hydrogen_fraction(value(Y_nuc[I_P,k]),value(Y_nuc[I_D,k])) : X
             nH2_k = 0.5 * (value(dθ[k]) * X_kf / M_H) * value(xθ[I_H2, k])
             acc_f += nH2_k * (value(rθ[k + 1]) - value(rθ[k]))
             N_H2_col[k] = T(acc_f)
@@ -1337,7 +1337,7 @@ function _accum_h2_col!(N_H2_col::Vector{T}, rθ::Vector{T}, dθ::Vector{T}, xθ
     else
         acc = zero(T)
         @inbounds for k in nz:-1:1
-            X_k = has_y ? convert(T, NUC_AA[I_P] * Y_nuc[I_P, k] + NUC_AA[I_D] * Y_nuc[I_D, k]) : convert(T, X)
+            X_k = has_y ? convert(T, _hydrogen_fraction(Y_nuc[I_P,k],Y_nuc[I_D,k])) : convert(T, X)
             nH2_k = 0.5 * (dθ[k] * X_k / M_H) * xθ[I_H2, k]
             acc += nH2_k * (rθ[k + 1] - rθ[k])
             N_H2_col[k] = acc
