@@ -1724,6 +1724,8 @@ const surfaceLabels = {
   surface_step_flow: ["Surface · net inflow this step (M☉)",false],
   surface_step_shift: ["Surface · face selection this step (M☉)",false],
   surface_step_growth: ["Surface · enclosed mass change this step (M☉)",false],
+  surface_step_error: ["Surface · mass split rounding bound this step (M☉)",false],
+  surface_split_error: ["Surface · cumulative mass split rounding bound (M☉)",false],
   surface_inflow_rate: ["Surface · mean net inflow over step (M☉ yr⁻¹)",false],
   surface_flow_radius: ["Surface · shared radius for inflow (R☉)",true],
   surface_start_step: ["Surface · start of continuous mass budget",false]
@@ -1875,21 +1877,49 @@ function fixedSurfaceChange(start,{s,f}) {
   s.surface_fixed_error = error;
   if (Math.abs(change)>error) s.surface_fixed_change = change;
 }
+// The density fallback can move the surface without a reported shock.
+// Hold the larger radius fixed and require a unique matching profile face.
+function profileSurfaceInterval(previous,current) {
+  const a=previous.s, b=current.s;
+  if (a.has_protostar!==1 || b.has_protostar!==1 || !sameCentre(previous,b,current.f) ||
+      ![a.M_surface,b.M_surface,a.R_surface,b.R_surface].every(x=>finite(x) && x>0) ||
+      a.R_surface===b.R_surface) return;
+  const retreat=a.R_surface>b.R_surface;
+  const [outer,other]=retreat ? [a,current] : [b,previous];
+  const radius=outer.R_surface, j=outer.j_surface-2, logR=Math.fround(Math.log10(radius));
+  if (!Number.isInteger(j) || j<0 || !(outer.j_surface>other.s.j_surface) ||
+      other.s.R_accretion_shock===radius) return;
+  for (const {f} of [previous,current]) {
+    if (f.logr_o[j]!==logR || f.logr_o[j-1]===logR || f.logr_o[j+1]===logR) return;
+  }
+  const log=other.f.logm_o[j];
+  if (!finite(log)) return;
+  const mass=10**log, error=mass*Math.expm1(logExportError(log));
+  const left=retreat ? a.M_surface : mass, right=retreat ? mass : b.M_surface;
+  const flow=right-left, shift=(b.M_surface-right)-(a.M_surface-left);
+  const rate=flow*31557600/b.dt_s;
+  if (finite(rate) && mass-other.s.M_surface>error && Math.abs(flow)>error)
+    return {radius,rate,shift,flow,error};
+}
 function surfaceHistory(frames,fixed=false) {
-  let start, shift = 0, found = false;
+  let start, shift = 0, error = 0, found = false;
   const keys = Object.keys(surfaceLabels);
   for (let i=0; i<frames.length; ++i) {
     const a = frames[i-1]?.s, b = frames[i].s;
     for (const key of keys) b[key] = NaN;
-    const interval = a && surfaceInterval(a,b);
+    const interval = a && (surfaceInterval(a,b) || (fixed && profileSurfaceInterval(frames[i-1],frames[i])));
     if (!interval) {
       start = undefined;
       shift = 0;
+      error = 0;
       continue;
     }
     found = true;
     start ??= a;
     shift += interval.shift;
+    error += interval.error ?? 0;
+    b.surface_step_error = interval.error ?? 0;
+    b.surface_split_error = error;
     b.surface_start_step = start.step;
     // Use the actual endpoint differences, avoiding cancellation in
     // differences of large running totals late in an accretion episode.
@@ -1897,15 +1927,15 @@ function surfaceHistory(frames,fixed=false) {
     b.surface_step_flow = interval.flow;
     b.surface_step_shift = interval.shift;
     b.surface_growth = b.M_surface-start.M_surface;
-    b.surface_shift = shift;
-    b.surface_flow = b.surface_growth-shift;
+    if (!error || Math.abs(shift)>error) b.surface_shift = shift;
+    if (!error || Math.abs(b.surface_growth-shift)>error) b.surface_flow = b.surface_growth-shift;
     b.surface_flow_radius = interval.radius;
     b.surface_inflow_rate = interval.rate;
     if (fixed) fixedSurfaceChange(start,frames[i]);
   }
   return found;
 }
-const surfaceBudgetNote = "Each step compares enclosed mass at the larger of the two selected surface radii. When the surface moves, the other snapshot must report a shock at exactly that radius. Positive inflow means mass accumulated inside this fixed radius during the step. The radius can differ between steps. The remaining change comes from selecting a different face. Gaps restart the sums.";
+const surfaceBudgetNote = "Compare enclosed mass at the larger surface radius. Positive inflow means accumulation there. The remaining change comes from selecting a different face. If a matching shock mass is unavailable, fixed grids can use the saved profile at that face. Rounding bounds cover Float32 log mass only. Unresolved step splits restart the sums.";
 for (const key of ["@accretion",...Object.keys(surfaceLabels)]) couplingNotes[key] = surfaceBudgetNote;
 couplingNotes["@accretion-step"] = "Net inflow is the mass gained inside the larger surface radius, held fixed for this step. Change of face accounts for the rest of the enclosed mass change. The percentage gives the share due to a face change and is omitted when the terms oppose each other. Missing steps or an unavailable common radius leave a gap.";
 const fixedMassNote = "The fixed-radius comparison follows the starting surface radius for the entire segment. It uses Float32 log mass at that face. A gap marks a missing or unresolved change. The export uncertainty estimates rounding of log mass only.";
