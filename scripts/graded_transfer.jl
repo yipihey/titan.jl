@@ -18,15 +18,23 @@ function frozen(input,tables,n,angles,freq)
     dv = [Titan.MeshMotion.zone_volume(r[i],r[i+1],true) for i in eachindex(T)]
     group(a) = vec(sum(reshape(a .* dv,n,:);dims=1))
     net = group(ws.Λ_net .- ws.Λ_cont)
-    (;result,net,absorbed=sum(group(ws.Λ_cont)),escape=last(ws.luminosity))
+    continuum = group(ws.Λ_cont)
+    (;result,net,gas_loss=group(ws.Λ_net),continuum,absorbed=sum(continuum),escape=last(ws.luminosity))
 end
 
 function study(args)
     root,run,out = args[1:3]
+    quadrature = args[4]=="--quadrature"
     grid = args[4]=="--grid"
-    cases = grid ? [(n,a,2) for n in (1,2,4) for a in (1,2,4,8)] :
-                   [(1,1,2),(1,2,2),(1,4,2),(1,1,4),(2,1,2),(2,2,2),(4,1,2)]
-    steps = parse.(Int,args[(grid ? 5 : 4):end])
+    cases = if quadrature
+        # Start with the saved discretization before changing either axis.
+        [(1,a,f) for a in (1,2,4) for f in (2,1,4)]
+    elseif grid
+        [(n,a,2) for n in (1,2,4) for a in (1,2,4,8)]
+    else
+        [(1,1,2),(1,2,2),(1,4,2),(1,1,4),(2,1,2),(2,2,2),(4,1,2)]
+    end
+    steps = parse.(Int,args[(grid || quadrature ? 5 : 4):end])
     !isempty(steps) && allunique(steps) || error("Expected distinct checkpoints")
     tables = Experiment.H2Inputs.load(root)
     mkdir(out)
@@ -45,7 +53,11 @@ function study(args)
                 peak_shell=argmax(abs.(delta)))
             Experiment.append_row(joinpath(out,"transfer.csv"),row)
             for i in eachindex(delta)
-                Experiment.append_row(joinpath(out,"shells.csv"),(;step=k,n,a,f,i,loss=y.net[i]))
+                shell = (;step=k,n,a,f,i,loss=y.net[i])
+                if quadrature
+                    shell = (;shell...,gas_loss=y.gas_loss[i],continuum=y.continuum[i])
+                end
+                Experiment.append_row(joinpath(out,"shells.csv"),shell)
             end
             println((;k,n,a,f,t.time,row.shift,row.L1,row.gap))
             flush(stdout)

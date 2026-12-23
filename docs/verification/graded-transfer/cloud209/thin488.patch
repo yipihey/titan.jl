@@ -1,0 +1,48 @@
+--- a/src/kinetics/H2Formal.jl
++++ b/src/kinetics/H2Formal.jl
+@@ -126,0 +127,24 @@
++end
++
++# Compute independent population terms together. Accumulate in the same
++# order as the general loop so the ALI stopping decision is unchanged.
++@inline function _thin_population!(I,i,lo,hi,profile,weights,ds,α,η,c,S,terms)
++    bterms,jterms = terms
++    @inbounds for b in lo:hi
++        ϕ = profile[b]
++        a = α*(ϕ*ds)
++        j = η*(ϕ*ds)
++        e,q,w = _thin_weights(a+c)
++        incident = I[b,i]
++        I[b,i] = incident*e + (j+S)*q
++        external = incident*q + S*w
++        wt = weights[b]*ϕ
++        bterms[b] = a>0 ? wt*(q+c*w) : wt
++        jterms[b] = wt*(a>0 ? external : external+j*w)
++    end
++    beta = Je = 0.0
++    @inbounds for b in lo:hi
++        beta += bterms[b]
++        Je += jterms[b]
++    end
++    beta,Je
+@@ -172 +196 @@
+-               spans=nothing)
++               spans=nothing,terms=(similar(profile),similar(profile)))
+@@ -176 +200 @@
+-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans)
++        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans,terms)
+@@ -178 +202 @@
+-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans)
++        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans,terms)
+@@ -184 +208 @@
+-function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},spans) where diagnostics
++function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},spans,terms) where diagnostics
+@@ -260,2 +284 @@
+-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:thin),unit_beta)
++                beta,Je = _thin_population!(I,i,lo,hi,profile,grid.weights,ds,α,η,c,S,terms)
+@@ -324,0 +348 @@
++    terms = (similar(profile),similar(profile))
+@@ -334 +358 @@
+-            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,spans)
++            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,spans,terms)

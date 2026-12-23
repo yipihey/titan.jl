@@ -1,0 +1,13 @@
+phase,mode,unit,thin,other_below_38,38_to_746,opaque,wing_bins
+population,variable,0,316080258,97604754,630744,0,
+population,thin,29563732,1092223678,0,0,0,
+population,unit,129096732,0,0,0,0,
+population,continuum,0,20808118,0,0,0,
+population,opaque,0,0,0,0,0,
+population,wings,,,,,,358279614
+diagnostic,variable,49635404,465165774,32534918,210248,0,
+diagnostic,thin,0,0,0,0,0,
+diagnostic,unit,0,0,0,0,0,
+diagnostic,continuum,6515870,7940458,0,0,0,
+diagnostic,opaque,0,0,0,0,0,
+diagnostic,wings,,,,,,152406870
