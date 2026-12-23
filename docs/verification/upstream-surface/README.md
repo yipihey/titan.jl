@@ -1,5 +1,9 @@
 # Eulerian ABN02 solver audit
 
+The [checkpoint 5040 replay](retries/README.md) isolates an early exit
+for stalled steepest-descent iterations. The standalone patch reduces
+time in the five warmed steps by a factor of 2.76 at matched clocks.
+
 The [follow-up at 8439758d](collar.md) tests the new infall and halo
 weights. It finds changes in acceptance under shell subdivision and
 at exactly zero radiation flux.
