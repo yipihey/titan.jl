@@ -1,5 +1,8 @@
 # Rounding and rate arithmetic in the coupled H₂ and HD rows
 
+The [neutral three-body comparison](reverse/README.md) isolates the
+effect of forming the equilibrium constant on these same rows.
+
 Run 108 step 640 was replayed from checkpoint 639. The earlier
 [single-species trial](../energy/README.md) reduced neither species'
 residual consistently. Here the conditional solve allows H₂ and HD
