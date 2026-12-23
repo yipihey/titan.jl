@@ -89,6 +89,68 @@ matching volumes. [Coarse](coarse/samples.csv) and [fine](fine/samples.csv)
 clocks start at their own step 661. Face indices in both files refer to
 the coarse grid.
 
+## Does the sonic marker trace a resolved accretion shock?
+
+The [moving-frame measurements](frame.csv) test the two common
+sonic crossings above. The marker moves outward at a mean 7.20 km/s
+on the coarse grid and 6.76 km/s on the finer grid. Evaluate the gas
+on each side at the interpolated crossing time. For the nearest
+single shell on each side and the mean marker speed the results are
+
+| Grid | Radius (R☉) | Inner Mach | Outer Mach | Inner / outer mass flux |
+|---|---:|---:|---:|---:|
+| 101 | 0.8627 | 0.862 | 2.321 | 2.37 |
+| 137 | 0.8627 | 0.909 | 1.987 | 1.38 |
+| 101 | 1.1170 | 0.772 | 2.359 | 1.74 |
+| 137 | 1.1170 | 0.899 | 2.070 | 1.36 |
+
+The mean speed gives a transition from supersonic to subsonic
+inflow. That interpretation is sensitive to the spatial stencil.
+Using the local exterior slope instead gives inner Mach 1.12 and
+1.09 at the smaller radius on the two grids. Even the mass flux
+comparison changes when the sampling volumes match. At 0.8627 R☉,
+averaging over two fine shells per side raises the fine ratio from
+1.38 to 1.94. The jump speed that would equalize these fluxes
+differs from the measured mean speed. This compares finite shells
+in a strongly stratified, evolving flow. The sonic marker may also
+move relative to the compression front. These tests do not establish
+a resolved shock, its speed or an entropy jump.
+
+For marker velocity V and outward gas speed u, the reported inward
+Mach number is (V−u)/c and the inward flux per area is ρ(V−u).
+The corresponding mass-matching speed is
+(ρᵢuᵢ−ρₒuₒ)/(ρᵢ−ρₒ). Shell speeds average the two face velocities.
+Average ρ, ρu and ρc in volume and interpolate each in time before
+taking ratios. Width counts native shells on each side. Radii are
+solar, velocities in cm/s, densities in g/cm³ and fluxes in g/cm²/s.
+Step is the right endpoint and weight is its interpolation fraction.
+Slow and fast bracket the mean speed using the sampling intervals.
+Inside and outside use −∂ₜS/∂ᵣS at the crossing, where S is inward
+face speed minus the smaller adjacent sound speed. Approximate the
+time derivative from the two bracketing endpoints and the radial
+derivative from the indicated neighboring face. These are sensitivity
+tests and do not bound the physical shock speed.
+
+Separately, storage is the change in enclosed shell mass per second
+between the two outputs over the fixed region from lo to hi.
+The two outward mdot columns use the solver's graded density flux at
+those boundaries averaged over the endpoints. All three are in g/s.
+Mass defect is (storage + outer − inner) divided by the sum of absolute
+rates. Its magnitude is below 5.45e−5 for all ten sampled volumes.
+This is a continuity check with approximate time quadrature. It
+does not require equality of the two moving-frame flux estimates.
+Exclude Run 107 step 992 from timing because its CPU slot was used
+to regenerate both sets of profiles.
+
+Use the two 661–857 profile directories from the paired analysis.
+
+```sh
+base=docs/verification/collapse-clock/front/paired
+python3 -B scripts/graded_front_frame.py "$base" "$coarse" "$fine" "$new_csv"
+cmp "$new_csv" "$base/frame.csv"
+python3 -B -m unittest discover -s test -p test_graded_front_frame.py
+```
+
 ## Local refinement at 1.117 solar radii
 
 Select the shortest accepted H₂ step in each shell ending at this radius.
