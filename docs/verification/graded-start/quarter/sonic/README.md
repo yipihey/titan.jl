@@ -1,5 +1,8 @@
 # The six-face search at the central H₂ transition
 
+The [dense core comparison](dense/README.md) follows the sonic
+crossing and momentum balance after the density flag has turned on.
+
 [Events](events.csv) bracket the changes of the central or full criterion
 within steps 560–775 of Run 106, 560–630 of Run 107 and 560–578 of Run 108.
 Compare each grid at its own first central threshold crossing. The

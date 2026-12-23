@@ -62,7 +62,7 @@ def momentum(z,previous,frame,n,dt):
     return dict(velocity_rate=velocity/(dt*scale),loading_rate=loading/(dt*scale),**forces)
 
 
-def audit(root,folder):
+def audit(root,folder,*,with_profiles=False):
     with (folder/"criterion.csv").open() as f:
         criteria = list(csv.DictReader(f))
     first,last = (int(row["step"]) for row in (criteria[0],criteria[-1]))
@@ -96,10 +96,11 @@ def audit(root,folder):
             if n<2 or z[n-1]["m"]!=float(d["M_hydrostatic"]):
                 raise ValueError("Invalid slow core")
             forces = momentum(z,previous,frame,n,dt)
-            yield dict(step=k,dt=dt,rho=rho,T=z[0]["T"],xH2=z[0]["xH2"],tff=ff,
+            record = dict(step=k,dt=dt,rho=rho,T=z[0]["T"],xH2=z[0]["xH2"],tff=ff,
                        density_rate=log(rho/previous[0]["rho"])*ff/dt,
                        mass_rate=log(z[n-1]["m"]/previous[n-1]["m"])*ff/dt,
                        formed=int(formed),shells=n,**cross,**forces)
+            yield (record,z,d) if with_profiles else record
         previous = z
 
 
