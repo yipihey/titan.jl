@@ -115,6 +115,17 @@ end
 @inline _continuum_profile(α,c,maxpath) = c isa Float64 && α isa Float64 &&
     maxpath isa Float64 && isfinite(c) && α*maxpath+c == c
 
+# At 746 = ceil(1075 log(2)), exp(-t) is below half the smallest
+# Float64 subnormal and expm1(-t) rounds to -1. The two mean weights
+# remain finite. Test both endpoints to include lines with gain.
+@inline _opaque_profile(α,c,maxpath) = c isa Float64 && α isa Float64 &&
+    maxpath isa Float64 && c >= 746.0 && α*maxpath+c >= 746.0
+
+@inline function _opaque_weights(t)
+    q = 1.0/t
+    0.0,q,(1-q)/t
+end
+
 # Only J_eff and β_eff enter the population solve. Compute the other
 # two moments with the final populations on the diagnostic pass.
 @inline function _bins!(I,D,i,lo,hi,profile,weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,
@@ -126,7 +137,9 @@ end
         Δv = weights[b]
         a = α*(ϕ*ds)
         j = η*(ϕ*ds)
-        e,q,w = mode === :variable ? _weights(a+c) : (ec,qc,wc)
+        e,q,w = mode === :variable ? _weights(a+c) :
+                mode === :thin ? _thin_weights(a+c) :
+                mode === :opaque ? _opaque_weights(a+c) : (ec,qc,wc)
         incident = I[b,i]
         I[b,i] = incident*e + (j+S)*q
         external = incident*q + S*w
@@ -236,6 +249,16 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             elseif _continuum_profile(α,c,maxpath)
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
                     α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:continuum),unit_beta)
+            elseif _opaque_profile(α,c,maxpath)
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:opaque),unit_beta)
+            # Every rounded depth lies between these endpoints. Evaluate
+            # the same polynomial without a branch per frequency bin.
+            # This also gives the unit tuple for tiny depths (see
+            # _UNIT_ROUNDING). Keep the excess sweep on its original path.
+            elseif !diagnostics && max(abs(c),abs(α*maxpath+c)) < _THIN_DEPTH
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:thin),unit_beta)
             else
                 J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
                     α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:variable),unit_beta)
