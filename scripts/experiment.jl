@@ -469,7 +469,11 @@ function main(args)
     transient_ir = matched_ir || reconstruct_ir || ir_rings>1 || (exchange && action=="run") ||
         (length(args)>=24 && parse(Bool,args[24]))
     iteration = length(args)>=25 ? args[25] : ""
-    isempty(iteration) || !isempty(path) || error("Line iteration requires H₂ tables")
+    change_iteration = !isempty(iteration) || local_start
+    if change_iteration
+        action in ("run","branch") && !isempty(path) ||
+            error("Line iteration changes require a new run or branch with H₂ tables")
+    end
     transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
     red_density = length(args)>=23 && parse(Bool,args[23])
     red_density && !(action=="run" && source=="eulerian") && error("Red density requires fresh eulerian data")
@@ -497,8 +501,12 @@ function main(args)
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw || correct_groups || local_start || balanced
-        action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
+    fresh_only = !isempty(threshold) || parse(Bool,gravity) || !isempty(diffusion) ||
+                 cia || precond_lw || correct_groups || balanced
+    fresh_only && action != "run" && error("These physics and tolerance changes require a new cloud")
+    if fresh_only || change_iteration
+        action=="branch" && isempty(prob.cfg.microphysics.h2_tables_sha256) &&
+            error("Cannot introduce coupled H₂ transfer on a branch")
         d = Titan.Config.config_to_dict(prob.cfg)
         precond_lw && (d["solver"]["precond_lw"] = true)
         local_start && (d["solver"]["h2_local_start"] = true)
