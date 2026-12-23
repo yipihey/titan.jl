@@ -14,6 +14,29 @@ def read(path):
 
 
 class LineControls(unittest.TestCase):
+    def test_band_replay(self):
+        folder = ROOT/"band"
+        work = read(folder/"work.csv")
+        stages = read(folder/"stages.csv")
+        states = read(folder/"states.csv")
+        labels = ["cold","second","fresh","second_fresh","control"]
+        self.assertEqual([(w["step"],w["label"]) for w in work],
+                         [(s,label) for s in ("493","1030") for label in labels])
+        for i,(w,r,a,b) in enumerate(zip(work,states,stages[::2],stages[1::2],strict=True)):
+            base = work[i//5*5]
+            for key in ("dt_used","niters","transfers"):
+                self.assertEqual(w[key],base[key])
+            self.assertEqual(w["matched"],"true")
+            self.assertEqual(int(w["gmres"]),int(a["gmres"])+int(b["gmres"]))
+            for row in (a,b,r):
+                self.assertEqual((row["step"],row["label"]),(w["step"],w["label"]))
+            for stage in (a,b):
+                self.assertLessEqual(max(float(stage[k]) for k in ("relative","thermal")),1e-6)
+            self.assertLess(float(r["max_K"]),7e-11)
+            self.assertLess(float(r["max_xH2"]),4.2e-15)
+            if w["label"] in ("cold","control"):
+                self.assertTrue(all(float(v)==0 for k,v in r.items() if k.startswith("max_")))
+
     def test_free_interval(self):
         self.check_interval(ROOT/"interval",309,8.27e-6,6.17e-10)
 

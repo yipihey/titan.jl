@@ -228,6 +228,34 @@ The relative tests measure disagreement in the distribution of
 shell losses. They do not imply an equally large discrepancy in
 total escape. No tolerances changed.
 
+## Is it worth building a more accurate preconditioner?
+
+The [band replay](band/work.csv) changes only the approximation used
+to solve the Newton system. The archived control keeps first derivatives
+of pressure and energy in the convection response and freezes the
+derivatives of the local response Jacobian in the band. The second-order
+variant includes those derivatives. Fresh disables band reuse. Neither
+option changes the physical residual, Krylov product or tolerances.
+
+| Band | Step 493 GMRES | Warm s | Step 1030 GMRES | Warm s |
+|---|---:|---:|---:|---:|
+| Control | 149 | 22.74 | 69 | 36.58 |
+| Fresh | 139 | 22.58 | 58 | 39.45 |
+| Second order | 138 | — | 62 | 41.29 |
+| Second order, fresh | 129 | 30.41 | 51 | 47.31 |
+
+All options took the same physical steps, with 11 and 15 Newton
+iterations respectively, including both [gas stages](band/stages.csv).
+Cold and final controls reproduced each archived endpoint exactly.
+Maximum [changes](band/states.csv) were below 7e−11 K and 4.2e−15
+in xH₂. The first second-order solve at step 493 took 247 s including
+216 s of compilation. It has no warm timing here. Step 1030 allocated
+440 MB for the control and 717 MB for a fresh second-order band,
+counting cumulative allocations. Keep the default settings. In these
+single timing pairs, fewer iterations gave no consistent wall saving.
+The benchmark uses the archived solver, before the audit changes to
+nonfinite convection derivatives.
+
 ## Reproduce
 
 Use the audit checkout for scripts, the original archived projects
@@ -239,6 +267,7 @@ without the later population sweep optimization.
 ```sh
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 python3 -B scripts/graded_line_work.py "$F" "$J" > "$OUT/windows.csv"
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_options.jl "$LIT" "$F" "$OUT/band" --compare-band 493 1030
 julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_line_options.jl "$LIT" "$J" "$OUT/310" 310
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_options.jl "$LIT" "$F" "$OUT/820" 820
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/interval"

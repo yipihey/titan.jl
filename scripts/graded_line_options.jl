@@ -54,7 +54,12 @@ function line_options(lit,root,out,steps...)
     # agreement with the original checkpoint at every selected step.
     controls = (("cold",false,false),("seed",false,true),("midpoint",true,false),
                 ("both",true,true),("control",false,false))
-    if !isempty(steps) && first(steps)=="--control-only"
+    band = !isempty(steps) && first(steps)=="--compare-band"
+    if band
+        steps = Base.tail(steps)
+        controls = (first(controls),("second",false,false),("fresh",false,false),
+                    ("second_fresh",false,false),last(controls))
+    elseif !isempty(steps) && first(steps)=="--control-only"
         steps = Base.tail(steps)
         controls = (last(controls),)
     end
@@ -70,7 +75,17 @@ function line_options(lit,root,out,steps...)
         a==cfg==b && s.step==step-1 && ref.step==step<=latest.step || error("Invalid references")
         Experiment.append_row(joinpath(out,"inputs.csv"),(;step,start=hashes[1],stop=hashes[2]))
         for (label,mid,seed) in controls
-            line_trial(tables,s,ref,line_config(cfg,mid,seed),bc,out,label)
+            trial = line_config(cfg,mid,seed)
+            if band
+                cfg.solver.precond_first_order_lresp && cfg.solver.precond_reuse_max>0 &&
+                    cfg.solver.use_krylov || error("Need first-order Krylov band with reuse")
+                d = Titan.Config.config_to_dict(cfg)
+                startswith(label,"second") && (d["solver"]["precond_first_order_lresp"]=false)
+                endswith(label,"fresh") && (d["solver"]["precond_reuse_max"]=0)
+                trial = Titan.Config.config_from_dict(d)
+                Titan.Config.config_to_dict(trial)==d || error("Unrelated config change")
+            end
+            line_trial(tables,s,ref,trial,bc,out,label)
         end
         hashes==Experiment.digest.(paths) || error("Reference changed")
     end
