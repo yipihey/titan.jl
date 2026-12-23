@@ -587,6 +587,11 @@ const PANELS = [
   { s: "struct", t: "Eddington ratio |Γ|", c: [["Gamma"]], log: true, abs: true, ref: 1 },
   { s: "struct", t: "Flux factor |F| / (cE)", c: [["FcE"]], log: true, abs: true, ref: 1 },
   { s: "struct", t: "Mass flux at outer faces (M☉ yr⁻¹, inward +)", face: true, cur: true, ref: 0, c: [["Mdot_flux"]] },
+  { s: "struct", t: "Inward mass flow at shell faces (g s⁻¹, estimated)", cur: true, ref: 0, leg: true,
+    c: [["inflow_inner_est","inner face"], ["inflow_outer_est","outer face",false,false,"--run-b"]] },
+  { s: "struct", t: "Density change at fixed radius (s⁻¹, estimated)", cur: true, ref: 0, leg: true,
+    c: [["density_rate_est","net"], ["compression_rate_est","compression",false,false,"--run-b"],
+        ["advection_rate_est","advection",false,false,"--c3"]] },
   { s: "struct", t: "Estimated inflow |Ṁ| (M☉ yr⁻¹)", c: [["Mdot"]], log: true, abs: true },
   { s: "struct", t: "Opacities (cm² g⁻¹)", c: [["logkap", "Rosseland", false, true, "--run-a"], ["logkapP", "Planck", true, true, "--run-b"], ["logkapcond", "conduction", 2, true, "--c3"]], log: true, leg: true },
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
@@ -968,7 +973,44 @@ const gasWorkNotes = {
   kinetic_adv_est: "Gas power from kinetic energy advection and redistribution between staggered faces. Excludes internal energy advection, time discretization and the outer boundary shell. " + gasWorkNote
 };
 
-function shellWork(f,core) {
+const transportNote = "Instantaneous estimate on fixed spherical shells. Uses graded van Leer density reconstruction and face speeds inferred from Float32 shell means. Cancellation can obscure small differences. Uncertain signs and the unknown exterior flux leave gaps.";
+const transportNotes = {
+  inflow_inner_est:"Inward mass flow at the inner face [g/s]. Zero at the centre. "+transportNote,
+  inflow_outer_est:"Inward mass flow at the outer face [g/s]. A larger outer inflow adds mass to the shell. "+transportNote,
+  density_rate_est:"Fractional density change [s⁻¹] from outer minus inner inflow divided by shell mass. Negative means the shell drains. "+transportNote,
+  compression_rate_est:"Negative velocity divergence [s⁻¹]. Positive means the gas is compressed, even when the shell loses mass. "+transportNote,
+  advection_rate_est:"Fractional density change [s⁻¹] left after subtracting compression. Includes numerical reconstruction effects. "+transportNote
+};
+
+function shellTransport(r,rho,u,volume) {
+  const n=r.length, inner=i=>i===0 ? 0 : r[i-1];
+  const centre=i=>(inner(i)+r[i])/2;
+  const inflow_outer_est=mapZones(r,(x,i)=>{
+    if (i===n-1 || !(volume[i]>0 && volume[i+1]>0) || !finite(u[i])) return NaN;
+    const dir=u[i]>=0 ? 1 : -1, k=dir===1 ? i : i+1;
+    let d=rho[k];
+    if (k>0 && k<n-1) {
+      const a=k-dir, b=k+dir;
+      const up=(d-rho[a])/(centre(k)-centre(a));
+      const down=(rho[b]-d)/(centre(b)-centre(k));
+      if (!finite(up) || !finite(down)) return NaN;
+      if ((up>0 && down>0) || (up<0 && down<0)) {
+        const l=(x-centre(k))*up, h=(centre(b)-x)*down;
+        d+=(rho[b]-d)*(l/(l+h));
+      }
+    }
+    return d>0 ? -4*Math.PI*x*x*u[i]*d : NaN;
+  });
+  const inflow_inner_est=mapZones(r,(_,i)=>i ? inflow_outer_est[i-1] : 0);
+  const density_rate_est=mapZones(r,(_,i)=>volume[i]>0 && rho[i]>0 ?
+    (inflow_outer_est[i]-inflow_inner_est[i])/(volume[i]*rho[i]) : NaN);
+  const compression_rate_est=mapZones(r,(b,i)=>volume[i]>0 ?
+    4*Math.PI*((i ? inner(i)**2*u[i-1] : 0)-b*b*u[i])/volume[i] : NaN);
+  const advection_rate_est=mapZones(density_rate_est,(rate,i)=>rate-compression_rate_est[i]);
+  return {inflow_inner_est,inflow_outer_est,density_rate_est,compression_rate_est,advection_rate_est};
+}
+
+function shellWork(f,core,transport=false) {
   const n=f.logrho.length, solar=3.828e33;
   const r=mapZones(f.logr_o,x=>R_SUN_CM*10**x);
   const rho=mapZones(f.logrho,x=>10**x);
@@ -1046,7 +1088,9 @@ function shellWork(f,core) {
     carry=specific;
     return finite(power) ? power : NaN;
   });
-  return {gravity_work_est,compression_est,kinetic_adv_est};
+  const fields={gravity_work_est,compression_est,kinetic_adv_est};
+  if (transport) Object.assign(fields,shellTransport(r,rho,u,volume));
+  return fields;
 }
 // Estimate instantaneous first-face work on a fixed grid. Use ratios of
 // radii and densities to avoid multiplying large volume and power terms.
@@ -2410,7 +2454,9 @@ async function loadRun(e, retry=true) {
       Object.keys(stepAccelNotes).every(k=>!(k in desc)) && !meta.scalars.includes("centre_step_accel");
     if (stepAccel) Object.assign(desc,stepAccelNotes);
     const gasWork = work && estimateSpeed && Object.keys(gasWorkNotes).every(k=>!(k in desc));
+    const transport = gasWork && Object.keys(transportNotes).every(k=>!(k in desc));
     if (gasWork) Object.assign(desc,gasWorkNotes);
+    if (transport) Object.assign(desc,transportNotes);
     const cloud = e.regular_sphere === true && desc.logr_o?.includes("[R_sun]") &&
       ["neutral","hm","net"].every(k=>desc["h2_rate_"+k]?.includes("[molecules cm⁻³ s⁻¹]")) &&
       Object.keys(cloudLabels).every(k=>!meta.scalars.includes(k));
@@ -2532,7 +2578,7 @@ async function loadRun(e, retry=true) {
       if (deriveRatio) f.binding_over_lines = mapZones(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f,lineBudget ? s : null) : NaN;
       if (work) Object.assign(s,centralWork(f,e.central_work));
-      if (gasWork) Object.assign(f,shellWork(f,e.central_work));
+      if (gasWork) Object.assign(f,shellWork(f,e.central_work,transport));
       if (precision) {
         f.pressure_precision = pressurePrecision(f);
         s.centre_pressure_precision = f.pressure_precision[0];
@@ -5132,6 +5178,7 @@ function openLinkedView(requested) {
   if (requested===ST.run && QS.get("view")==="forces") openProfile("struct","pressure_support",true);
   if (requested===ST.run && QS.get("view")==="contrasts") openProfile("struct","face_dlnrhoT",true);
   if (requested===ST.run && QS.get("view")==="gas-work") openProfile("struct","gravity_work_est",false);
+  if (requested===ST.run && QS.get("view")==="draining") openProfile("struct","density_rate_est",false);
 }
 </script>
 </body>
