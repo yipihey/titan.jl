@@ -18,6 +18,26 @@ The [envelope refinement](envelope/README.md) extends the nested grid
 through shell 60 and checks how the pressure fit changes on a fully
 subdivided grid.
 
+## Run 107 checkpoint continuity
+
+The [prefix hashes](run107-976.sha256) include the digest of the
+checkpoint manifest reconstructed by cloud_prefix.py and the five
+retained history prefixes. The 137-shell worker reached its wall
+budget at step 976 with checkpoint SHA-256
+`88542139972748fdbce4e4c2ef92c2a6cd852781f69ffc2fd11fcaff34eb36d4`.
+It resumed on c345dfc6. Step 977 accepted the saved 785.4767758374161 s
+proposal without rejection. Subtraction of the two-part clocks gave
+the accepted duration exactly. The full prefix check passed again
+after step 977. This verifies stored history continuity only.
+Exclude step 964 (worker suspension) and 977 (restart warmup) from
+steady performance measurements.
+
+```sh
+python3 -B scripts/cloud_prefix.py "$J" 976 "$fresh" --extend
+manifest="$PWD/docs/verification/graded-start/run107-976.sha256"
+(cd "$fresh" && shasum -a 256 -c "$manifest")
+```
+
 ## Common times
 
 [Clocks](clocks.csv) agree through step 25. The first time difference
