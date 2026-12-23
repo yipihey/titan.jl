@@ -1,5 +1,8 @@
 # The hot core has an unresolved chemical source
 
+The [increment experiment](increment.md) recovers a stable conditional
+H₂ budget in the same two intervals. It leaves the original runs unchanged.
+
 **Do not interpret the reported net H₂ rates as measured formation,
 destruction or heating in this regime.** Time refinement stabilizes the
 abundance while the integrated source changes sign. Both cloud runs

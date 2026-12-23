@@ -1,6 +1,6 @@
 # Standalone audit. Capture the actual radiation inputs for the saved shell
 # and repeat the six molecular channels at higher arithmetic precision.
-include("refine_cloud_step.jl")
+include("graded_front.jl")
 import Titan.PrimordialNet as P
 import Titan.PrimordialNet: primordial_rhs
 const inputs = Dict{Tuple{Float64,Float64},Any}()
