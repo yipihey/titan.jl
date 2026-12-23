@@ -3,6 +3,7 @@ import csv
 from math import fsum
 from pathlib import Path
 import sys
+import tomllib
 
 
 def records(path, stop):
@@ -15,6 +16,10 @@ def records(path, stop):
 
 
 def window(folder, first, last):
+    solver = tomllib.loads((folder/"config.toml").read_text())["solver"]
+    if solver["h2_iteration"]!="secant":
+        raise ValueError("Requires an unpredicted initial field in both stages")
+    tol = solver["h2_coupling_tol"]
     def rows(name):
         return [r for r in records(folder/name,last) if int(r["step"])>=first]
     work,stages = rows("solver.csv"),rows("h2_stages.csv")
@@ -27,6 +32,7 @@ def window(folder, first, last):
         return sum(int(r[key]) for r in group)
     retries = total(work,"rejected_newton")+total(work,"rejected_error")
     held_repeats = 0
+    classified = thermal_failed = relative_only = 0
     for r,m,e in zip(work,stages[::2],stages[1::2],strict=True):
         if not int(r["rejected_newton"]) and not int(r["rejected_error"]):
             if any(int(r[k])!=total([m,e],k) for k in ("newton","gmres")):
@@ -38,11 +44,25 @@ def window(folder, first, last):
             if delta<0:
                 raise ValueError("Unexpected extra transfers")
             held_repeats += delta
+            # Without a held-field retry, every gas solve produced a
+            # refresh. Secant always accepts a closed first refresh.
+            if delta==0:
+                for b in (m,e):
+                    classified += 1
+                    thermal = float(b["first_thermal"])>tol
+                    repeated = int(b["solves"])>1
+                    if thermal and not repeated:
+                        raise ValueError("Accepted an open thermal balance")
+                    if "first_relative" in b and repeated!=(thermal or float(b["first_relative"])>tol):
+                        raise ValueError("Inconsistent first refresh")
+                    thermal_failed += thermal
+                    relative_only += repeated and not thermal
     return dict(run=folder.name,first=first,last=last,dt_s=fsum(float(r["dt_s"]) for r in work),
                 retries=retries,transfers=total(work,"h2_transfers"),reuse=total(work,"h2_reuses"),
                 newton=total(work,"newton"),gmres=total(work,"gmres"),
                 gas_solves=total(stages,"solves"),predictions=total(stages,"predictions"),
                 held_repeats_no_retry=held_repeats,
+                classified_stages=classified,thermal_failed=thermal_failed,relative_only=relative_only,
                 initial_thermal_max=max(float(r["first_thermal"]) for r in stages),
                 final_thermal_max=max(float(r["thermal"]) for r in stages),
                 final_relative_max=max(float(r["relative"]) for r in stages))
@@ -52,7 +72,7 @@ if __name__=="__main__":
     f,j = map(Path,sys.argv[1:])
     results = [window(run,first,last) for run in (f,j) for first,last in
                ((1,200),(201,270),(271,310))]
-    results.extend(window(f,a,b) for a,b in ((311,415),(416,559),(560,820)))
+    results.extend(window(f,a,b) for a,b in ((311,415),(416,559),(560,820),(821,939),(940,1037)))
     writer = csv.DictWriter(sys.stdout,fieldnames=results[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(results)

@@ -900,7 +900,12 @@ Whole-step GMRES and transfer counts include discarded attempts.
 `first_thermal` is the dimensionless thermal mismatch at the first
 refresh after solving the gas. `thermal` records the last refresh.
 `thermal_zone` is the one-based shell index of the final maximum,
-choosing the first shell in a tie. These measurements use existing
+choosing the first shell in a tie. New histories also report
+`first_thermal_zone` at the first refresh and `first_relative` for
+the global line mismatch at that same refresh. A gas retry can precede
+it. A predicted field still requires a fresh solve even when both
+errors pass. Resumed histories keep their existing column layout.
+These measurements use existing
 transfer and solver results and add no extra sweeps.
 
 Stage powers are in erg/s. Positive gas loss means cooling. Positive

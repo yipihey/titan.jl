@@ -3,6 +3,22 @@ using Titan, Test, TOML
 include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
 using .Experiment
 
+@testset "H₂ refresh diagnostics preserve resumed stage columns" begin
+    mktempdir() do dir
+        path = joinpath(dir,"h2_stages.csv")
+        b = (;solves=2,held=1.,escaped=1.,relative=0.,thermal=0.,newton=8,gmres=30,
+             predictions=0,first_thermal=1e-7,thermal_zone=1,first_relative=0.02,first_thermal_zone=9)
+        Experiment.append_h2_stage(Experiment.stage_history(path),1,:midpoint,b)
+        Experiment.append_h2_stage(Experiment.stage_history(path),1,:endpoint,b)
+        header,mid,lastrow = readlines(path)
+        @test endswith(header,",first_relative,first_thermal_zone")
+        @test endswith(mid,",0.02,9") && endswith(lastrow,",0.02,9")
+        write(path,first(split(header,",first_relative"))*"\n")
+        Experiment.append_h2_stage(Experiment.stage_history(path),2,:midpoint,b)
+        @test all(row->length(split(row,','))==12,readlines(path))
+    end
+end
+
 @testset "Record the active Titan load mode on exact resumes" begin
     runtime = Experiment.runtime_signature()
     mode = runtime["titan_load_mode"]

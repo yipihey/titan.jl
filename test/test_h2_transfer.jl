@@ -48,7 +48,7 @@ end
     # Deliberately equal integrated energies with opposite local errors.
     sink = Dict(:h2_volume=>[1.,2.],:h2_loss=>[3.,-1.],:dm=>[1.,4.],:cs=>[2.,3.],:rad_pressure_erg_s=>-7.)
     ws = (;luminosity=[0.,2.,1.])
-    counts = (;newton=4,gmres=27,predictions=0,first_thermal=nothing)
+    counts = (;newton=4,gmres=27,predictions=0,first_refresh=nothing)
     b, defect = solver._line_balance(sink,ws,2.,1;counts...)
     @test defect == [-0.5,1/18]
     @test b.held == b.escaped == 1.0
@@ -60,9 +60,14 @@ end
     retried,_ = solver._line_balance(sink,ws,2.,2;counts...)
     @test retried.solves == 2 && retried.first_thermal == retried.thermal == b.thermal
     updated,_ = solver._line_balance(sink,ws,1.,3;newton=7,gmres=91,predictions=1,
-                                     first_thermal=b.thermal)
+                                     first_refresh=retried)
     @test updated.first_thermal == 0.5 && updated.thermal == 0.25
     @test (updated.newton,updated.gmres,updated.predictions) == (7,91,1)
+    moved,_ = solver._line_balance(sink,(;luminosity=[0.,3.,2.]),1.,4;
+                                    counts...,first_refresh=retried)
+    @test moved.first_relative == retried.relative == 2/3
+    @test moved.first_thermal_zone == 1 && moved.thermal_zone == 2
+    @test moved.thermal == 1/36 && moved.relative == 1/4
     dark = (;luminosity=zeros(3))
     @test isinf(first(solver._line_balance(sink,dark,2.,1;counts...)).relative)
     fill!(sink[:h2_loss],0)

@@ -155,6 +155,19 @@ function append_row(path, row)
     end
 end
 
+# Keep the row width of histories started before first-refresh diagnostics.
+function stage_history(path)
+    extended = !isfile(path) || filesize(path)==0 ||
+               endswith(readline(path),",first_relative,first_thermal_zone")
+    (;path,extended)
+end
+
+function append_h2_stage(history,step,stage,b)
+    row = (;step,stage,b.solves,held_erg_s=b.held,escaped_erg_s=b.escaped,
+           b.relative,b.thermal,b.newton,b.gmres,b.predictions,b.first_thermal,b.thermal_zone)
+    append_row(history.path,history.extended ? (;row...,b.first_relative,b.first_thermal_zone) : row)
+end
+
 """Unscaled continuum equation errors in a successful coupled H₂ step.
 
 Integrate signed power residuals with the physical quadrature. Also sum
@@ -243,6 +256,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
     for name in ("solver","diagnostics","conservation","h2_stages","radiation_budget","radiation_midpoints","step_errors")
         trim_csv(joinpath(dir,name*".csv"),st.step)
     end
+    stages = stage_history(joinpath(dir,"h2_stages.csv"))
     # A crash may leave frames and milestone records ahead of the durable step.
     milestone_dir = joinpath(dir,"milestones")
     if isdir(milestone_dir)
@@ -353,9 +367,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             append_row(joinpath(dir,"radiation_budget.csv"),radiation_budget(st,L,lines,res))
             for (label,b) in ((:midpoint,h2.midpoint),(:endpoint,h2.endpoint))
                 b === nothing && continue
-                append_row(joinpath(dir,"h2_stages.csv"),(;step=st.step,stage=label,b.solves,
-                    held_erg_s=b.held,escaped_erg_s=b.escaped,b.relative,b.thermal,
-                    b.newton,b.gmres,b.predictions,b.first_thermal,b.thermal_zone))
+                append_h2_stage(stages,st.step,label,b)
             end
         end
         ledger = res.mode == :trbdf2 ? check_trbdf2_energy(prev,stage,st,cfg,bc,res.dt_used;h2) :

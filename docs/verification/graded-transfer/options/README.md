@@ -19,6 +19,35 @@ before refresh. There were two such repeats at step 412 and 70 on
 retry-free steps within 560–820. This accounting assumes the original
 secant method. A midpoint prediction can replace a starting request.
 
+## Why solve the gas twice?
+
+In the original secant scheme the first field is unpredicted. If the
+first refresh passes both tests the stage finishes. For this inference
+exclude steps with rejected attempts or repeated gas solves before a
+refresh. In the remaining stages a second solve with first thermal
+error at or below tolerance implies a failed relative test.
+`thermal_failed` includes stages that might also fail the relative test.
+`relative_only` counts the disjoint remainder requiring another solve.
+The global test sums absolute shell power errors and divides by the
+sum of absolute fresh powers. The local test takes the largest shell
+error times the stage duration divided by shell mass times sound speed
+squared. Both limits were 1e−6.
+
+| Run 106 steps | Classified stages | Thermal failed | Only relative failed |
+|---|---:|---:|---:|
+| 271–310 | 80 | 80 | 0 |
+| 560–820 | 378 | 48 | 330 |
+| 821–939 | 234 | 0 | 234 |
+| 940–1037 | 184 | 31 | 153 |
+
+Steps 940–1037 advanced 634,537 s with 521 transfers, five rejected
+attempts and 5,673 GMRES iterations. The classification excludes five
+steps with rejections and one with a held-field retry. The thermal
+test becomes easier at short timesteps for the same power error.
+This alone cannot establish the accuracy of the escaping spectrum
+or justify removing the relative test. It motivates predicting the
+material response more accurately before the first refresh.
+
 ## Matched single steps
 
 Each row uses fresh workspaces. The cold and warm controls each
@@ -147,6 +176,42 @@ was 5.54e−7 relative. The closure test applies to individual stages,
 not accumulated abundance error. This trial overlaps the four-step
 comparison and does not provide an independent sample of a new regime.
 
+## During H₂ destruction in shell 20
+
+From step 1029 both paths advanced 42,603.08059 s to the same
+scheduled output within step 1033. The control reproduced archived
+states 1030–1032 exactly. Reopening the accelerated checkpoint
+reproduced its final two states exactly in a fresh workspace.
+
+| Four [steps](shock/steps.csv) | Secant | Midpoint plus local start |
+|---|---:|---:|
+| Transfers | 21 | 17 |
+| Newton iterations | 53 | 49 |
+| GMRES iterations | 245 | 222 |
+| Maximum line closure defect | 1.011e−9 | 7.447e−10 |
+| Signed energy imbalance (erg) | +6.91e34 | +5.67e34 |
+| Wall time for last three steps (s) | 83.02 | 62.96 |
+
+Both integrated H₂ escape energies round to 8.79071254e40 erg.
+The [profiles](shock/profiles.csv) differ by at most 8.59e−13
+relative in density, 5.08e−8 K, 1.68e−6 cm/s, 9.45e−12 in xH₂
+and 1.10e−12 in level population fraction. The largest temperature,
+velocity and abundance deviations are in shell 20. The measured
+24.2% reduction in warm elapsed time is from one pair of runs.
+Excluding the first step on each path removes cold compilation but
+leaves slightly different intermediate times. The full intervals match.
+
+Separate [full-step controls](shock/refresh/stages.csv) recovered
+first-refresh errors with the diagnostic changes alone. Both
+[endpoints](shock/refresh/states.csv) reproduced the archived state
+exactly. At step 1030 the thermal checks passed at 9.46e−7 and
+6.26e−7, while relative errors were 3.96e−5 and 5.46e−5. At the
+original full step 1033 the first midpoint also failed thermally
+(1.22e−6). The largest thermal mismatch was in shell 20 throughout.
+The relative tests measure disagreement in the distribution of
+shell losses. They do not imply an equally large discrepancy in
+total escape. No tolerances changed.
+
 ## Reproduce
 
 Use the audit checkout for scripts, the original archived projects
@@ -164,5 +229,11 @@ julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/gr
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/transition" 350
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/transition/fixed" 350 fixed
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/extended" 350 adaptive 10
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/shock" 1029 adaptive 4
+mkdir "$OUT/direct"
+cp -R "$SRCF/src" "$SRCF/Project.toml" "$SRCF/Manifest.toml" "$OUT/direct/"
+ln -s "$SRCF/data" "$OUT/direct/data"
+cp src/solver/H2Coupling.jl "$OUT/direct/src/solver/"
+JULIA_NUM_PRECOMPILE_TASKS=1 JULIA_IMAGE_THREADS=1 julia --startup-file=no --project="$OUT/direct" scripts/graded_line_options.jl "$LIT" "$F" "$OUT/shock/refresh" --control-only 1030 1033
 python3 -B test/test_graded_lines.py
 ```

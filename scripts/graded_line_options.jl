@@ -35,6 +35,9 @@ function line_trial(tables,initial,ref,cfg,bc,out,label)
         max(b.relative,b.thermal)<=cfg.solver.h2_coupling_tol || error("Line closure failed")
         row = (;tag...,point,b.solves,b.newton,b.gmres,b.predictions,b.first_thermal,
                b.thermal_zone,b.thermal,b.relative,b.held,b.escaped)
+        if hasproperty(b,:first_relative)
+            row = (;row...,b.first_relative,b.first_thermal_zone)
+        end
         Experiment.append_row(joinpath(out,"stages.csv"),row)
     end
     rel(a,b) = maximum(abs,(a.-b)./b)
@@ -47,6 +50,15 @@ function line_trial(tables,initial,ref,cfg,bc,out,label)
 end
 
 function line_options(lit,root,out,steps...)
+    # A control replay recovers new diagnostics while requiring exact
+    # agreement with the original checkpoint at every selected step.
+    controls = (("cold",false,false),("seed",false,true),("midpoint",true,false),
+                ("both",true,true),("control",false,false))
+    if !isempty(steps) && first(steps)=="--control-only"
+        steps = Base.tail(steps)
+        controls = (last(controls),)
+    end
+    isempty(steps) && error("Specify at least one archived step")
     tables = replay_tables(lit,root)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     cfg.solver.h2_iteration===:secant && !cfg.solver.h2_local_start || error("Expected secant control")
@@ -57,8 +69,7 @@ function line_options(lit,root,out,steps...)
         (s,a),(ref,b) = load_checkpoint.(paths)
         a==cfg==b && s.step==step-1 && ref.step==step<=latest.step || error("Invalid references")
         Experiment.append_row(joinpath(out,"inputs.csv"),(;step,start=hashes[1],stop=hashes[2]))
-        for (label,mid,seed) in (("cold",false,false),("seed",false,true),
-                                 ("midpoint",true,false),("both",true,true),("control",false,false))
+        for (label,mid,seed) in controls
             line_trial(tables,s,ref,line_config(cfg,mid,seed),bc,out,label)
         end
         hashes==Experiment.digest.(paths) || error("Reference changed")

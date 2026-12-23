@@ -20,6 +20,36 @@ class LineControls(unittest.TestCase):
     def test_transition(self):
         self.check_interval(ROOT/"transition",350,0.00472,1.23e-6)
 
+    def test_hot_core(self):
+        folder = ROOT/"shock"
+        self.check_interval(folder,1029,5.08e-8,9.45e-12)
+        rows = read(folder/"steps.csv")
+        for series,expected in ((rows[:4],(21,53,245)),(rows[4:8],(17,49,222))):
+            self.assertEqual(tuple(sum(int(r[k]) for r in series)
+                                   for k in ("transfers","niters","gmres")),expected)
+        profiles = read(folder/"profiles.csv")
+        self.assertLess(max(abs(float(r["rho1"])/float(r["rho"])-1) for r in profiles),8.59e-13)
+        self.assertLess(max(abs(float(r["u1"])-float(r["u"])) for r in profiles),1.68e-6)
+        self.assertLess(max(float(r["pop"]) for r in profiles),1.10e-12)
+
+    def test_first_refresh(self):
+        folder = ROOT/"shock"/"refresh"
+        hashes = {r["step"]:r["hash"] for r in read(folder.parent/"inputs.csv")}
+        for r in read(folder/"inputs.csv"):
+            self.assertEqual(r["start"],hashes[str(int(r["step"])-1)])
+            self.assertEqual(r["stop"],hashes[r["step"]])
+        stages = read(folder/"stages.csv")
+        self.assertEqual([(r["step"],r["point"]) for r in stages],
+                         [(s,p) for s in ("1030","1033") for p in ("midpoint","endpoint")])
+        for r in stages:
+            self.assertEqual(r["first_thermal_zone"],"20")
+            self.assertEqual(float(r["first_thermal"])>1e-6,
+                             (r["step"],r["point"])==("1033","midpoint"))
+            self.assertGreater(float(r["first_relative"]),1e-6)
+            self.assertLessEqual(max(float(r[k]) for k in ("relative","thermal")),1e-6)
+        for r in read(folder/"states.csv"):
+            self.assertTrue(all(float(v)==0 for k,v in r.items() if k.startswith("max_")))
+
     def test_extended_transition(self):
         folder = ROOT/"extended"
         self.check_interval(folder,350,0.001023,1.087e-6,count=10)
@@ -81,13 +111,16 @@ class LineControls(unittest.TestCase):
 
     def test_work_windows(self):
         data = read(ROOT/"windows.csv")
-        for run,last in (("cloud101",820),("cloud137",310)):
+        for run,last in (("cloud101",1037),("cloud137",310)):
             first = 1
             for row in data:
                 if row["run"]!=run:
                     continue
                 self.assertEqual(int(row["first"]),first)
                 first = int(row["last"])+1
+                failed = int(row["thermal_failed"])+int(row["relative_only"])
+                self.assertLessEqual(failed,int(row["classified_stages"]))
+                self.assertLessEqual(int(row["classified_stages"]),2*(first-int(row["first"])))
                 self.assertLessEqual(float(row["final_relative_max"]),1e-6)
                 self.assertLessEqual(float(row["final_thermal_max"]),1e-6)
                 if int(row["retries"])==0:
