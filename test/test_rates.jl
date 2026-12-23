@@ -478,7 +478,7 @@ include("test_hd_rate.jl")
         @test 1e-27 < LH_300 < LH_1000 < LH_3000 < 1e-21
         @test isapprox(log10(LH_1000), -24.311209; atol = 1e-6)
 
-        # 7f. Deuterium / HD chemistry: Savin+04 (hd_k50) & Gerlich82 (hd_k52, hd_k53) at 4 T points
+        # 7f. Deuterium / HD chemistry: Savin 2002 (hd_k50) & Gerlich82 (hd_k52, hd_k53) at 4 T points
         for (T, ref50, ref52, ref53) in (
             (100.0,  8.788e-10, 1.561e-9, 8.357e-12),
             (300.0,  1.750e-9,  1.672e-9, 2.162e-10),

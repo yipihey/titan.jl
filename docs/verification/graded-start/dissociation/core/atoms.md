@@ -119,3 +119,5 @@ k50–k55 are in cm³ s⁻¹. The fields l1, normalization and minimum_fraction
 use bound density as denominator. Saved coefficients are from Titan,
 ion and rec from the independent solve. The test bounds describe the
 archived records and have no effect on physical evolution.
+
+The [charge-transfer sensitivity study](../../exchange/charge.md) compares the two analytic fits with tabulated ground-state rates.

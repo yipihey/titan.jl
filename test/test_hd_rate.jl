@@ -1,6 +1,23 @@
 using Test
 using ForwardDiff
-using Titan.PrimordialNet: hd_k54, HD_K54_JOIN_K
+using Titan.PrimordialNet: hd_k50, hd_k51, hd_k54, HD_K54_JOIN_K
+
+@testset "Ground-state deuterium charge transfer" begin
+    # Savin (2002), DOI 10.1086/324218, Table 1, present results.
+    # Eq. 6 fits the two directions independently. Include half a
+    # printed unit in addition to the stated 6% and 4% fit errors.
+    for (T,f,r,unit) in ((200.,1.40e-9,1.73e-9,1e-11),
+                          (1000.,3.15e-9,3.29e-9,1e-11),
+                          (2000.,4.23e-9,4.32e-9,1e-11),
+                          (10000.,8.04e-9,8.07e-9,1e-11),
+                          (25000.,1.14e-8,1.14e-8,1e-10),
+                          (30000.,1.22e-8,1.23e-8,1e-10),
+                          (35000.,1.30e-8,1.30e-8,1e-10))
+        for (value,ref,err) in ((hd_k50(T),f,0.06),(hd_k51(T),r,0.04))
+            @test (ref-unit/2)*(1-err) <= value <= (ref+unit/2)*(1+err)
+        end
+    end
+end
 
 @testset "Neutral HD formation across the temperature join" begin
     # Glover & Abel 2008, Table A1 reaction 37. Evaluate the printed
