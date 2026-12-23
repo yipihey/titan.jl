@@ -1,0 +1,3 @@
+step,label,matched,dt_used,niters,gmres,transfers,reuses,predictions,wall_s,compile_s,bytes
+640,warmup,true,1222.8000831027564,11,60,6,0,0,326.52717525,190.194693623,21201094400
+640,factored,true,1222.8000831027564,11,60,6,0,0,134.434745875,0.0,827735280

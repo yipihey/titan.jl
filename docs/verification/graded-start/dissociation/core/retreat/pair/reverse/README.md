@@ -1,5 +1,8 @@
 # Neutral three-body reverse rates in Run 108
 
+The [coupled replay](step/README.md) found no reduction in iterations
+or runtime on this step despite the local arithmetic improvement.
+
 At step 640 some reverse reaction increments exceed 10¹² in species
 fraction units before cancellation. An error of a few times 10⁻¹⁵ in
 ln K can then move a conservative species residual by 0.01. The
