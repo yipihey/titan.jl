@@ -382,6 +382,48 @@ They do not measure local chemical heating or validate the
 No chemical source was added. The Run 107 worker lent its core
 during step 1161, which should be excluded from timing.
 
+### Does atomic hydrogen lag differently on the two grids?
+
+The [72 shell samples](atomic_balance.csv) show little evidence for
+different departures from atomic balance. At fixed local conditions,
+the largest absolute change from the saved H⁺ fraction to the atomic
+balance root is 7.78e−8. After matching bands, the **difference**
+between runs changes by less than 2.87e−10 in all six comparisons.
+Exchanging the mean temperatures accounts for 88.8–94.1% of each
+signed difference. This points to the thermal histories rather than
+a large difference in atomic relaxation at these samples.
+
+| Central nH (cm⁻³) | Band | ΔT (K) | ΔH⁺ fraction | Temperature contribution | Density contribution |
+|---|---:|---:|---:|---:|---:|
+| 1e22 | 1 | +80.1 | +0.001625 | +0.001529 | 0 |
+| 1e22 | 9 | −66.0 | −0.001431 | −0.001283 | −0.000048 |
+| 1.4e22 | 1 | +102.1 | +0.001879 | +0.001744 | 0 |
+| 1.4e22 | 9 | −97.0 | −0.001990 | −0.001767 | −0.000009 |
+| 2e22 | 1 | +123.9 | +0.001856 | +0.001658 | 0 |
+| 2e22 | 9 | −180.9 | −0.003072 | −0.002783 | +0.000110 |
+
+For each endpoint, solve S n(H) = R n(H⁺) with the archived
+collisional-radiative model. Recompute the electron density and
+effective coefficients S and R after each change of ion fraction.
+Hold the other abundances, radiation, path length and columns fixed.
+Bracket the crossing halfway from the saved fraction to each physical
+limit and bisect to adjacent Float64 values. The actual column is
+forward minus reverse divided by their sum at the saved state.
+This is a conditional atomic root. The full chemical source also
+includes [deuterium exchange](../../dissociation/core/atoms.md#deuterium).
+The measured offset cannot by itself be interpreted as a delay.
+
+For the [contrast table](atomic_delta.csv), multiply each shell's
+temperature or density by the ratio of the other run's band mean
+to its own at matched central density. Apply that same ratio to both
+bracketing endpoints. Use the original mass weights, then average
+the two orders of exchanging inputs and both directions with signs
+oriented as Run 108 minus 107. The remaining column includes the
+other fixed inputs and differences within bands. Matching the first
+band fixes its mean density by construction. No input was changed
+in either simulation. Exclude Run 107 step 1164 from timings because
+the calculation borrowed its CPU slot.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -449,6 +491,15 @@ python3 -B scripts/graded_energy_profile.py advection "$out.energy" "$out.heat" 
 cmp "$out.energy/profile.csv" "$data/energy_profile.csv"
 cmp "$out.energy/advected.csv" "$data/advected_energy.csv"
 python3 -B -m unittest test.test_graded_energy_profile
+mkdir "$out.atomic"
+julia --project="$srcJ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_atomic_balance.jl "$LIT" "$J" "$data" "$out.atomic/J.csv"
+julia --project="$srcQ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_atomic_balance.jl "$LIT" "$Q" "$data" "$out.atomic/Q.csv"
+(cat "$out.atomic/J.csv" && tail -n +2 "$out.atomic/Q.csv") > "$out.atomic/atomic_balance.csv"
+cmp "$out.atomic/atomic_balance.csv" "$data/atomic_balance.csv"
+cp "$out.heat/inner_heat.csv" "$out.atomic/inner_heat.csv"
+python3 -B scripts/graded_atomic_balance.py "$out.atomic" > "$out.atomic/atomic_delta.csv"
+cmp "$out.atomic/atomic_delta.csv" "$data/atomic_delta.csv"
+python3 -B -m unittest test.test_graded_atomic_balance
 python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```
