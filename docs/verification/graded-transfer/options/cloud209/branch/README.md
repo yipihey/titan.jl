@@ -1,5 +1,8 @@
 # Accelerated continuation from Run 108 checkpoint 681
 
+The [second timing interval](#steps-694717) extends the comparison
+through the last saved step of Run 108, including a process restart.
+
 The two workers evolved independently with one CPU each. The child
 used f441d87, whose solver source matches aae10932. The only changes
 to the parent configuration were midpoint_secant and h2_local_start.
@@ -114,3 +117,67 @@ The explorer identifies Run 110 by the verified Run 108 checkpoint
 at 681. Its allocation observer starts at 693. Earlier counters for
 the trial are unavailable. Use the observer's --append option on
 the same output after the worker publishes its running status.
+
+## Steps 694–717
+
+Run 110 sustained a **2.23× warm speedup** on this machine across
+23 steps, or 2.10× including the first resumed step. The control
+was already warm at 694. The [timing windows](resumed/performance.csv)
+measure solver time, excluding launcher and output overhead. The
+two workers ran at different times on a shared laptop.
+
+| Warm steps 695–717 | Run 108 | Run 110 |
+|---|---:|---:|
+| Physical seconds | 15527.609831052 | 15527.609831479 |
+| Wall seconds | 3364.56 | 1509.29 |
+| Newton iterations | 234 | 234 |
+| GMRES iterations | 1213 | 1216 |
+| H₂ transfers | 115 | 92 |
+| Rejections | 0 | 0 |
+| Allocation traffic per step (MB) | 762.35 | 767.03 |
+| Garbage collection (% of wall time) | 0.051 | 0.116 |
+| Process peak RSS (GB) | 3.149 | 3.527 |
+| H₂ escape (erg) | 3.203099662738e40 | 3.203099662825e40 |
+| Peak H₂ coupling defect | 1.141e−10 | 8.266e−11 |
+| Signed imbalance (erg) | +6.129e35 | +6.240e35 |
+| Sum of absolute imbalances (erg) | 6.361e35 | 6.814e35 |
+
+The speedup occurred with slightly more allocation traffic and similar
+iteration counts. It includes kernel and iteration changes. The transfer
+count alone cannot account for it. The first resumed step allocated
+10.77 GB cumulatively, including compilation. RSS is a process lifetime
+high-water mark, so the warm interval includes earlier peaks.
+
+Across [all 24 resumed steps](resumed/history.csv), the maximum clock
+separation was 0.427 microseconds. Peak differences were 1.17e−11
+relative density, 1.37e−7 K temperature, 1.43e−5 cm/s velocity and
+2.81e−12 absolute H₂ fraction or less. Each of the [six radiation
+groups](resumed/radiation.csv) stayed within 3.54e−11 of its own
+peak energy density scale. The integrated H₂ escape difference was
+2.56e−11 relative. The energy comparison independently combines the
+midpoint and endpoint powers with weights 1/√2 and 1−1/√2.
+
+The sum of absolute energy imbalances increased 7.1% warm and
+11.9% including restart. For scale, the warm absolute sums were
+1.99e−5 and 2.13e−5 of the escaped H₂ energy. This normalization
+does not assign the imbalance to H₂. The close solution agreement
+checks this particular accelerated interval. Spatial convergence,
+long-term drift and performance at later stages remain open.
+
+### Reproduce the comparison
+
+Use the child environment above, a fresh output directory and the
+archived measured rows. The comparison uses accepted steps and retains
+the separate clock words. Checkpoint files must match the input
+archives for these timings to apply. The two long tables in resumed
+contain only the new rows from 694 onward. The trial allocation log
+and energy ledgers are linked by accepted step and solver clock.
+Exclude Run 107 step 1122 from timing as the comparison borrowed its
+CPU slot.
+
+```sh
+julia --project="$child" --startup-file=no --compiled-modules=existing -t1 scripts/graded_branch_history.jl "$tables" "$run108" "$trial" "$out" 717
+python3 -B scripts/graded_branch_report.py "$out" 694 "$run108" "$trial" "$data/parent/allocations.csv" "$data/resumed/trial_allocations.csv"
+cmp "$out/performance.csv" "$data/resumed/performance.csv"
+python3 -B -m unittest test.test_graded_branch_history test.test_graded_lines
+```

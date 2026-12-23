@@ -17,6 +17,38 @@ def read(file):
 
 
 class BranchHistory(unittest.TestCase):
+    def test_resumed_interval(self):
+        rows = read("resumed/history")
+        self.assertEqual([int(r["step"]) for r in rows],list(range(694,718)))
+        reference = read("history")[-1]
+        for r in rows:
+            delta = fsum([float(r["trial_s"]),float(r["trial_lo_s"]),
+                         -float(r["time_s"]),-float(r["time_lo_s"])])
+            self.assertEqual(float(r["delta_s"]),delta)
+        summary = read("resumed/performance")
+        self.assertEqual([(r["run"],int(r["first"])) for r in summary],
+                         [(run,start) for run in ("parent","trial") for start in (694,695)])
+        for label,time,lo,log in (("parent","time_s","time_lo_s","parent/allocations"),
+                                  ("trial","trial_s","trial_lo_s","resumed/trial_allocations")):
+            steps = [s for s in read(log) if int(s["step"])>=694]
+            stages = read("resumed/"+label+"_h2_stages")
+            budgets = read("resumed/"+label+"_conservation")
+            for prev,r,s in zip([reference]+rows[:-1],rows,steps,strict=True):
+                self.assertEqual((r["step"],r[time],r[lo]),(s["step"],s["time_s"],s["time_lo_s"]))
+                elapsed = fsum([float(r[time]),float(r[lo]),-float(prev[time]),-float(prev[lo])])
+                self.assertEqual(elapsed,float(s["dt_s"]))
+            for row in summary:
+                if row["run"]==label:
+                    actual = measure(steps,stages,budgets,int(row["first"]),717)
+                    self.assertEqual(row,dict(run=label,**{k:str(v) for k,v in actual.items()}))
+        radiation = read("resumed/radiation")
+        self.assertEqual([(int(r["step"]),int(r["g"])) for r in radiation],
+                         [(i,g) for i in range(694,718) for g in range(1,7)])
+        # Rounded observed envelopes for this short replay, never solver tolerances.
+        self.assertLess(max(float(r["diff"])/float(r["scale"]) for r in radiation),3.54e-11)
+        self.assertLess(max(float(r["rho"]) for r in rows),1.17e-11)
+        self.assertLess(max(abs(float(r["delta_s"])) for r in rows),4.27e-7)
+
     def test_stage_energy(self):
         steps = read("parent/solver")
         stages = read("parent/h2_stages")
