@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 from graded_throughput import WINDOWS, YEAR, clock, check_closure
 from cloud_prefix import valid_advance
+from graded_iteration_scale import compare
 
 DATA = ROOT/"docs/verification/graded-transfer/profile/throughput"
 
@@ -55,6 +56,44 @@ class Throughput(unittest.TestCase):
         self.assertEqual(fsum(float(s["wall_s"]) for s in samples),float(row["wall"]))
         self.assertEqual(sum(int(s["step_allocated_bytes"]) for s in samples),25115149424)
         self.assertLess(fsum(float(s["step_gc_s"]) for s in samples)/float(row["wall"]),0.001)
+
+    def test_iteration_branch(self):
+        pins = {path:sha for sha,path in (line.split() for line in
+                (DATA/"branch/prefix.sha256").read_text().splitlines())}
+        saved = rows_of("branch/solver.csv")
+        ledger = rows_of("branch/conservation.csv")
+        replay = rows_of("branch/steps.csv")
+        changes = rows_of("branch/differences.csv")
+        self.assertEqual([s["label"] for s in replay],["control"]*4+["trial"]*4)
+        for s,e,a,b in zip(saved,ledger,replay[:4],replay[4:],strict=True):
+            self.assertEqual(a["step"],s["step"])
+            self.assertEqual(b["step"],s["step"])
+            self.assertEqual(e["step"],s["step"])
+            self.assertEqual(a["sha"],pins[f'ck/ck_{int(s["step"]):09d}.h5'])
+            self.assertEqual(a["sha"],b["sha"])
+            self.assertEqual(b["exact"]=="false",any(d["step"]==s["step"] for d in changes))
+            self.assertEqual(int(b["transfers"])+1,int(a["transfers"]))
+            self.assertTrue(all(0<=float(r["closure"])<=1e-6 for r in (a,b)))
+            for r in (a,b):
+                self.assertEqual(float(r["delta_s"]),fsum([float(r["time"]),float(r["time_lo"]),
+                                                           -float(s["time_s"]),-float(s["time_lo_s"])]))
+            if b["exact"]=="true":
+                self.assertEqual(b["imbalance"],e["imbalance"])
+                self.assertEqual(b["escaped_erg"],e["h2_escaped_erg"])
+        restart, = (r for r in rows_of("branch/states.csv") if r["label"]=="control")
+        self.assertEqual(restart["step"],saved[-1]["step"])
+        self.assertTrue(all(float(v)==0 for k,v in restart.items() if k.startswith("max_")))
+
+    def test_low_word_difference(self):
+        x = dict(rho=[1.],rho_lo=[1e-21])
+        y = dict(rho=[1.],rho_lo=[0.])
+        self.assertEqual(compare(x,y,"rho",1)["diff"],1e-21)
+        rows = rows_of("branch/scale.csv")
+        self.assertEqual(len(rows),52)
+        for row in rows:
+            peak,diff = float(row["peak"]),float(row["diff"])
+            self.assertEqual(diff/peak,float(row["normalized"]))
+            self.assertLessEqual(float(row["normalized"]),float(row["local_max"]))
 
     def test_interval(self):
         self.check_interval("late","control")
