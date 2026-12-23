@@ -18,9 +18,9 @@ end
 
 # Local coordinate x=(r-R)/h, with R the face and h the donor width.
 # Integrate each basis function against (1+h*x/R)^2 exactly.
-function moments(a,b,R,h)
+function moments(a,b,R,h; spherical=true)
     l,u = (a-R)/h,(b-R)/h
-    λ = h/R
+    λ = spherical ? h/R : 0.
     integral(k) = (u^(k+1)-l^(k+1))/(k+1)
     moment(k) = integral(k)+2λ*integral(k+1)+λ^2*integral(k+2)
     m = moment(0)
@@ -29,13 +29,13 @@ end
 
 # Offline candidate only. Use the existing bounded value if the donor
 # is at a boundary or a smooth three-cell fit would overshoot.
-function quadratic(q,r,u,j,native)
+function quadratic(q,r,u,j,native; spherical=true)
     k = u>=0 ? j-1 : j
     (k==1 || k==length(q)) && return native
     a,b,c = q[k-1],q[k],q[k+1]
     (a<b<c || a>b>c) || return native
     h = r[k+1]-r[k]
-    cell(i) = moments(r[i],r[i+1],r[j],h)
+    cell(i) = moments(r[i],r[i+1],r[j],h;spherical)
     x,y = cell(k)
     xl,yl = cell(k-1)
     xr,yr = cell(k+1)

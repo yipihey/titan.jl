@@ -121,6 +121,65 @@ to second order for all three spheres. The nonconstant profiles give
 second-order flux accuracy for native and centered, third for quadratic,
 in both directions. Production transport remains unchanged.
 
+## Evolving mass, signed energy and composition together
+
+The [transport experiment](transport.csv) prescribes velocity and
+advects four conserved quantities using the same numerical mass flux.
+On the smooth inward front at n = 4 the mass-coordinate fit cuts the
+specific energy and fraction errors by factors of 4.8 and 5.1 compared
+with native graded transport. Halving the nominal Courant number
+changes these two errors by less than one part per million.
+
+| Reconstruction | Specific energy error | Fraction error |
+|---|---:|---:|
+| Native graded | 1.479e−3 | 1.509e−4 |
+| Volume quadratic for all fields | 7.042e−4 | 7.005e−5 |
+| Volume density, mass-coordinate scalars | 3.058e−4 | 2.981e−5 |
+| Same with upstream check | 3.058e−4 | 2.981e−5 |
+
+Density is averaged over spherical volume. Specific internal energy
+and passive fractions are averaged over mass. The mass-coordinate
+fit integrates the same three-cell quadratic with unit weight in
+cumulative mass. On both smooth profiles it gives third-order
+convergence in these specific quantities in both directions. Fitting
+them over volume or using the native reconstruction gives approximately
+second order between n = 16 and 32.
+
+**A moving contact exposes a failure.** The mass-coordinate fit stays
+between the adjacent means at every face but permits intermediate
+cell fractions outside [0,1] by up to 0.0197. Halving the nominal
+Courant number leaves a violation of 0.00275 for inward flow at n = 4.
+In the limited variant, reflect the fitted value about the donor
+mean. If that reflection passes the upstream mean, fall back to
+the existing graded reconstruction. This tests the opposite side
+of a linear profile with the same donor mean. It never clips cell
+values. The largest violation falls below 4e−15 on the sampled
+contacts. This is an empirical check for two complementary fractions.
+It cannot establish positivity or isotope balance for general networks.
+
+### Exact solution and error definitions
+
+Use the wind and front above with two analytic ghost shells at each
+end. Omit the common factor 4π. With m the initial enclosed mass
+relative to r = 1, z = m − direction × time labels transported
+material. Smooth specific quantities are e = z + 0.2 z² − 0.25,
+X = 0.4 + 0.1 z + 0.01 z² and 1 − X. At the wind contact X is
+one for z < 0 and zero otherwise, with e = 1 − 2X. Integrate
+these functions exactly over each initial mass interval for reference.
+
+Use three-stage third-order SSP Runge–Kutta over half the parent
+logarithmic width in dimensionless time. Choose equal steps no larger
+than the specified Courant number times the shortest initial shell
+crossing time. The CSV mass, energy and species errors sum absolute
+cell errors in conserved amounts and divide by total reference mass.
+Specific energy and fraction errors use reference-mass weighted mean
+absolute differences. Defect compares net stored changes to integrated
+boundary transport across all four quantities (maximum below 2e−15).
+Closure is the final maximum departure of the two fractions' sum
+from one. Excess tests bounds at every stage. No chemistry, EOS,
+momentum, radiation or implicit solver is included. These explicit
+tests leave production fluxes unchanged.
+
 ## Reproduction
 
 Use Julia 1.12.6, the project Manifest and the [parent archive](../README.md).
@@ -129,12 +188,15 @@ Use a new output directory. The script checks checkpoint hashes and all
 Run 107 steps 1028–1030 from timing comparisons as a precaution because
 the checks briefly borrowed that CPU slot.
 The gravity checks also borrowed time during steps 1080 and 1081.
+The transport checks borrowed time during steps 1083 and 1084.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
 julia --project=. --startup-file=no --compiled-modules=existing -t1 test/test_spherical_inflow.jl
 julia --project=. --startup-file=no --compiled-modules=existing -t1 scripts/spherical_inflow.jl > analytic.csv
 julia --project=. --startup-file=no --compiled-modules=existing -t1 scripts/spherical_inflow.jl gravity > gravity.csv
+julia --project=. --startup-file=no --compiled-modules=existing -t1 test/test_spherical_transport.jl
+julia --project=. --startup-file=no --compiled-modules=existing -t1 scripts/spherical_transport.jl > transport.csv
 data=docs/verification/graded-start/quarter/sonic/inflow
 python3 -B scripts/spherical_replay.py julia "$F" "$J" "$Q" "$data" "$out"
 python3 -B -m unittest test.test_spherical_replay test.test_graded_inflow_terms
