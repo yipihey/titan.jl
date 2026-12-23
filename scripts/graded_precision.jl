@@ -20,7 +20,7 @@ function primordial_rhs(rho::Float64,T::Float64,hp,h2,hep,hepp,E::AbstractVector
     rhs
 end
 
-function channels(a,S;with_hd=false)
+function molecular_state(a,S)
     a.include_D || error("Need HD exchange")
     T = S(a.T)
     d = P.species_densities(S(a.rho),S(a.X),S(a.Y),S(a.hp),S(a.h2),S(a.hep),S(a.hepp);
@@ -30,6 +30,11 @@ function channels(a,S;with_hd=false)
     E = S.(a.E)
     ions = P._molecular_intermediates(T,d,d.nH,ne,eq,E,S.(a.b),a.pt,true,S)
     h = P._neutral_h2(T,d,d.nH,ne,eq,E,a.pt,S(a.N_H2_col),ions.Btot,S)
+    (;T,d,ne,eq,E,ions,h)
+end
+
+function channels(a,S;with_hd=false)
+    (;T,d,ne,eq,E,ions,h) = molecular_state(a,S)
     fr,nx = P._hd_exchange(T,d.nD,d.nDp,d.nHD,d.nH,d.nHp,d.nH2)
     rates = (;hm=ions.R_H2_Hm,ion=ions.R_H2_H2p,neutral=h.R_H2_3b_neu,
              electron=h.R_H2_e,lw=h.R_H2_lw,hd=-fr-nx)

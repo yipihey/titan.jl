@@ -121,3 +121,5 @@ ion and rec from the independent solve. The test bounds describe the
 archived records and have no effect on physical evolution.
 
 The [charge-transfer sensitivity study](../../exchange/charge.md) compares the two analytic fits with tabulated ground-state rates.
+
+The [coupled response](response.md) allows H₂ and HD to react alongside the ions and measures the molecular IR term.
