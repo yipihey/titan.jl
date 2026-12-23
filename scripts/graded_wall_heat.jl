@@ -1,6 +1,7 @@
 # Evaluate the pinned Run 108 spatial operator at saved endpoints.
 include("experiment.jl")
 include("replay_tables.jl")
+include("graded_kinetic.jl")
 using Titan
 using Titan.Trbdf2: _line_snapshot
 using Titan.Residuals: build_old_stage, _resid_ws, _group_exchange, idx_E
@@ -17,23 +18,14 @@ function endpoint(st,cfg,bc,L,frame,sha)
     R = s[:residual]
     gravity = zeros(length(R))
     add_gravity_work!(gravity,L,w.rθ,w.mθ,w.uθ,w.dmθ,w.dmdt,bc.ext_halo)
-    # Excess kinetic energy flux of the upwind half-shell pair.
-    function excess(j)
-        j==1 && return 0.
-        donor = w.dmdt[j]>=0 ? j-1 : j
-        w.dmdt[j]*(st.u[donor+1]-st.u[donor])^2/8
-    end
     map(1:6) do k
         frame["mom_advection"][k]==Float32(s[:momentum].advection[k]) &&
             frame["mom_pressure"][k]==Float32(s[:momentum].pressure[k]) ||
             error("Saved momentum mismatch")
         off = (k-1)*L.neqn
         # Sum signs are positive into the gas, in erg/s.
-        u,v = st.u[k],st.u[k+1]
-        recon = w.dm_z[k]*(v-u)*((u+v)/2-w.u_z[k])
-        flux = excess(k)-excess(k+1)
-        kinetic = recon+flux
-        compression = w.pθ[k]*(w.Aθ[k]*u-w.Aθ[k+1]*v)
+        v = st.u[k+1]
+        (;recon,flux,kinetic,compression) = kinetic_power(w,k)
         gravity_work = -gravity[off+L.it]
         adv(j) = w.dmdt[j]*(w.e_face[j]-w.en[k])
         advection = adv(k)-adv(k+1)

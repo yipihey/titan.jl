@@ -24,7 +24,8 @@ across the common aperture.
 This particular spatial term has supplied very little energy relative
 to compression so far. The test cannot exclude a later problem at a
 shock, short transients between outputs, or heating from the temporal
-discretization. It does not establish that any observed temperature
+discretization. A [stage replay](stages/README.md) measures the temporal
+kinetic contribution at three steps. The evidence does not establish that any observed temperature
 difference is caused by the kinetic term.
 
 ## Method
