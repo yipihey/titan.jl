@@ -1,5 +1,8 @@
 # Does the sonic marker track a thin gas shock?
 
+The [finite-volume check](layer/README.md) measures storage, transport
+and heating in the same region over Run 108 step 689.
+
 The first inward sonic crossing fails a simple moving discontinuity
 test on all three grids. A shock could be displaced from that marker,
 broadened over multiple cells or embedded in a time-dependent radiative
