@@ -11,6 +11,37 @@ Steps 399–423 allocated 1.583–2.335 GB per step. GC accounted for
 0.132% of elapsed time. Peak RSS was 3.337 GB throughout. This is a short
 window in the cloud regime.
 
+## Dense collapse
+
+The [later samples](dense.csv) extend this comparison to two complete
+windows before and during the [shell retreat](../../../collapse-clock/front/paired/retreat/README.md).
+Each row includes all work for one accepted step. The [totals](windows.csv)
+use elapsed physical and solver seconds summed separately, and likewise
+weight the GC fraction by solver time. MB denotes 10⁶ bytes.
+
+| Steps | MB per step | GC fraction (%) | Wall s per step | Physical s per wall s |
+|---|---:|---:|---:|---:|
+| 399–423 | 1891 | 0.132 | 126.60 | 61814 |
+| 565–593 | 866 | 0.085 | 98.78 | 74.77 |
+| 608–624 | 804 | 0.069 | 106.95 | 19.16 |
+
+In the two dense windows every step used five transfers. There were
+no rejections. Mean accepted physical time fell from 7386 to 2049 s
+while wall time per step rose 8.3%. Memory traffic fell by 7.1%.
+GC alone explains little of this cost. Allocation and memory access
+also consume CPU time outside GC, which these counters cannot isolate.
+The worker restarted between the first and second windows, so their
+peak RSS values refer to different processes.
+
+Regenerate from the observer file and the matching solver history.
+The script validates the snapshot and rejects missing or repeated
+steps within a requested interval. Both endpoints are included.
+
+```sh
+python3 -B scripts/allocation_windows.py "$run108" "$log" 399-423 565-593 608-624
+python3 -B -m unittest test.test_allocation_windows test.test_watch_allocations
+```
+
 ## Measuring a running worker
 
 New managed histories store counters directly in solver.csv. On restart
