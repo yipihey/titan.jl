@@ -176,6 +176,22 @@ was 5.54e−7 relative. The closure test applies to individual stages,
 not accumulated abundance error. This trial overlaps the four-step
 comparison and does not provide an independent sample of a new regime.
 
+## During the central molecular recovery
+
+From step 463 through a scheduled output inside step 469 the
+[six-step replay](dense/steps.csv) advanced 3,260,476.41642 s across
+the 10¹⁶ cm⁻³ crossing. The control exactly reproduced steps 464–468
+and the accelerated restart reproduced both subsequent saved states.
+Transfers fell from 31 to 25, Newton iterations from 70 to 64 and
+GMRES iterations from 541 to 499. Excluding each first step, elapsed
+time fell from 83.87 to 62.37 s (25.6%, one timing pair). Both peak
+closure defects were below 2.257e−7. Total H₂ escape differed by
+6.51e−10 relative. Maximum [endpoint differences](dense/profiles.csv)
+were 1.073e−7 relative in density, 1.46e−4 K, 5.46e−4 cm/s and
+5.56e−8 in xH₂. Both paths share the same
+[deuterium kinetics](../../graded-start/cycle.md), so this comparison
+measures numerical sensitivity only.
+
 ## During H₂ destruction in shell 20
 
 From step 1029 both paths advanced 42,603.08059 s to the same
@@ -229,6 +245,7 @@ julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/gr
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/transition" 350
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/transition/fixed" 350 fixed
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/extended" 350 adaptive 10
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/dense" 463 adaptive 6
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_line_interval.jl "$LIT" "$F" "$OUT/shock" 1029 adaptive 4
 mkdir "$OUT/direct"
 cp -R "$SRCF/src" "$SRCF/Project.toml" "$SRCF/Manifest.toml" "$OUT/direct/"

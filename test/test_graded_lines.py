@@ -32,6 +32,14 @@ class LineControls(unittest.TestCase):
         self.assertLess(max(abs(float(r["u1"])-float(r["u"])) for r in profiles),1.68e-6)
         self.assertLess(max(float(r["pop"]) for r in profiles),1.10e-12)
 
+    def test_dense_recovery(self):
+        folder = ROOT/"dense"
+        self.check_interval(folder,463,1.46e-4,5.56e-8,count=6)
+        rows = read(folder/"steps.csv")
+        for series,expected in ((rows[:6],(31,70,541)),(rows[6:12],(25,64,499))):
+            self.assertEqual(tuple(sum(int(r[k]) for r in series)
+                                   for k in ("transfers","niters","gmres")),expected)
+
     def test_first_refresh(self):
         folder = ROOT/"shock"/"refresh"
         hashes = {r["step"]:r["hash"] for r in read(folder.parent/"inputs.csv")}
