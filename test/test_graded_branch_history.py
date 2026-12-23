@@ -7,6 +7,7 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from graded_branch_report import measure,verify_energy
+from graded_branch_energy import TERMS,compare
 
 DATA = Path(__file__).resolve().parents[1]/"docs/verification/graded-transfer/options/cloud209/branch"
 
@@ -17,6 +18,39 @@ def read(file):
 
 
 class BranchHistory(unittest.TestCase):
+    def test_storage_partition(self):
+        parent,trial = (read(f"resumed/{label}_conservation") for label in ("parent","trial"))
+        rows = [{k:float(v) for k,v in r.items()} for r in read("resumed/storage")]
+        for a,b,r in zip(parent,trial,rows,strict=True):
+            self.assertEqual(int(a["step"]),int(b["step"]))
+            self.assertEqual(r["step"],int(a["step"]))
+            def delta(k):
+                return float(b[k])-float(a[k])
+            self.assertEqual(delta("imbalance"),r["imbalance"])
+            self.assertEqual(delta("flux_work"),r["work"])
+            self.assertEqual(delta("src_net"),r["sources"])
+            self.assertEqual(delta("h2_escaped_erg")-delta("h2_held_erg"),r["line_gap"])
+            self.assertEqual((r["min_gain"],r["max_gain"]),(128.,128.))
+            self.assertLessEqual(abs(r["outer"]),r["outer_gross"])
+            self.assertLessEqual(r["outer_gross"],r["gross"])
+            # Observed envelope after exporting individual shell increments as Float64.
+            self.assertLess(max(abs(r[k]) for k in ("parent_error","trial_error")),2e25)
+            change = fsum(r[k] for k in TERMS)-r["trial_error"]+r["parent_error"]
+            self.assertAlmostEqual(change/1e35,delta("dE_tot")/1e35,places=12)
+            absolute = abs(float(b["imbalance"]))-abs(float(a["imbalance"]))
+            self.assertAlmostEqual(absolute/1e35,r["weight"]*r["imbalance"]/1e35,places=14)
+        def contribution(k):
+            return fsum(r["weight"]*r[k] for r in rows[1:])
+        self.assertAlmostEqual(contribution("outer")/contribution("imbalance"),0.7565,places=4)
+
+    def test_equal_storage(self):
+        shell = dict.fromkeys((*TERMS,"shifted","offset","T"),0.)
+        shell.update(spacing=1.,shift_spacing=1.)
+        ledger = dict.fromkeys(("imbalance","flux_work","src_net","h2_escaped_erg","h2_held_erg"),0.)
+        same = [([shell],dict(ledger,step=1),0.)]
+        row, = compare(same,same)
+        self.assertEqual((row["weight"],row["gross"],row["imbalance"]),(0.,0.,0.))
+
     def test_resumed_interval(self):
         rows = read("resumed/history")
         self.assertEqual([int(r["step"]) for r in rows],list(range(694,718)))

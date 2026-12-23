@@ -164,6 +164,50 @@ does not assign the imbalance to H₂. The close solution agreement
 checks this particular accelerated interval. Spatial convergence,
 long-term drift and performance at later stages remain open.
 
+### Where the energy difference appears
+
+The [shell storage audit](resumed/storage.csv) locates most of the
+warm increase in shells 200–209, the same outer region implicated in
+the [earlier 101-shell audit](../../../../collapse-clock/ledger/README.md).
+These are differences between two accepted solutions. They cannot
+identify the cause of an individual nonlinear residual.
+
+| Contribution to change in sum of absolute imbalances (erg) | Steps 695–717 |
+|---|---:|
+| Measured increase | +4.529e34 |
+| Gas specific energy term, all shells | +4.539e34 |
+| Of which outer ten | +3.426e34 |
+| All boundary work, including escaping lines | +1.100e30 |
+
+For signed parent and trial imbalances a and b, the weight is
+(a+b)/(|a|+|b|), or zero when both vanish. Multiplying b−a by this
+weight gives |b|−|a|. Applying it to every component preserves
+cancellation and assigns 75.6% of the warm increase to the outer
+ten shells. Their maximum temperature difference over all 24 endpoints
+is 2.33e−10 K. The absolute differences in escaping minus held H₂
+energy sum to 4.77e29 erg across the 24 steps. This independent
+coupling check is not an additional ledger term.
+
+Each run uses its own pinned solver for the EOS and cell volumes.
+Rebuild energies with 256-bit arithmetic from those values, including
+stored density and radiation tails. Half of each shell mass goes to
+each face for kinetic, turbulent and gravitational energy. For shell
+mass m and specific energy e, split the internal increment exactly
+as m_new Δe (thermal, including binding energy) plus e_old Δm
+(mass_term). The two error columns give recomputed minus reported
+total change after converting individual increments back to Float64.
+Both remain below 2e25 erg, far below the inter-run differences.
+
+The remaining energy columns are trial minus parent, in erg.
+Gross sums absolute differences of the thermal term before combining
+shells. The outer ten account for 86.6% of this measure over all
+24 steps. Reevaluate the neutral-reference EOS and restore the
+composition-dependent offset before differencing. Outer specific
+energy spacing improves by a factor of 128 (min_gain and max_gain),
+yet outer gross differences rise from 8.66e35 to 8.97e35 erg.
+Higher precision in the report cannot recover accuracy already lost
+in the evolution. The restored values are diagnostic only.
+
 ### Reproduce the comparison
 
 Use the child environment above, a fresh output directory and the
@@ -179,5 +223,13 @@ CPU slot.
 julia --project="$child" --startup-file=no --compiled-modules=existing -t1 scripts/graded_branch_history.jl "$tables" "$run108" "$trial" "$out" 717
 python3 -B scripts/graded_branch_report.py "$out" 694 "$run108" "$trial" "$data/parent/allocations.csv" "$data/resumed/trial_allocations.csv"
 cmp "$out/performance.csv" "$data/resumed/performance.csv"
+mkdir "$storage"
+julia --project="$srcQ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_branch_energy.jl "$tables" "$run108" "$storage/parent" 693 717
+julia --project="$child" --startup-file=no --compiled-modules=existing -t1 scripts/graded_branch_energy.jl "$tables" "$trial" "$storage/trial" 693 717
+python3 -B scripts/graded_branch_energy.py "$storage" "$data/resumed" | cmp - "$data/resumed/storage.csv"
 python3 -B -m unittest test.test_graded_branch_history test.test_graded_lines
 ```
+
+Use a fresh storage directory and the original 682e39d6 project
+for srcQ. The energy checks borrowed Run 107's CPU slot during
+steps 1124 and 1125. Exclude them from timing comparisons.
