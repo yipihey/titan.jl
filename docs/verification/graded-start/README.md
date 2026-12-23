@@ -31,7 +31,8 @@ the accepted duration exactly. The full prefix check passed again
 after step 977. This verifies stored history continuity only.
 Exclude step 964 (worker suspension) and 977 (restart warmup) from
 steady performance measurements. Steps 980 and 981 also include
-worker suspensions during the isolated momentum tests.
+worker suspensions during the isolated momentum tests. Step 983
+includes the suspension for the Run 108 gas energy audit.
 
 ```sh
 python3 -B scripts/cloud_prefix.py "$J" 976 "$fresh" --extend

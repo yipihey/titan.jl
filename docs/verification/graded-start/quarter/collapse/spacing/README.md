@@ -90,7 +90,8 @@ For fixed uniform density and velocity gradient this scales as radius
 to the fifth power, or radius squared per gram. A closed global
 energy ledger therefore does not rule out local numerical heating.
 This is an instantaneous discrete test. It does not measure accumulated
-heating in the evolving cloud.
+heating in the evolving cloud. The [Run 108 energy audit](../heating/README.md)
+estimates the contribution in the original solver.
 
 ```sh
 python3 -B scripts/graded_spacing.py "$Q" docs/verification/graded-start/quarter/collapse/core.csv "$newdir"
