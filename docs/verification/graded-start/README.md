@@ -169,6 +169,18 @@ net chemical rates across the refined shells reaches 22.9% of the
 coarse sum of magnitudes. This sensitivity of the net rate warrants
 tracking both directions of the reaction separately.
 
+At 10¹⁷ cm⁻³ (steps 493 and 494) the finer grid gives 2600.89 K
+against 2592.68 K, with xH₂ lower by 0.00394 in the same central
+sphere. Across all three interpolation choices the difference is
++8.21 to +8.33 K and −0.00397 to −0.00394 in xH₂. Both central
+net production rates are negative again. The [recovery](turnover/README.md)
+is transient. The refined region now accounts for 19.3% of the
+absolute net chemical source on the original grid, up from 4.07%
+at 10¹⁶. The full-grid sum of absolute differences reaches 4.60%
+of the original sum of magnitudes at matched density and 4.42%
+at matched time. The corresponding line power differences remain
+below 0.012%. This comparison does not establish chemical convergence.
+
 ### Sensitivity to interpolation
 
 The [density fits](interpolation.csv) repeat the common-sphere
@@ -199,11 +211,11 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 469.
+Run 106 through step 599 and Run 107 through at least 496.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 16 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 17 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 python3 -B scripts/graded_interpolation.py "$F" "$J" "$OUT/ages.csv" > "$OUT/interpolation.csv"
 python3 -B test/test_graded_interpolation.py
