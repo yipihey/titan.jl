@@ -159,6 +159,16 @@ power there. This region supplies just 0.0805% of the original
 absolute power across the cloud. Agreement in central temperature
 does not establish convergence of the outer emission.
 
+At 10¹⁶ cm⁻³ (steps 466 and 468) the two grids diverge more clearly.
+Inside the common sphere linear matching gives 2201.75 and 2204.52 K
+and xH₂ of 0.92955 and 0.92852. Both quadratic fits give differences
+within 0.006 K and 0.000003 in xH₂ of the linear differences. The
+central net production of H₂ is positive on both grids. Its value on
+the finer grid is 19.3% smaller. The sum of absolute differences of
+net chemical rates across the refined shells reaches 22.9% of the
+coarse sum of magnitudes. This sensitivity of the net rate warrants
+tracking both directions of the reaction separately.
+
 ### Sensitivity to interpolation
 
 The [density fits](interpolation.csv) repeat the common-sphere
@@ -189,11 +199,11 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 441.
+Run 106 through step 599 and Run 107 through at least 469.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 15 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 16 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 python3 -B scripts/graded_interpolation.py "$F" "$J" "$OUT/ages.csv" > "$OUT/interpolation.csv"
 python3 -B test/test_graded_interpolation.py
