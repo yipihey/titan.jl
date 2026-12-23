@@ -88,3 +88,5 @@ julia -t1 --project="$SRCF" --startup-file=no --compiled-modules=existing script
 julia -t1 --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_block.jl "$LIT" "$J" "$OUT/block-fine" 636 1 2 4
 python3 -B test/test_graded_feedback.py
 ```
+
+The [ionization check](ions.md) solves the two charge equations independently and compares with these storage budgets.

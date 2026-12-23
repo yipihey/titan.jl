@@ -8,10 +8,16 @@ const original = Tuple{Any,Any,Any,Any,Any,Any,AbstractVector,AbstractVector,Uni
 
 function primordial_rhs(rho::Float64,T::Float64,hp,h2,hep,hepp,E::AbstractVector,b::AbstractVector,
                         pt::P.GroupPhotoTable;kwargs...)
+    rhs = invoke(primordial_rhs,original,rho,T,hp,h2,hep,hepp,E,b,pt;kwargs...)
     if get(kwargs,:h2_sources,nothing)!==nothing
-        inputs[(rho,T)] = (;rho,T,hp,h2,hep,hepp,E=copy(E),b=copy(b),pt,kwargs...)
+        # Copy scalars now. The CR atom can return a view of reused scratch.
+        cr = rhs.cr_trip
+        atom = cr isa P.CRTripletThermo ?
+            (;ion=cr.S_eff_H,rec=cr.α_eff_ne_H,net=cr.net_ion_H) :
+            (;ion=cr.H.S_eff,rec=cr.H.α_eff_ne,net=cr.H.net_ion)
+        inputs[(rho,T)] = (;rho,T,hp,h2,hep,hepp,E=copy(E),b=copy(b),pt,atom,kwargs...)
     end
-    invoke(primordial_rhs,original,rho,T,hp,h2,hep,hepp,E,b,pt;kwargs...)
+    rhs
 end
 
 function channels(a,S;with_hd=false)
