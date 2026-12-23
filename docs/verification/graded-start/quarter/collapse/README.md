@@ -87,7 +87,8 @@ finer grids at 10¹⁹. The actual pressure includes the turbulent term
 and need not follow a quadratic shell average. This test isolates a
 possible geometric explanation. No force has been rescaled in Titan.
 A momentum change must also preserve pressure work and kinetic energy
-accounting. A further test should vary the spacing transition around R.
+accounting. The [spacing study](spacing/README.md) tests the transition
+around R and the separate first-face bias.
 
 Columns matched_rate and matched_transport use the original matching
 weights. The unprefixed forces, mass, mdot, u, correction and
