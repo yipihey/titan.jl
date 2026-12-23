@@ -107,3 +107,5 @@ saved state, required uses original storage, error checks the two
 solved equations, shift and zero_distance use endpoint spacings.
 Atomic_gap compares the captured atomic H net with its reconstruction
 in increment units. Relax is τ (S + R).
+
+The [atomic matrix and HD exchange checks](atoms.md) examine the held coefficients and their equilibrium implications.
