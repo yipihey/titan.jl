@@ -20,9 +20,11 @@ function branch_history(lit,parent,root,out,last_step;restart=false)
         error("Different parent checkpoint")
     function load(dir,i,cfg)
         file = path(dir,i)
+        sha = Experiment.digest(file)
         st,c = load_checkpoint(file)
-        st.step==i && st.r==base.st.r && cfg==c || error("Unexpected state or grid")
-        (;st,sha=Experiment.digest(file))
+        st.step==i && st.r==base.st.r && cfg==c && sha==Experiment.digest(file) ||
+            error("Unexpected or changed checkpoint at step $i")
+        (;st,sha)
     end
     mkdir(out)
     previous = (base.st,base.st)
@@ -57,14 +59,12 @@ function branch_history(lit,parent,root,out,last_step;restart=false)
             scale = maximum(abs,view(s.E,g,:))
             Experiment.append_row(joinpath(out,"radiation.csv"),(;step,g,diff,flux,scale))
         end
+        if restart && step==last_step
+            # Replay the requested pair even if either worker has advanced.
+            tables = replay_tables(lit,root)
+            line_trial(tables,previous[2],t,trial.cfg,trial.bc,out,"control")
+        end
         previous = (s,t)
-    end
-    if restart
-        # Start from the worker's penultimate saved state, with empty caches.
-        i = trial.st.step
-        before = load(root,i-1,trial.cfg).st
-        tables = replay_tables(lit,root)
-        line_trial(tables,before,trial.st,trial.cfg,trial.bc,out,"control")
     end
 end
 

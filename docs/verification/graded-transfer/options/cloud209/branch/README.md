@@ -70,9 +70,12 @@ python3 -B -m unittest test.test_graded_branch_history test.test_graded_lines
 ```
 
 The worker CSV files are preserved in trial. Parent rows are the
-matching steps from the original worker. The restart was run when the
-common prefix ended at 687. The comparison was extended to 693 as
-the parent advanced.
+matching steps from the original worker. The restart check targets
+the last requested comparison step, independently of the live worker's
+latest checkpoint. Repeating the 692 → 693 replay after Run 110 resumed
+reproduced the archived state, stage, history and radiation tables
+byte for byte. Exclude Run 107 step 1104 from timing because the
+replay borrowed that worker's slot.
 
 ## Resumed experiment and control archive
 

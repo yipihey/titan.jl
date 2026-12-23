@@ -2,7 +2,11 @@
 import csv
 from math import fsum, isfinite
 from pathlib import Path
+import sys
 import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from graded_branch_report import measure,verify_energy
 
 DATA = Path(__file__).resolve().parents[1]/"docs/verification/graded-transfer/options/cloud209/branch"
 
@@ -13,6 +17,22 @@ def read(file):
 
 
 class BranchHistory(unittest.TestCase):
+    def test_stage_energy(self):
+        steps = read("parent/solver")
+        stages = read("parent/h2_stages")
+        budgets = read("parent/conservation")
+        verify_energy(steps,stages,budgets)
+        summary = measure(read("parent/allocations"),stages,budgets,682,693)
+        for key,value in read("parent/windows")[0].items():
+            self.assertEqual(str(summary[key]),value)
+        for field in ("held_erg_s","escaped_erg_s"):
+            bad = [dict(stages[0],**{field:"0"}),*stages[1:]]
+            with self.assertRaises(ValueError):
+                verify_energy(steps,bad,budgets)
+        for bad in (stages[1:],stages[::-1]):
+            with self.assertRaises(ValueError):
+                verify_energy(steps,bad,budgets)
+
     def test_continuation_inputs(self):
         def manifest(path,first,last):
             lines = (DATA/path).read_text().splitlines()
