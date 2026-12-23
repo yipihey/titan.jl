@@ -1,4 +1,5 @@
-"""Compare the 101- and 161-shell startup on shared faces at identical times."""
+"""Compare two nested startup grids on shared faces at identical times."""
+import argparse
 from math import fsum
 from pathlib import Path
 import sys
@@ -7,7 +8,7 @@ from compare_cloud_forces import shared_faces, snapshot
 from compare_line_profiles import nested_rows, write_table
 
 
-def compare(base,trial,last):
+def compare(base,trial,last,inner=60,parts=2):
     if (base/"boundary.toml").read_bytes()!=(trial/"boundary.toml").read_bytes():
         raise ValueError("Changed reservoir")
     for step in range(last+1):
@@ -15,8 +16,9 @@ def compare(base,trial,last):
         if (a.time,a.time_lo)!=(b.time,b.time_lo):
             raise ValueError(f"Clocks diverged at {step}")
         faces = shared_faces(a.state["r"],b.state["r"])
-        if faces!=[i+min(i,60) for i in range(102)] or len(b.mass)!=161:
-            raise ValueError("Expected the original sphere and next 59 shells bisected")
+        if (not 1<=inner<=len(a.mass) or parts<2 or
+                faces!=[i+min(i,inner)*(parts-1) for i in range(len(a.mass)+1)]):
+            raise ValueError("Unexpected refinement pattern")
         # A new pressure fit changes the initial masses and velocities at
         # shared faces. Measure both explicitly before comparing evolution.
         def difference(field):
@@ -37,8 +39,14 @@ def compare(base,trial,last):
                    central_dx=rows[0]["trial_xH2"]-rows[0]["xH2"],
                    luminosity=fsum(r["line_erg_s"] for r in rows),
                    delta_luminosity=fsum(r["delta_erg_s"] for r in rows),
-                   shell_L1=relative(rows),inner_L1=relative(rows[:60]))
+                   shell_L1=relative(rows),inner_L1=relative(rows[:inner]))
 
 
 if __name__=="__main__":
-    write_table(sys.stdout,list(compare(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]))))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base",type=Path)
+    parser.add_argument("trial",type=Path)
+    parser.add_argument("last",type=int)
+    parser.add_argument("--inner",type=int,default=60,help="Number of subdivided parent shells including core")
+    parser.add_argument("--parts",type=int,default=2)
+    write_table(sys.stdout,list(compare(**vars(parser.parse_args()))))

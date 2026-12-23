@@ -1,5 +1,9 @@
 # Graded z = 19 cloud startup
 
+The [three-grid startup check](quarter/README.md) measures how accurately
+the initial pressure gradients reproduce the fitted gravitational support
+and compares the first 25 steps at identical physical times.
+
 Runs 106 and 107 use the 20,000 solar mass z = 19 profile, inner
 pressure fit requested at 72.48364088190752 solar masses and applied
 through the first enclosing face at 126.79960 solar masses, coupled H₂ transfer,

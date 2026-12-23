@@ -9,9 +9,11 @@ using Titan.Trbdf2: H2Coupling, initialize_h2!
 
 const match_mass = 72.48364088190752
 
-function initial(tables,cfg,bc,split,requested)
-    core = split==0 ? 1 : 2
-    prob = Titan.ABN02.production(:z19;nz=100+core+split,core_cells=core,bisect_log=split,
+function initial(tables,cfg,bc,split,requested,parts)
+    core = split==0 ? 1 : parts
+    # Keep the original envelope study runnable on its archived project.
+    opts = parts==2 ? (;bisect_log=split) : (;refine_log=(split,parts))
+    prob = Titan.ABN02.production(:z19;nz=100+core+(parts-1)*split,core_cells=core,opts...,
         cloud_msun=20000.,inner_rsun=0.02316917068133499,support_msun=requested,
         transient_ir=true,matched_ir=true,reconstruct_ir=true,h2_tables=tables,h2_spectrum=:racppk,rtol=0.0003125)
     Experiment.boundary_dict(prob.bc)==Experiment.boundary_dict(bc) || error("Changed reservoir")
@@ -21,22 +23,28 @@ function initial(tables,cfg,bc,split,requested)
     st,lines.ws.luminosity[end]
 end
 
-function envelope(lit,F,J,out)
+function envelope(lit,F,J,out,quarter=nothing)
     tables = Experiment.H2Inputs.load(lit)
     _,cfg,bc = Experiment.restore(J;exact_runtime=true)
     Experiment.CIAInputs.prepare(lit,cfg,tables)
-    controls = Dict(0=>F,35=>J)
+    controls = Dict((0,2)=>F,(35,2)=>J)
     mkdir(out)
     base = first(load_checkpoint(joinpath(F,"ck","ck_000000000.h5")))
     anchor = searchsortedfirst(base.m,match_mass*M_SUN)
-    for (split,requested) in ((0,match_mass),(35,match_mass),(59,match_mass),(65,match_mass),
-                              (100,match_mass),(100,base.m[anchor]/M_SUN))
-        st,escape = initial(tables,cfg,bc,split,requested)
-        if haskey(controls,split)
-            archived,c = load_checkpoint(joinpath(controls[split],"ck","ck_000000000.h5"))
+    cases = [(0,match_mass,2),(35,match_mass,2)]
+    if isnothing(quarter)
+        append!(cases,[(59,match_mass,2),(65,match_mass,2),(100,match_mass,2),(100,base.m[anchor]/M_SUN,2)])
+    else
+        controls[(35,4)] = quarter
+        push!(cases,(35,match_mass,4))
+    end
+    for (split,requested,parts) in cases
+        st,escape = initial(tables,cfg,bc,split,requested,parts)
+        if haskey(controls,(split,parts))
+            archived,c = load_checkpoint(joinpath(controls[(split,parts)],"ck","ck_000000000.h5"))
             c==cfg && isequal(archived,st) || error("Changed control at split $split")
         end
-        faces = split==0 ? collect(1:102) : [1; [k+1+min(k-2,split) for k in 2:102]]
+        faces = split==0 ? collect(1:102) : [1+i+min(i,split+1)*(parts-1) for i in 0:101]
         st.r[faces]==base.r && st.m[end]==base.m[end] || error("Changed original grid or total mass")
         old = build_old_stage(st,cfg)
         n = searchsortedfirst(st.m,requested*M_SUN)-1
@@ -45,6 +53,18 @@ function envelope(lit,F,J,out)
                 (old.dm[i]+old.dm[i+1])/(8π*st.r[i+1]^4) for i in 1:n]
         p = old.p_gas
         fraction = (p[1]-p[n+1])/sum(need)
+        if !isnothing(quarter)
+            # A tiny error relative to P can still overwhelm the intended
+            # pressure difference. Report its absolute acceleration too.
+            for i in 1:n
+                drop = p[i]-p[i+1]
+                area_per_mass = 8π*st.r[i+1]^2/(old.dm[i]+old.dm[i+1])
+                Experiment.append_row(joinpath(out,"support.csv"),
+                    (;st.nz,i,r_cm=st.r[i+1],drop,weight=need[i],fraction,
+                      support=drop/need[i],gravity=area_per_mass*need[i],
+                      error_accel=area_per_mass*(drop-fraction*need[i])))
+            end
+        end
         error_p = maximum(abs.(p[1:n] .- p[2:n+1] .- fraction.*need)./p[1:n])
         dm = st.m[faces].-base.m
         du = st.u[faces].-base.u
