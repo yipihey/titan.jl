@@ -69,9 +69,34 @@ abundance. In a stiff shell q₀ already contains much of the answer
 through the observed abundance change and transport. The small
 corrections demonstrate that nearby conditional solutions exist.
 The independent storage of q preserves their source information.
-Re-evaluating kinetics on rounded x discards it again. The next check
-must allow the coupled species to respond, particularly HD exchange.
-Thermal feedback, transport feedback and total energy remain untested.
+Re-evaluating kinetics on rounded x discards it again.
+
+## Allowing HD to respond
+
+The [coarse](coarse/joint.csv) and [fine](fine/joint.csv) replays solve
+the H₂ and HD rows together. The same exchange reactions enter with
+opposite signs in molecule counts. H₂ counts hydrogen nuclei in
+molecules per hydrogen nucleus, while HD counts molecules per deuterium
+nucleus. Retain the respective transport and storage terms. Hold H⁺,
+D⁺, helium ionization, temperature and radiation fixed. The code checks
+both original chemical rates against the actual stage before computing
+the two by two derivative matrix. The cross columns give the product of
+off-diagonal derivatives divided by the product of diagonal derivatives.
+
+| Grid | HD chemical change, one step | Two substeps | Four substeps |
+|---|---:|---:|---:|
+| 101 | −8.59254e−5 | −8.56215e−5 | −8.55451e−5 |
+| 137 | −9.54713e−5 | −9.51702e−5 | −9.50947e−5 |
+
+The 128-bit and 256-bit increments agree when rounded to Float64.
+The single Float64 correction at both stencil widths agrees to within
+1.45e−15 in each stage increment. The largest difference between the
+joint and scalar H₂ chemical changes per shell and substep is 6.78e−21.
+The small difference measures the response to adjusting the saved HD
+state. It does not justify dropping HD exchange, which contributes a
+large rate. The tests check the separate HD transport and storage
+balance. Thermal feedback, ionization, transport feedback and total
+energy remain untested.
 
 ## Reproduce
 
@@ -82,6 +107,8 @@ output paths. The scripts do not write to the source runs.
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_increment.jl "$LIT" "$F" "$OUT/coarse" 638 1 2 4
 julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_increment.jl "$LIT" "$J" "$OUT/fine" 636 1 2 4
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_molecules.jl "$LIT" "$F" "$OUT/joint-coarse" 638 1 2 4
+julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_molecules.jl "$LIT" "$J" "$OUT/joint-fine" 636 1 2 4
 python3 -B test/test_graded_increment.py
 ```
 

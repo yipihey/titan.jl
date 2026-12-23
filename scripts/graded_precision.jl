@@ -14,7 +14,7 @@ function primordial_rhs(rho::Float64,T::Float64,hp,h2,hep,hepp,E::AbstractVector
     invoke(primordial_rhs,original,rho,T,hp,h2,hep,hepp,E,b,pt;kwargs...)
 end
 
-function channels(a,S)
+function channels(a,S;with_hd=false)
     a.include_D || error("Need HD exchange")
     T = S(a.T)
     d = P.species_densities(S(a.rho),S(a.X),S(a.Y),S(a.hp),S(a.h2),S(a.hep),S(a.hepp);
@@ -28,6 +28,15 @@ function channels(a,S)
     rates = (;hm=ions.R_H2_Hm,ion=ions.R_H2_H2p,neutral=h.R_H2_3b_neu,
              electron=h.R_H2_e,lw=h.R_H2_lw,hd=-fr-nx)
     net = rates.hm+rates.ion+h.R_H2_3b+rates.lw-fr-nx
+    if with_hd
+        # The atomic coefficients enter only the D+ row. Do not use
+        # that row in a conditional solve holding xDp fixed.
+        d.nD_tot>1e-80 || error("Expected the density form of HD kinetics")
+        exchange = P._deuterium_rates(T,d.nD,d.nDp,d.nHD,d.nD_tot,ions.k56_revden,
+            d.nH,d.nHp,d.nH2,ne,eq,ions,h,zero(S),zero(S),E,a.pt,S)
+        exchange.R_fr==fr && exchange.R_nx==nx || error("Inconsistent exchange")
+        return [(2/d.nH_tot)*net,exchange.hd/d.nD_tot]
+    end
     (;rates,net,forward=h.R_3b_neu*h.nH_mol^2)
 end
 

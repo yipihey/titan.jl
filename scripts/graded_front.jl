@@ -1,12 +1,13 @@
 # Time refinement of the H₂ budget at interior shells of a fixed spherical grid.
 include("refine_cloud_step.jl")
 
-function front_stage(st,old,cfg,bc,L,dt,θ,shells)
+function front_stage(st,old,cfg,bc,L,dt,θ,shells;species=I_H2)
     s = _line_snapshot(st,old,cfg,bc,L,dt,θ,nothing)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
     w.dmθ == s[:dm] && w.xθ == s[:h2_x] && w.D_if == s[:D_if] ||
         error("Stale stage workspace")
-    x = view(w.xθ,I_H2,:)
+    w.dx_dt[I_H2,:]==s[:dxH2_dt] || error("Chemical source workspace mismatch")
+    x = view(w.xθ,species,:)
     # The regular origin has zero area and no neighbouring shell.
     first(shells)==1 && !iszero(w.dmdt[1]) && error("Mass crosses the origin")
     adv(j) = j==1 ? 0.0 : w.dmdt[j]*graded_face(x,w.rθ,w.rcθ,w.ur[j],j,st.nz)
@@ -15,8 +16,8 @@ function front_stage(st,old,cfg,bc,L,dt,θ,shells)
     # before the next residual evaluation reuses the workspace.
     map(shells) do k
         (;g=w.dmn[k],dm=w.dmdt[k]-w.dmdt[k+1],adv=adv(k)-adv(k+1),
-          mix=mix(k)-mix(k+1),chem=w.dmθ[k]*s[:dxH2_dt][k],
-          residual=s[:residual][(k-1)*L.neqn+Titan.Residuals.idx_x(L,I_H2)])
+          mix=mix(k)-mix(k+1),chem=w.dmθ[k]*w.dx_dt[species,k],
+          residual=s[:residual][(k-1)*L.neqn+Titan.Residuals.idx_x(L,species)])
     end
 end
 

@@ -14,6 +14,36 @@ DATA = ROOT/"docs/verification/graded-start/dissociation/core"
 
 
 class Increment(unittest.TestCase):
+    def test_joint_exchange(self):
+        for grid,width in (("coarse",1),("fine",2)):
+            directory = DATA/grid
+            joint = read(directory/"joint.csv")
+            scalar = read(directory/"increments.csv")[1::2]
+            front = [r for r in read(directory/"front.csv") if r["k"]<=width]
+            previous = {}
+            self.assertEqual(len(joint),28*width)
+            for r,s,a,b,c,d in zip(front,scalar,*(joint[i::4] for i in range(4)),strict=True):
+                self.assertEqual([(t["bits"],t["scale"]) for t in (a,b,c,d)],
+                                 [(128,1),(256,1),(53,1),(53,.5)])
+                for t in (a,b,c,d):
+                    for key in ("step","bins","bin","k"):
+                        self.assertEqual(t[key],r[key])
+                if b["bin"]>1:
+                    self.assertEqual(previous[b["k"]],b["initial_HD"])
+                previous[b["k"]] = b["saved_HD"]
+                for key in ("tr_H2","end_H2","tr_HD","end_HD","chem_H2","chem_HD"):
+                    self.assertEqual(a[key],b[key])
+                    for row in (c,d):
+                        self.assertAlmostEqual(row[key],b[key],delta=1e-14)
+                self.assertAlmostEqual(s["chem_x"],b["chem_H2"],delta=2*ulp(s["chem_x"]))
+                for species in ("H2","HD"):
+                    expected = (1+B)*s["mg"]/s["m1"]*b["tr_"+species]+b["end_"+species]
+                    self.assertAlmostEqual(expected,b["chem_"+species],delta=4*ulp(expected))
+                flux = r["dt"]*(GAMMA*(1+B)*b["tr_hd_flux"]+C2*b["end_hd_flux"])
+                gap = fsum((b["HD"],-s["m0"]*b["initial_HD"]/s["m1"],
+                            -flux/s["m1"],-b["chem_HD"]))
+                self.assertLess(abs(gap),5*ulp(b["HD"]))
+
     def test_conditional_stages(self):
         for grid,width in (("coarse",1),("fine",2)):
             directory = DATA/grid
