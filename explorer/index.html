@@ -598,6 +598,7 @@ const PANELS = [
   { s: "struct", t: "Electron density n_e (cm⁻³)", c: [["logne", "", false, true]], log: true },
   { s: "struct", t: "H⁻ density / free electron density", c: [["hm_over_e", "n(H⁻)/nₑ"]], log: true, ref: 1, cur: true },
   { s: "struct", t: "HD fractionation", c: [["hd_fractionation", "xHD / xH₂"]], log: true, ref: 1, cur: true },
+  { s: "struct", t: "Ionic HD reaction quotient", c: [["hd_ion_quotient", "HD × H⁺ / (H₂ × D⁺)"]], log: true, cur: true },
   { s: "struct", t: "Radial shell width (cm)", c: [["dr_cm", "Δr"]], log: true, cur: true },
   { s: "struct", t: "Width relative to previous shell", c: [["width_ratio", "Δrᵢ / Δrᵢ₋₁"]], ref: 1, cur: true },
   { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
@@ -917,6 +918,11 @@ function hMinusRatio(n,logX,logNe) {
 const hdNote = "xHD counts the fraction of deuterium nuclei in HD. xH₂ counts the fraction of hydrogen nuclei in H₂. Their ratio xHD / xH₂ is dimensionless. Above one, a larger fraction of D is in HD than H is in H₂. The ratio alone cannot identify the dominant coolant. Missing fractions or zero H₂ leave gaps. Log plots omit zeros.";
 function hdFractionation(hd,h2) {
   return finite(hd) && finite(h2) && hd>=0 && hd<=1 && h2>0 && h2<=1 ? hd/h2 : NaN;
+}
+const hdIonNote = "For H₂ + D⁺ ⇌ HD + H⁺, the dimensionless number density quotient is 2 xHD xH⁺ / (xH₂ xD⁺). The factor two converts H nuclei to molecules. Pairwise balance requires k52/k53. Titan’s ionic and neutral HD fits can imply different equilibria. The quotient alone cannot determine the net HD rate. Zero denominators and missing fractions leave gaps. Log plots omit zeros.";
+function hdIonQuotient(hd,h2,hp,dp) {
+  if (!(hp>=0 && hp<=1 && dp>0 && dp<=1) || !finite(hp) || !finite(dp)) return NaN;
+  return 2*hdFractionation(hd,h2)*hp/dp;
 }
 function chemistryStep(s, n, x, rate) {
   if (!(s.step > 0 && s.dt_s > 0 && n > 0 && x > 0) || !finite(n) || !finite(x)) return NaN;
@@ -1297,6 +1303,8 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
   siteTracks[site+"_xHD"] = {label:[label+" · D fraction in HD",false],fields:["xHD"],note:hdNote};
   siteTracks[site+"_hd_fractionation"] = {label:[label+" · HD fractionation",true],
     fields:["hd_fractionation"],note:hdNote};
+  siteTracks[site+"_hd_ion_quotient"] = {label:[label+" · Ionic HD quotient",true],
+    fields:["hd_ion_quotient"],note:hdIonNote};
   siteTracks[site+"_neutral_over_hm"] = {label:[label+" · three-body / H⁻ production",true],
     fields:["h2_rate_neutral","h2_rate_hm"]};
   siteTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
@@ -2384,9 +2392,12 @@ async function loadRun(e, retry=true) {
       desc.logxHm?.includes("n(H-)/n_H,tot") && desc.logne?.includes("n_e [cm^-3]");
     if (deriveHm) desc.hm_over_e = hmNote;
     const hdKnown = desc.xHD === "x(HD) per D nucleus";
-    const deriveHD = hdKnown && desc.xH2 === "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot" &&
-      !("hd_fractionation" in desc);
-    if (deriveHD) desc.hd_fractionation = hdLevelNote;
+    const hdPair = hdKnown && desc.xH2 === "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
+    const deriveHD = hdPair && !("hd_fractionation" in desc);
+    if (deriveHD) desc.hd_fractionation = hdNote;
+    const deriveHDIon = hdPair && desc.xHp === "x(H+) per H nucleus" &&
+      desc.xDp === "x(D+) per D nucleus" && !("hd_ion_quotient" in desc);
+    if (deriveHDIon) desc.hd_ion_quotient = hdIonNote;
     const deriveChemStep = !("dt_over_chem" in desc) && meta.scalars.includes("dt_s") &&
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
@@ -2558,6 +2569,7 @@ async function loadRun(e, retry=true) {
       if (deriveHm) f.hm_over_e = mapZones(f.nH_tot,(n,i)=>
         hMinusRatio(n,f.logxHm[i],f.logne[i]));
       if (deriveHD) f.hd_fractionation = mapZones(f.xHD,(hd,i)=>hdFractionation(hd,f.xH2[i]));
+      if (deriveHDIon) f.hd_ion_quotient = mapZones(f.xHD,(hd,i)=>hdIonQuotient(hd,f.xH2[i],f.xHp[i],f.xDp[i]));
       if (deriveChemStep) f.dt_over_chem = mapZones(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
       if (deriveChemPeak) Object.assign(s,chemicalPeak(f.dt_over_chem));
@@ -2760,7 +2772,7 @@ async function loadRun(e, retry=true) {
     }
     if (!onTrack(key) || RUNS[key] !== prev) return;
     const formation = cloud && samples.includes("centre_neutral_over_net") && samples.includes("centre_neutral_over_hm");
-    const available = samples.filter(k => !/(?:_xHD|_hd_fractionation|_h2_binding|_binding_over_lines)$/.test(k) ||
+    const available = samples.filter(k => !/(?:_xHD|_hd_fractionation|_hd_ion_quotient|_h2_binding|_binding_over_lines)$/.test(k) ||
       frames.some(fr => finite(fr.s[k])));
     RUNS[key] = { frames, buf, meta, textBytes, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source, xp:e.x_primordial };
   } catch (err) {
