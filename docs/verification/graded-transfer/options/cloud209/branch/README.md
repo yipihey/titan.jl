@@ -282,3 +282,32 @@ python3 -B -m unittest test.test_graded_branch_history test.test_graded_lines
 Use a fresh storage directory and the original 682e39d6 project
 for srcQ. The energy checks borrowed Run 107's CPU slot during
 steps 1124 and 1125. Exclude them from timing comparisons.
+
+## First hot central maximum
+
+The [checkpoint samples](first_peak.csv) cover the same central sphere
+of radius 1.6118792043e9 cm on each grid. It contains one, two and
+four shells respectively. We compare each run at its own sampled peak.
+
+| Run | Shells | Step | Mean density (g/cm³) | Mass-weighted T (K) | Face velocity at peak → next step (cm/s) |
+|---|---:|---:|---:|---:|---:|
+| 106 | 101 | 701 | 0.089155 | 52035 | −13.6 → +311.3 |
+| 107 | 137 | 688 | 0.092050 | 53577 | −4.6 → +280.4 |
+| 110 | 209 | 728 | 0.091741 | 53694 | −34.5 → +177.2 |
+
+Both sphere averages decrease for two samples after the maximum.
+The shared face moves from inward to outward gas flow on every grid.
+This argues against a disturbance confined to the innermost cell.
+Relative to Run 107 the Run 110 peak is 0.34% lower in mean density
+and 0.22% hotter. It occurs about 118306 s earlier on the simulation
+clock. The differences include accumulated phase drift and changes to
+solver settings. These samples establish neither spatial convergence
+nor the physical cause of the reversal.
+
+Regenerate with Python and h5dump using the three run directories.
+The CSV retains both parts of the clock in seconds, first-cell density
+and temperature in cgs and K, and volume-averaged density in g/cm³.
+
+```sh
+python3 -B scripts/graded_first_peak.py "$run106" "$run107" "$run110" > first_peak.csv
+```
