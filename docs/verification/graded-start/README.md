@@ -149,6 +149,16 @@ coarse is −0.0210 K and −3.10e−6. Both quadratic fits give a positive
 temperature difference (+0.0671 to +0.0752 K). The sign is unresolved.
 The refined region still contains only 0.0162% of the absolute line power.
 
+At 10¹⁵ cm⁻³ the crossings occur at steps 438 and 440. Linear matching
+in the common central sphere gives 2025.670 K and xH₂ = 0.921394
+on the original grid. Fine minus coarse is +0.0822 K and −1.537e−5.
+Both quadratic fits agree on the signs (+0.0299 to +0.0355 K and
+−1.607e−5 to −1.508e−5). In the refined region the shellwise L1
+difference in line power reaches 3.98% of the original absolute
+power there. This region supplies just 0.0805% of the original
+absolute power across the cloud. Agreement in central temperature
+does not establish convergence of the outer emission.
+
 ### Sensitivity to interpolation
 
 The [density fits](interpolation.csv) repeat the common-sphere
@@ -179,11 +189,11 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 414.
+Run 106 through step 599 and Run 107 through at least 441.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 14 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 15 --density-match
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 python3 -B scripts/graded_interpolation.py "$F" "$J" "$OUT/ages.csv" > "$OUT/interpolation.csv"
 python3 -B test/test_graded_interpolation.py
