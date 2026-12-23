@@ -1,0 +1,73 @@
+"""Compare freely evolving branches by accepted step and compensated time."""
+import csv
+from math import fsum, isfinite
+from pathlib import Path
+import unittest
+
+DATA = Path(__file__).resolve().parents[1]/"docs/verification/graded-transfer/options/cloud209/branch"
+
+
+def read(file):
+    with (DATA/(file+".csv")).open() as stream:
+        return list(csv.DictReader(stream))
+
+
+class BranchHistory(unittest.TestCase):
+    def test_clocks_and_transfer_work(self):
+        history = read("history")
+        self.assertEqual([int(r["step"]) for r in history],list(range(681,694)))
+        for key in ("delta_s","rho","T","u","h2","hd","population"):
+            self.assertEqual(float(history[0][key]),0)
+        for r in history:
+            self.assertEqual(float(r["delta_s"]),fsum([float(r["trial_s"]),float(r["trial_lo_s"]),
+                                                 -float(r["time_s"]),-float(r["time_lo_s"])]))
+            for key in ("trial_sha","parent_sha"):
+                self.assertRegex(r[key],r"^[a-f0-9]{64}$")
+        for label,time,lo,dt,n in (("parent","time_s","time_lo_s","dt_s",5),
+                                   ("trial","trial_s","trial_lo_s","trial_dt_s",4)):
+            steps = read(label+"/solver")
+            stages = read(label+"/h2_stages")
+            for a,b,s,m,e in zip(history[:-1],history[1:],steps,stages[::2],stages[1::2],strict=True):
+                self.assertEqual((s["step"],s["mode"]),(b["step"],"trbdf2"))
+                self.assertEqual((s["time_s"],s["time_lo_s"],s["dt_s"]),(b[time],b[lo],b[dt]))
+                elapsed = fsum([float(b[time]),float(b[lo]),-float(a[time]),-float(a[lo])])
+                self.assertEqual(float(b[dt]),elapsed)
+                self.assertEqual((s["rejected_newton"],s["rejected_error"]),("0","0"))
+                self.assertEqual((int(s["h2_transfers"]),s["h2_reuses"]),(n,"1"))
+                self.assertEqual((m["predictions"],e["predictions"]),("0",str(5-n)))
+                for stage,point in ((m,"midpoint"),(e,"endpoint")):
+                    self.assertEqual((stage["step"],stage["stage"]),(s["step"],point))
+                    for key in ("relative","thermal"):
+                        self.assertTrue(0<=float(stage[key])<=1e-6)
+                for key in ("newton","gmres"):
+                    self.assertEqual(int(m[key])+int(e[key]),int(s[key]))
+
+    def test_radiation_and_energy(self):
+        rows = read("radiation")
+        self.assertEqual([(int(r["step"]),int(r["g"])) for r in rows],
+                         [(s,g) for s in range(681,694) for g in range(1,7)])
+        for r in rows:
+            self.assertTrue(all(0<=float(r[k])<float("inf") for k in ("diff","flux","scale")))
+            if r["step"]=="681":
+                self.assertEqual((float(r["diff"]),float(r["flux"])),(0,0))
+        for label in ("parent","trial"):
+            energy = read(label+"/conservation")
+            self.assertEqual([int(r["step"]) for r in energy],list(range(682,694)))
+            for r in energy:
+                self.assertTrue(all(isfinite(float(v)) for v in r.values()))
+                self.assertGreater(float(r["h2_escaped_erg"]),0)
+
+    def test_restarted_step(self):
+        w, = read("work")
+        state, = read("states")
+        end = read("trial/solver")[-1]
+        self.assertEqual(w["matched"],"true")
+        for key,source in (("step","step"),("niters","newton"),("gmres","gmres"),("dt_used","dt_s")):
+            self.assertEqual(w[key],end[source])
+        self.assertEqual(int(w["transfers"]),int(end["h2_transfers"])+1)
+        for k in state:
+            if k.startswith("max_"):
+                self.assertEqual(float(state[k]),0)
+        energy = read("trial/conservation")[-1]
+        self.assertEqual(state["imbalance"],energy["imbalance"])
+        self.assertEqual(state["escaped_erg"],energy["h2_escaped_erg"])

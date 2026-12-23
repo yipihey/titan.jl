@@ -10,6 +10,13 @@ function line_config(cfg,mid,seed)
     c
 end
 
+function check_iteration_branch(root,base,trial)
+    base.solver.h2_iteration===:secant && !base.solver.h2_local_start || error("Expected secant parent")
+    line_config(base,true,true)==trial || error("Unexpected configuration changes")
+    Experiment.digest(joinpath(root,"boundary.toml"))==
+        Experiment.digest(joinpath(root,"parent","boundary.toml")) || error("Changed boundary")
+end
+
 function line_trial(tables,initial,ref,cfg,bc,out,label)
     L = Experiment.check_layout(initial,cfg)
     st,stage = copy(initial),copy(initial)

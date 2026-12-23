@@ -1,5 +1,8 @@
 # Run 108 H₂ iteration through the dissociation region
 
+The [12-step continuation](branch/README.md) starts from the later
+checkpoint 681 and checks the accelerated worker against Run 108.
+
 The [live stages](live_stages.csv) and [worker totals](../../profile/allocations/dense.csv)
 show two solves per stage at steps 640–666. Each step made five
 transfers and reused one cached field, accounting for both initial

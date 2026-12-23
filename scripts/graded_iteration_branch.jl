@@ -12,10 +12,7 @@ function iteration_branch(lit,root,out)
         key=="titan_load_mode" || runtime[key]==value || error("Changed runtime: $key")
     end
     println((;recorded=runtime["titan_load_mode"],replay=Experiment.titan_load_mode()))
-    base.solver.h2_iteration===:secant && !base.solver.h2_local_start || error("Expected secant parent")
-    line_config(base,true,true)==trial || error("Unexpected configuration changes")
-    Experiment.digest(joinpath(root,"boundary.toml"))==
-        Experiment.digest(joinpath(root,"parent","boundary.toml")) || error("Changed boundary")
+    check_iteration_branch(root,base,trial)
     checkpoint(i) = joinpath(root,"ck",@sprintf("ck_%09d.h5",i))
     first,c = load_checkpoint(checkpoint(start.step))
     c==trial && isequal(start,first) && stop.step>=start.step+3 || error("Invalid branch point")
