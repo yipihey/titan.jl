@@ -50,7 +50,7 @@ function solve_pair(r,history,x0,S,scale)
     (;x=p+q,q,D)
 end
 
-function joint(a,b,m0,x0,bits,scale)
+function joint_stages(a,b,m0,x0,bits,scale)
     setprecision(BigFloat,max(bits,128)) do
         S = bits==53 ? Float64 : BigFloat
         start = S.(x0)
@@ -60,12 +60,15 @@ function joint(a,b,m0,x0,bits,scale)
         l = solve_pair(b,mg+B_BDF*(mg-m),start,S,scale)
         all(isfinite,f.q) && all(isfinite,l.q) || error("Nonfinite source")
         dx = (1+S(B_BDF))*a.g/b.g*f.q+l.q
-        map(Float64,(;tr_H2=f.q[1],tr_HD=f.q[2],end_H2=l.q[1],end_HD=l.q[2],
+        result = map(Float64,(;tr_H2=f.q[1],tr_HD=f.q[2],end_H2=l.q[1],end_HD=l.q[2],
              chem_H2=dx[1],chem_HD=dx[2],H2=l.x[1],HD=l.x[2],
              tr_cross=f.D[1,2]*f.D[2,1]/(f.D[1,1]*f.D[2,2]),
              end_cross=l.D[1,2]*l.D[2,1]/(l.D[1,1]*l.D[2,2])))
+        (;mid=Float64.(f.x),last=Float64.(l.x),reaction=Float64.(dx),result)
     end
 end
+
+joint(a,b,m0,x0,bits,scale) = joint_stages(a,b,m0,x0,bits,scale).result
 
 function replay_pair(lit,root,out,step,bins...)
     function observe(before,stage,st,cfg,bc,L,info,lines,res,ledger)

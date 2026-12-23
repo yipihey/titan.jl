@@ -9,6 +9,8 @@ advection. This concerns a fixed spherical shell and the final stage
 only. The integrated first-stage reaction is unknown.
 The [full replay of step 640](energy/README.md) recovers both stages
 for that step and tests how the scalar correction affects other equations.
+The [joint H₂ and HD check](pair/README.md) separates errors from
+representing the abundances and evaluating the reaction rates.
 
 | Step | Advective rate | Mixing rate | Conditional chemistry | Raw / conditional chemistry |
 |---|---:|---:|---:|---:|
