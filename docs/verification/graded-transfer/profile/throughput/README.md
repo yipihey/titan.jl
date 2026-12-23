@@ -33,3 +33,5 @@ existing record. The pair binds the two original provenance files and names the 
 permitted source changes. This check verifies the archived files, inputs
 and shared checkpoint. It does not imply that subsequent states equal a
 separate continuation with A. The default check requires identical solvers.
+
+See [later throughput windows](windows.md) for timing, allocation and mass measurements on Runs 107–109.

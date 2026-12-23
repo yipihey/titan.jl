@@ -1,0 +1,75 @@
+import csv
+from math import fsum
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"scripts"))
+from graded_throughput import WINDOWS, YEAR, clock, check_closure
+from cloud_prefix import valid_advance
+
+DATA = ROOT/"docs/verification/graded-transfer/profile/throughput"
+
+
+def rows_of(name):
+    with (DATA/name).open() as f:
+        return list(csv.DictReader(f))
+
+
+class Throughput(unittest.TestCase):
+    def test_low_clock_part(self):
+        early = dict(time_s="136594469935614",time_lo_s="-0.001")
+        late = dict(early,time_lo_s="0.001")
+        self.assertEqual(float(clock(late)-clock(early)),0.002)
+
+    def test_both_closure_metrics(self):
+        ok = dict(thermal="1e-8",relative="1e-6")
+        self.assertEqual(check_closure([ok],1e-6),1e-6)
+        for field in ok:
+            for value in ("nan","inf","-1","1.01e-6"):
+                with self.assertRaises(ValueError):
+                    check_closure([ok,{**ok,field:value}],1e-6)
+
+    def test_archived_windows(self):
+        rows = rows_of("windows.csv")
+        self.assertEqual(len({r["radius"] for r in rows}),1)
+        for row,w in zip(rows,WINDOWS,strict=True):
+            self.assertEqual(tuple(int(row[k]) for k in ("run","nz","first","last")),w)
+            n = w[-1]-w[-2]+1
+            self.assertEqual(sum(int(row[k]) for k in ("h2","hp","temperature","other")),n)
+            self.assertEqual(int(row["stages"]),2*n)
+            self.assertEqual(int(row["double"]),2*n)
+            self.assertEqual(int(row["shock_samples"]),0 if w[0]==108 else n+1)
+            seconds = float(row["seconds"])
+            self.assertEqual(seconds/float(row["wall"]),float(row["sim_per_wall"]))
+            change = float(row["mass1"])-float(row["mass0"])
+            self.assertAlmostEqual(change*YEAR/seconds,float(row["rate"]))
+
+    def test_allocation_samples(self):
+        samples = rows_of("allocations.csv")
+        row, = (r for r in rows_of("windows.csv") if r["run"]=="108")
+        self.assertEqual([int(s["step"]) for s in samples],
+                         list(range(int(row["first"]),int(row["last"])+1)))
+        self.assertEqual(len({s["provenance"] for s in samples}),1)
+        self.assertEqual(fsum(float(s["wall_s"]) for s in samples),float(row["wall"]))
+        self.assertEqual(sum(int(s["step_allocated_bytes"]) for s in samples),25115149424)
+        self.assertLess(fsum(float(s["step_gc_s"]) for s in samples)/float(row["wall"]),0.001)
+
+    def test_interval(self):
+        def stamp(r):
+            return float(r["time"]),float(r["time_lo"])
+        inputs = rows_of("late/inputs.csv")
+        steps = rows_of("late/steps.csv")
+        control,trial,restart = ([s for s in steps if s["label"]==label]
+                                 for label in ("control","both","restart"))
+        self.assertEqual(list(map(stamp,control[:-1])),list(map(stamp,inputs[1:-1])))
+        self.assertEqual(stamp(control[-1]),stamp(trial[-1]))
+        self.assertEqual(list(map(stamp,restart)),list(map(stamp,trial[-2:])))
+        for group in (control,trial,restart):
+            previous = stamp(trial[-3] if group is restart else inputs[0])
+            for s in group:
+                self.assertTrue(valid_advance(previous,stamp(s),float(s["dt_used"])))
+                self.assertTrue(0<=float(s["closure"])<=1e-6)
+                previous = stamp(s)
+        self.assertEqual(len(rows_of("late/profiles.csv")),101)
