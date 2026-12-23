@@ -60,6 +60,24 @@ separate the representable rate precision from the stopping criterion.
 The offline 32-ulp gross-scale check detects inconsistent reconstruction
 of the recorded residual. It does not define an acceptable physics error.
 
+## Adjacent representable states
+
+The [coarse](coarse/ulp.csv) and [fine](fine/ulp.csv) probes use the
+right checkpoint of each bracket from 10¹⁹ through 10²². Evaluate the
+local endpoint source m dxH₂/dt in g/s, holding all other input fields
+fixed. The three columns lower, base and upper refer to the adjacent
+smaller, saved and adjacent larger Float64 values of the named input.
+Each unperturbed result at 10²² exactly reproduces the last BDF source
+of its parent step. The two fine cells are tested separately.
+
+At 29887.836 K in the first coarse shell, increasing T by one Float64
+spacing (3.64e−12 K) changes the source from +1.46e24 to −1.23e23 g/s.
+In the first fine shell, decreasing T by one spacing changes it from
+−7.94e21 to +1.91e23 g/s. These are probes of sensitivity to the
+representation of state, not physical perturbations. They do not separate
+arithmetic error in the rate evaluation from actual sensitivity to T.
+Tightening the solve alone cannot establish a reliable sign.
+
 ## Reproduction
 
 Use the original projects, inputs and single-thread settings from the
@@ -77,5 +95,7 @@ done
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_front.jl "$LIT" "$F" "$OUT/coarse" 638 1 18
 julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_front.jl "$LIT" "$J" "$OUT/fine" 636 1 36
 python3 -B scripts/graded_dissociation.py core "$OUT/coarse" "$OUT/fine" > "$OUT/budget.csv"
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_ulp.jl "$LIT" "$F" "$OUT/coarse/ulp.csv" 545 570 599 638
+julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_ulp.jl "$LIT" "$J" "$OUT/fine/ulp.csv" 547 573 601 636
 python3 -B test/test_graded_dissociation.py
 ```

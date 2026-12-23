@@ -13,6 +13,28 @@ DATA = ROOT/"docs/verification/graded-start/dissociation"
 
 
 class Dissociation(unittest.TestCase):
+    def test_rate_precision(self):
+        folder = DATA/"core"
+        for name,nz,count in (("coarse",101,1),("fine",137,2)):
+            with (folder/name/"ulp.csv").open() as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(len(rows),4*3*count)
+            for n in (19,20,21,22):
+                with ((DATA if n<21 else folder)/f"inputs{n}.csv").open() as f:
+                    pin, = [r for r in csv.DictReader(f) if int(r["nz"])==nz]
+                sample = [r for r in rows if r["step"]==pin["right"]]
+                self.assertEqual({r["sha"] for r in sample},{pin["right_sha"]})
+                self.assertEqual({(int(r["k"]),r["field"]) for r in sample},
+                                 {(k,x) for k in range(1,count+1) for x in ("xH2","xHp","T")})
+            for row in read(folder/name/"front.csv"):
+                if row["bins"]!=1 or row["k"]>count:
+                    continue
+                temp, = [r for r in sample if int(r["k"])==row["k"] and r["field"]=="T"]
+                self.assertEqual(float(temp["v"]),row["final_T"])
+                self.assertEqual(float(temp["base"]),row["end_chem_g_s"])
+                if row["k"]==1:
+                    self.assertLess(float(temp["lower"])*float(temp["upper"]),0)
+
     def test_hot_core_stage_closure(self):
         folder = DATA/"core"
         saved = read(folder/"budget.csv")

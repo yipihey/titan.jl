@@ -897,7 +897,7 @@ function parcelScales(f) {
   return {parcel_over_thermal,parcel_dT_K,parcel_to_cooler};
 }
 const bindingNote = "Ground-state binding energy (4.478007 eV per H₂) times the net neutral three-body rate per gram. Formation is positive and dissociation negative. HD exchange can offset most of this channel. The equation of state already includes binding energy. This term alone cannot determine total heating.";
-const chemicalPrecision = "Near chemical equilibrium, cancellation in the solver can even reverse the sign of a raw net rate. Check the abundance history, transport and accepted tracer balance before interpreting it.";
+const chemicalPrecision = "Near equilibrium, cancellation can reverse the net rate even at solver precision. In hot core tests, changing temperature by one Float64 increment reversed its sign. Check abundance changes, transport and the unscaled H₂ residual before inferring formation or destruction.";
 const netFractionNote = "The independently stored net H₂ rate divided by the sum of the absolute rates of six channels. Positive means formation, negative means destruction. Each channel includes reverse reactions, so this ratio misses cancellation within channels. Missing rates or zero denominator leave a gap. " + chemicalPrecision;
 const hdShareNote = "H₂ production from exchange with D and D⁺ divided by the sum of the absolute rates of six H₂ channels. Negative means H₂ is lost to HD. Each channel includes reverse reactions. This instantaneous share can differ from the change over a step. Missing rates or a zero denominator leave a gap.";
 const bindingRatioNote = "Signed binding power divided by net H₂ line loss after continuum return. Gaps indicate missing data or nonpositive cooling. Values above one can coexist with cooling by HD. " + bindingNote;
@@ -3824,7 +3824,7 @@ function drawTrack() {
   $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud && !destruction && !molecular;
   if (molecular) $("chemNote").textContent = yk.startsWith("h2_front_") ? frontNote : molecularNote;
   if (destruction) $("chemNote").textContent = destructionNote;
-  if (formation || cloud) $("chemNote").textContent = cloudNote;
+  if (formation || cloud) $("chemNote").textContent = cloudNote + " " + chemicalPrecision;
   if (acoustic) $("chemNote").textContent = acousticNote + (yk === "centre_dlnT_per_crossing" ?
     " The signed change in ln T between consecutive profiles is divided by Δt / acoustic time at the endpoint. Requires the same saved outer radius. This is a step average." : "");
   if (yk === "centre_line_step") $("chemNote").textContent =
