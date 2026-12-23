@@ -10,11 +10,33 @@ from graded_front import compare, read
 from graded_crossing import compare as compare_faces, crossing
 from graded_ledger import read as numeric
 from graded_interval import summarize
+from graded_passage import crossings
 
 DATA = ROOT/"docs/verification/collapse-clock/front/paired"
 
 
 class Passage(unittest.TestCase):
+    def test_fine_passage(self):
+        folder = DATA/"fine-passage"
+        summary = list(summarize(folder,prefix=read(folder/"prefix.csv")))
+        self.assertEqual([r["steps"] for r in summary],[137,72])
+        for r,s in zip(summary,read(folder/"summary.csv"),strict=True):
+            self.assertEqual(r["label"],s["label"])
+            for key in r.keys()-{"label"}:
+                self.assertEqual(r[key],float(s[key]))
+        prior = {(r["step"],r["face"]):r for r in read(DATA/"fine/samples.csv")}
+        for r in read(folder/"markers.csv"):
+            if r["label"]!="loose" and int(r["step"])<837:
+                for key in ("r","outer","sonic","x"):
+                    self.assertEqual(float(r[key]),float(prior[r["step"],r["face"]][key]))
+        times = crossings(folder)
+        for r,s in zip(times,read(folder/"crossings.csv"),strict=True):
+            self.assertEqual((r["grid"],r["field"]),(s["grid"],s["field"]))
+            for key in ("level","first","last","lower","seconds","upper"):
+                self.assertEqual(r[key],float(s[key]))
+        for a,b in zip(times[::2],times[1::2]):
+            self.assertLess(max(a["lower"],b["lower"]),min(a["upper"],b["upper"]))
+
     def test_common_faces(self):
         grids = [numeric(DATA/name/"samples.csv") for name in ("coarse","fine")]
         result = list(compare_faces(*grids))

@@ -1,12 +1,30 @@
 # Compare freely proposed steps over a common scheduled-output interval.
 include("graded_line_options.jl")
+using Titan.StellarDiagnostics: sound_speed
+using Titan.Constants: M_SUN, R_SUN
 
-function evolve_interval(tables,cfg,bc,start,target,out,label,references)
+function passage_sample(st,cfg,out,label,n)
+    # Each measurement uses the shell immediately outside its common face.
+    for face in (15,16)
+        k = face*n
+        m(i) = st.m[i+1]/M_SUN
+        mass = [m(i)-m(i-1) for i in k+1:k+n]
+        all(>(0),mass) || error("Invalid shell mass")
+        x = sum(mass .* st.x_chem[I_H2,k+1:k+n])/sum(mass)
+        sonic = -st.u[k+1]-min(sound_speed(st,cfg,k),sound_speed(st,cfg,k+1))
+        row = (;label,st.step,st.time,st.time_lo,face,r=st.r[k+1]/R_SUN,
+               outer=st.r[k+n+1]/R_SUN,sonic,x)
+        Experiment.append_row(joinpath(out,"markers.csv"),row)
+    end
+end
+
+function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0)
     st,stage = copy(start),copy(start)
     L = Experiment.check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(tables,st.nz)
     check_h2_mode(st,cfg,lines)
+    split>0 && passage_sample(st,cfg,out,label,split)
     while refinement_clock(st)<(target,0.)
         before = copy(st)
         gm,nt,nr = nk.gmres_total,lines.transfers,lines.reuses
@@ -29,6 +47,7 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references)
                gmres=nk.gmres_total-gm,transfers=lines.transfers-nt,reuses=lines.reuses-nr,
                closure,ledger.imbalance,r.h2.held_erg,r.h2.escaped_erg,wall=tm.time,compile=tm.compile_time)
         Experiment.append_row(joinpath(out,"steps.csv"),row)
+        split>0 && passage_sample(st,cfg,out,label,split)
         println(row)
         flush(stdout)
         if label in ("both","fixed")
@@ -42,15 +61,16 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references)
     st
 end
 
-function curvature_interval(tables,cfg,bc,start,target,out,refs,control)
+function curvature_interval(tables,cfg,bc,start,target,out,refs,control;split=0)
     # A fourfold curvature tolerance change would double a step on a smooth
     # quadratic trajectory. Keep the actual controller and all closure tests.
-    for (label,factor) in (("loose",4.),("tight",0.25))
+    trials = split>0 ? (("loose",4.),) : (("loose",4.),("tight",0.25))
+    for (label,factor) in trials
         d = Titan.Config.config_to_dict(cfg)
         d["solver"]["dterr_rtol"] *= factor
         trial = Titan.Config.config_from_dict(d)
         Titan.Config.config_to_dict(trial)==d || error("Unrelated config change")
-        st = evolve_interval(tables,trial,bc,start,target,out,label,refs)
+        st = evolve_interval(tables,trial,bc,start,target,out,label,refs;split)
         st.r==control.r || error("Different grids")
         for k in 1:st.nz
             row = (;label,rtol=trial.solver.dterr_rtol,k,r_cm=st.r[k+1],
@@ -64,7 +84,7 @@ function curvature_interval(tables,cfg,bc,start,target,out,refs,control)
 end
 
 function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4")
-    mode in ("adaptive","fixed","curvature") || error("Expected adaptive, fixed or curvature")
+    mode in ("adaptive","fixed","curvature","passage") || error("Unknown interval mode")
     first = parse(Int,first_step)
     n = parse(Int,count)
     n>=3 || error("Need a restart point before the two final control steps")
@@ -94,6 +114,19 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4")
             row = (;k,r_cm=fixed.r[k+1],rho=fixed.rho[k],T=fixed.T[k],u=fixed.u[k+1],x=fixed.x_chem[I_H2,k])
             Experiment.append_row(joinpath(out,"profiles.csv"),row)
         end
+        return
+    end
+    if mode=="passage"
+        # Reuse the archived prefix, verify the last complete step exactly
+        # and integrate only the scheduled half step beyond that checkpoint.
+        split = Dict(101=>1,137=>2,209=>4)[latest.nz]
+        for i in first:last(steps)-2
+            passage_sample(refs[i],cfg,out,"archive",split)
+        end
+        control = evolve_interval(tables,cfg,bc,refs[last(steps)-2],target,out,"control",refs;split)
+        control.step==last(steps) || error("Control missed the archived prefix")
+        curvature_interval(tables,cfg,bc,refs[first],target,out,refs,control;split)
+        hashes==Experiment.digest.(paths) || error("Changed inputs")
         return
     end
     control = evolve_interval(tables,cfg,bc,refs[first],target,out,"control",refs)

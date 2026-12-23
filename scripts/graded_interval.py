@@ -13,7 +13,7 @@ def stamp(r):
     return float(r["time"]),float(r["time_lo"])
 
 
-def summarize(folder,archive=None):
+def summarize(folder,archive=None,*,prefix=None):
     inputs = read(folder/"inputs.csv")
     start = stamp(inputs[0])
     first = int(inputs[0]["step"])
@@ -21,8 +21,13 @@ def summarize(folder,archive=None):
         raise ValueError("Broken input sequence")
     if archive is not None:
         saved = {r["step"]:r for r in read(archive/"conservation.csv")}
-    trials = groupby(read(folder/"steps.csv"),key=lambda r:r["label"])
-    for label,(name,group) in zip(("control","loose","tight"),trials,strict=True):
+    steps = read(folder/"steps.csv")
+    labels = ("control","loose","tight")
+    if prefix is not None:
+        steps = prefix + steps
+        labels = ("control","loose")
+    trials = groupby(steps,key=lambda r:r["label"])
+    for label,(name,group) in zip(labels,trials,strict=True):
         rows = list(group)
         if label!=name:
             raise ValueError("Unexpected trial sequence")
@@ -52,14 +57,16 @@ def summarize(folder,archive=None):
         energy = total("escaped_erg")
         if energy<=0:
             raise ValueError("Expected net H₂ escape")
-        yield dict(label=label,seconds=fsum((*target,-start[0],-start[1])),steps=len(rows),
+        summary = dict(label=label,seconds=fsum((*target,-start[0],-start[1])),steps=len(rows),
                    newton=int(total("niters")),gmres=int(total("gmres")),
                    transfers=int(total("transfers")),escaped_erg=energy,
                    drift=total("imbalance")/energy,
                    unsigned=fsum(abs(float(r["imbalance"])) for r in rows)/energy,
                    coupling=fsum(abs(float(r["escaped_erg"])-float(r["held_erg"]))
-                                 for r in rows)/energy,
-                   wall_s=total("wall"),compile_s=total("compile"))
+                                 for r in rows)/energy)
+        if prefix is None:
+            summary.update(wall_s=total("wall"),compile_s=total("compile"))
+        yield summary
 
 
 if __name__=="__main__":

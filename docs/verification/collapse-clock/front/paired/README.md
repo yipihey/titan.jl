@@ -194,6 +194,41 @@ attributing this to time integration. The reduction in work warrants a
 matched replay on the next grid with intermediate markers. Production
 settings remain unchanged.
 
+## Independent check on 137 shells
+
+Start both paths at [checkpoint 700](fine-passage/inputs.csv). Use the
+[archived prefix](fine-passage/prefix.csv) through 835, reproduce step
+836 exactly from 835, then integrate to a common scheduled output
+halfway through archived step 837. The loose trial runs continuously
+from 700 with dterr_rtol = 0.00125. Control markers through 836 match
+the original surface extraction exactly. Compare [work and energy](fine-passage/summary.csv)
+over 49,810.608 seconds. Exclude wall times because archived workers
+yielded their cores during some steps.
+
+| Path | Steps | Newton | GMRES | Transfers | Signed drift / H₂ escape |
+|---|---:|---:|---:|---:|---:|
+| Control | 137 | 1,477 | 6,442 | 699 | 3.17e−5 |
+| Loose | 72 | 790 | 3,717 | 385 | 1.58e−5 |
+
+The trial uses 45% fewer transfers. Peak absolute [endpoint differences](fine-passage/differences.csv)
+were 0.0549% in density, 0.0266% in temperature, 2.84e−5 in xH₂
+and 0.0158 km/s in radial velocity. The relative differences use the
+control as denominator. For the [common markers](fine-passage/markers.csv)
+the elapsed times from the first to second crossing are as follows.
+
+| Marker | Control (s) | Loose (s) |
+|---|---:|---:|
+| Sonic | 26,176.8 | 26,177.0 |
+| xH₂ = 0.3 | 28,441.5 | 28,444.0 |
+| xH₂ = 0.2 | 28,489.1 | 28,487.8 |
+| xH₂ = 0.1 | 31,908.3 | 31,915.5 |
+
+All four [sampling brackets](fine-passage/crossings.csv) overlap. The
+interpolated differences are unresolved. The change in timestep control
+alone does not explain the much larger differences between grids during
+this passage. Both paths share the entire history through 700, so this
+does not test the effects of changing timesteps during cloud collapse.
+
 ## Reproduction
 
 Use the archived Julia project for each run with one thread, its verified
@@ -221,4 +256,11 @@ julia --project="$project" -t1 scripts/graded_line_interval.jl "$tables" "$run" 
 julia --project="$project" -t1 scripts/graded_line_interval.jl "$tables" "$run" "$passage" 739 curvature 57
 python3 -B scripts/graded_interval.py "$passage" "$run" > "$passage/summary.csv"
 python3 -B -m unittest discover -s test -p 'test_graded_passage.py'
+```
+
+Use Run 107 and its archived project for the finer test.
+
+```sh
+julia --project="$project" -t1 scripts/graded_line_interval.jl "$tables" "$run" "$fine" 700 passage 137
+python3 -B scripts/graded_passage.py "$fine" "$run"
 ```
