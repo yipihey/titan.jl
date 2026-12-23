@@ -1,5 +1,8 @@
 # Pressure support and the sonic crossing in the dense core
 
+The [moving-frame comparison](jump/README.md) tests whether the
+sonic marker tracks a thin gas discontinuity.
+
 The [history](history.csv) checks the archived protostar and shock
 criteria on 123 accepted states. All have a dense, slow central region
 and satisfy the protostar flag. The shock radius is reported in 37/38
