@@ -12,6 +12,29 @@ function reference_excess(D,Ic,S,a,j,c)
     Float64.(full .- base)
 end
 
+@testset "Opaque H₂ segments retain both mean weights" begin
+    @test ceil(1075*log(big(2))) == 746
+    @test Float64(exp(-big(746))) == 0.0
+    @test H2Lines._weights(745.0)[1] == nextfloat(0.0)
+    @test !H2Lines._opaque_profile(1.,prevfloat(746.),1.)
+    @test !H2Lines._opaque_profile(-2.,747.,1.)
+    @test !H2Lines._opaque_profile(1.,big"746.0",1.)
+    for t in (746.,nextfloat(746.),1e4,2.0^54,floatmax(),Inf)
+        @test H2Lines._opaque_weights(t) === H2Lines._weights(t)
+    end
+    for (α,c) in ((1.,746.),(-1.,747.),(-254.,1000.),(1e5,1e6)), diag in (true,false)
+        @test H2Lines._opaque_profile(α,c,1.)
+        function sweep(mode)
+            I = reshape([0.,1.,3.,0.5],:,1)
+            D = copy(I)
+            moments = H2Lines._bins!(I,D,1,1,4,[0.,0.01,0.9,1.],fill(0.25,4),1.,α,0.3,c,
+                0.2,H2Lines._weights(c)...,1.,0.,0.,Val(diag),mode,0.)
+            (I,D,moments)
+        end
+        @test isequal(sweep(Val(:opaque)),sweep(Val(:variable)))
+    end
+end
+
 @testset "Tiny signed H₂ depths retain the original arithmetic" begin
     h = H2Lines._UNIT_ROUNDING
     depths = [s*v for s in (-1.,1.) for v in

@@ -1,5 +1,8 @@
 # What costs time near the hot core?
 
+The [opaque profile comparison](opaque/README.md) measures the subsequent
+transfer optimization at four checkpoints and on a complete coupled step.
+
 Run 106 step 705 advanced 595.029 s. The warm [control](reference.csv)
 spent 24.28 wall seconds with zero measured compilation, 10 Newton
 iterations, 33 GMRES iterations and six H₂ transfers. The profiler saw
