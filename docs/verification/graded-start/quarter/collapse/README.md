@@ -130,6 +130,42 @@ precludes claiming a converged acceleration from similar temperatures.
 The [hot chemistry warning](../../dissociation/core/README.md) applies
 to the instantaneous molecular source columns.
 
+### How far does the change in acceleration extend?
+
+The [infall history](infall.csv) spans 7.5e21 through 2e22 H nuclei/cm³
+in the common central sphere. At all eight original faces inside
+10¹⁰ cm the velocity becomes more negative, reaches a single sampled
+minimum and then becomes less negative. Gas flows inward throughout.
+Each minimum is at one of the two samples bracketing the change in
+sign of the force-derived velocity rate.
+
+| Run | Fastest sampled infall at face 1 (cm/s) | Face 1 acceleration sign change (s) | Face 8 sign change (s) |
+|---|---:|---:|---:|
+| 106 | 15334 | 11832 to 13149 | 13149 to 14365 |
+| 107 | 20082 | 9181 to 10315 | 9181 to 10315 |
+| 108 | 22119 | −2329 to −1095 | −2329 to −1095 |
+
+Times are relative to each grid's own interpolated 10²² crossing.
+The acceleration change on Run 108 precedes that crossing even
+at 9.836e9 cm. Its timing differs across grids even after removing
+the earlier clock offset.
+
+At face 1 and 10²², pressure plus gravity changes from +0.117
+on Run 107 to +0.345 cm/s² on Run 108. The corresponding transport
+terms including the dual mass correction change from −0.233 to
+−0.288 cm/s². The pressure excess accounts for the change of sign.
+At 2e22 the accelerations are both positive (+0.247 and +0.440 cm/s²)
+while speeds differ by only 2.0% relative to Run 107. The grids
+still disagree on the magnitude of the acceleration. These samples
+cannot separate pressure discretization from differences in the evolved
+thermal and chemical profiles.
+
+Face numbers count outward from 1 at the first nonzero original
+radius. The table uses cgs units, instantaneous endpoint rates and
+the same dual mass convention as above. Interpolate linearly in nH
+for the comparisons at specified density. The step windows are
+632–660, 630–652 and 638–668 respectively.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -162,6 +198,8 @@ python3 -B scripts/graded_core_convergence.py "$F" "$J" "$Q" "$out.dense" 20 21 
 cmp "$out.dense" docs/verification/graded-start/quarter/collapse/dense.csv
 python3 -B scripts/graded_force_rate.py "$F" "$J" "$Q" "$out.dense" > "$forces.dense"
 cmp "$forces.dense" docs/verification/graded-start/quarter/collapse/dense_forces.csv
+python3 -B scripts/graded_infall_peak.py "$F" "$J" "$Q" > "$out.infall"
+cmp "$out.infall" docs/verification/graded-start/quarter/collapse/infall.csv
 python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```

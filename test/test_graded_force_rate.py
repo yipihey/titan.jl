@@ -12,6 +12,42 @@ DATA = Path(__file__).resolve().parents[1]/"docs/verification/graded-start/quart
 
 
 class ForceRate(unittest.TestCase):
+    def test_infall_turning_points(self):
+        with (DATA/"infall.csv").open() as stream:
+            samples = [{k:float(v) for k,v in r.items()} for r in csv.DictReader(stream)]
+        with (DATA/"dense_forces.csv").open() as stream:
+            dense = {int(r["nz"]):float(r["matched_rate"]) for r in csv.DictReader(stream)
+                     if r["log_nH"] == "22"}
+        self.assertEqual(len(samples), (29+23+31)*8)
+        for face in range(1,9):
+            rows = [r for r in samples if r["face"] == face]
+            self.assertEqual(len({r["r_cm"] for r in rows}),1)
+            for nz in (101,137,209):
+                series = [r for r in rows if r["nz"] == nz]
+                self.assertLess(series[0]["nH"], 7.5e21)
+                self.assertGreater(series[-1]["nH"], 2e22)
+                self.assertTrue(all(r["u"] < 0 for r in series))
+                pairs = list(zip(series,series[1:]))
+                for a,b in pairs:
+                    self.assertEqual(b["step"],a["step"]+1)
+                    self.assertGreater(b["nH"],a["nH"])
+                    self.assertGreater(b["seconds_from_crossing"],a["seconds_from_crossing"])
+                (left,right), = [(a,b) for a,b in pairs if a["velocity_rate"]*b["velocity_rate"] < 0]
+                self.assertLess(left["velocity_rate"],0)
+                peak = min(series,key=lambda r:r["u"])
+                self.assertIn(peak,(left,right))
+                self.assertTrue(all((b["u"] < a["u"]) == (b["step"] <= peak["step"])
+                                    for a,b in pairs))
+                if nz == 209:
+                    self.assertLess(right["nH"],1e22)
+                else:
+                    self.assertGreater(left["nH"],1e22)
+                if face == 1:
+                    (a,b), = [(a,b) for a,b in pairs if a["nH"] < 1e22 <= b["nH"]]
+                    w = (1e22-a["nH"])/(b["nH"]-a["nH"])
+                    rate = a["velocity_rate"] + w*(b["velocity_rate"]-a["velocity_rate"])
+                    self.assertAlmostEqual(rate,dense[nz],places=12)
+
     def test_reconstruction(self):
         r = [0.,1.,1.3,1.6,2.]
         rho = [10-(a+b)/2 for a,b in zip(r,r[1:])]
