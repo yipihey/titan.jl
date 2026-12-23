@@ -18,6 +18,29 @@ def read(file):
 
 
 class BranchHistory(unittest.TestCase):
+    def test_accepted_stage_storage(self):
+        def table(name):
+            return [{k:float(v) for k,v in r.items()} for r in read("resumed/"+name)]
+        paired = table("paired")
+        self.assertEqual([(r["step"],r["k"]) for r in paired],
+                         [(i,k) for i in (698,699) for k in range(200,210)])
+        for r in paired:
+            self.assertEqual(r["net"],fsum(r[k] for k in ("mid","endpoint","radiation")))
+            self.assertGreater(r["spacing"],0)
+            # Observed outer-shell envelope, in specific energy spacings.
+            self.assertLess(abs(r["net"]-r["thermal"])/r["spacing"],3.25e-8)
+            units = r["net"]/r["spacing"]
+            self.assertLess(abs(units-round(units)),3.25e-8)
+        for label in ("parent","trial"):
+            ledger = {r["step"]:r for r in table(label+"_conservation")}
+            for t,s in zip(table(label+"_terms"),table(label+"_summary"),strict=True):
+                self.assertEqual(t["step"],s["step"])
+                self.assertEqual(t["imbalance"],ledger[t["step"]]["imbalance"])
+                self.assertAlmostEqual((t["gas"]+t["rad"])/s["net"],1,places=12)
+        for p,t in zip(table("parent_summary"),table("trial_summary"),strict=True):
+            net = fsum(r["net"] for r in paired if r["step"]==p["step"])
+            self.assertAlmostEqual((t["outer_net"]-p["outer_net"])/net,1,places=12)
+
     def test_storage_partition(self):
         parent,trial = (read(f"resumed/{label}_conservation") for label in ("parent","trial"))
         rows = [{k:float(v) for k,v in r.items()} for r in read("resumed/storage")]

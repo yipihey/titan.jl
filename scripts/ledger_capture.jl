@@ -17,13 +17,18 @@ function capture_ledger(out,before,stage,st,cfg,bc,L,info,lines,res,ledger)
           ledger.dE_tot,ledger.flux_work,ledger.src_net,ledger.imbalance))
 end
 
-function capture_intervals(lit,root,out)
+function capture_intervals(lit,root,out,steps...)
+    ids = parse.(Int,collect(steps))
+    isempty(ids) || all(==(1),diff(ids)) || error("Expected consecutive steps")
     tables = replay_tables(lit,root)
     mkdir(out)
-    for (step,bins) in ((488,[1,4]),(530,[1]))
+    schedule = isempty(ids) ? ((488,[1,4]),(530,[1])) : [(i,[1]) for i in ids]
+    previous_interval = nothing
+    for (step,bins) in schedule
         folder = joinpath(out,string(step))
         observe = (args...)->capture_ledger(folder,args...)
-        refine_cloud_step(tables,root,folder,step,bins;observe)
+        refine_cloud_step(tables,root,folder,step,bins;observe,previous_interval)
+        isempty(ids) || (previous_interval = folder)
     end
 end
 

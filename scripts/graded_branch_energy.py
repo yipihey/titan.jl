@@ -6,6 +6,7 @@ import sys
 
 from compare_line_profiles import write_table
 from graded_ledger import read
+from graded_ledger import audit as audit_ledger
 from graded_timestep import read as records
 
 TERMS = ("thermal","mass_term","kinetic","turbulent","gravity","radiation")
@@ -61,6 +62,35 @@ def compare(parent,trial):
                    outer_max_dT=max(map(abs,temps[-10:])),min_gain=min(scale),max_gain=max(scale))
 
 
-if __name__=="__main__":
+def paired_stages(captures,folder,archive):
+    """Check the two sign-changing intervals against the worker and endpoint audit."""
+    steps = (698,699)
+    def selected(label):
+        data = captures/(label+"-terms")
+        list(audit_ledger(data,steps,nz=209,control_only=True))
+        ledger = {r["step"]:r for r in read(archive/(label+"_conservation.csv"))}
+        for step in steps:
+            row, = read(data/f"{step}.csv")
+            for k in ("dE_tot","flux_work","src_net","imbalance","held_erg","escaped_erg"):
+                if row[k]!=ledger[step].get(k,ledger[step].get("h2_"+k)):
+                    raise ValueError("Replay and published energy differ")
+        storage = {(s["step"],s["k"]):s for cells,_,_ in samples(folder,archive,label)
+                   for s in cells if s["step"] in steps and s["k"]>=200}
+        for row in read(data/"shells.csv"):
+            if row["k"]>=200:
+                s = storage[row["step"],row["k"]]
+                if row["e"]!=s["e"] or row["T"]!=s["T"]:
+                    raise ValueError("Different EOS or temperature")
+                yield row,s
+    for (a,p),(b,t) in zip(selected("parent"),selected("trial"),strict=True):
+        diff = {k:b[k]-a[k] for k in ("mid","endpoint","radiation")}
+        yield dict(step=int(a["step"]),k=int(a["k"]),**diff,net=fsum(diff.values()),
+                   thermal=t["thermal"]-p["thermal"],spacing=p["spacing"],
+                   restored=fsum((t["shifted"],-p["shifted"],t["offset"],-p["offset"])))
+
+
+if __name__=="__main__" and sys.argv[1:2]==["--stages"]:
+    write_table(sys.stdout,list(paired_stages(*map(Path,sys.argv[2:]))))
+elif __name__=="__main__":
     folder,archive = map(Path,sys.argv[1:])
     write_table(sys.stdout,list(compare(*(samples(folder,archive,k) for k in ("parent","trial")))))

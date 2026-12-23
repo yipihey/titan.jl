@@ -208,6 +208,41 @@ yet outer gross differences rise from 8.66e35 to 8.97e35 erg.
 Higher precision in the report cannot recover accuracy already lost
 in the evolution. The restored values are diagnostic only.
 
+### Accepted residuals at steps 698 and 699
+
+These steps have the largest absolute differences in signed imbalance
+and opposite signs of the difference. Replaying each step from disk
+with an empty line cache reproduced both workers' saved states and
+ledgers exactly. The [parent terms](resumed/parent_terms.csv) and
+[trial terms](resumed/trial_terms.csv) use the [accepted-equation
+decomposition](../../../../collapse-clock/ledger/README.md). Gas and
+continuum equations are combined once per shell. Both stages carry
+their actual integration weights.
+
+| Step | Run 108 imbalance | Run 110 imbalance | Change in outer ten gas plus radiation residuals |
+|---|---:|---:|---:|
+| 698 | 4.730e34 | 4.220e33 | −4.206e34 |
+| 699 | 1.549e34 | 6.388e34 | +4.389e34 |
+
+Values are in erg. In the [paired outer shells](resumed/paired.csv),
+net is the sum of the changes in midpoint gas, endpoint gas and
+integrated radiation residuals. For all 20 samples this differs from
+the change in m_new Δe by less than 3.25e−8 of one energy spacing.
+Each net difference is within the same distance of an integer from
+−2 to +2 in those units. One spacing is the parent shell mass times
+the Float64 spacing of its EOS specific energy. In shell 209 at 699
+the difference is one spacing, about 1.72e34 erg. Recomputing the
+specific energy term with the restored reference on the same states
+gives 1/128 of that spacing. At 698 that same comparison changes
+from −2 to −2.266 spacings.
+
+The [parent](resumed/parent_summary.csv) and [trial](resumed/trial_summary.csv)
+spacing probes gave identical energies at both adjacent representable
+temperatures in 38 of 40 outer shell samples. This locates a precision
+limit in the accepted gas equations. It does not establish that a
+different energy representation would reduce the bias after evolving
+the coupled system. No state, energy zero or tolerance was changed.
+
 ### Reproduce the comparison
 
 Use the child environment above, a fresh output directory and the
@@ -227,6 +262,20 @@ mkdir "$storage"
 julia --project="$srcQ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_branch_energy.jl "$tables" "$run108" "$storage/parent" 693 717
 julia --project="$child" --startup-file=no --compiled-modules=existing -t1 scripts/graded_branch_energy.jl "$tables" "$trial" "$storage/trial" 693 717
 python3 -B scripts/graded_branch_energy.py "$storage" "$data/resumed" | cmp - "$data/resumed/storage.csv"
+mkdir "$captures"
+for label in parent trial; do
+    if [ "$label" = parent ]; then
+        project="$srcQ"
+        run="$run108"
+    else
+        project="$child"
+        run="$trial"
+    fi
+    julia --project="$project" --startup-file=no --compiled-modules=existing -t1 scripts/ledger_capture.jl "$tables" "$run" "$captures/$label" 698 699
+    julia --project="$project" --startup-file=no --compiled-modules=existing -t1 scripts/graded_ledger.jl "$tables" "$run" "$captures/$label" "$captures/$label-terms" 698 699
+    python3 -B scripts/graded_ledger.py "$captures/$label-terms" 698 699 --nz 209 --control-only | cmp - "$data/resumed/${label}_summary.csv"
+done
+python3 -B scripts/graded_branch_energy.py --stages "$captures" "$storage" "$data/resumed" | cmp - "$data/resumed/paired.csv"
 python3 -B -m unittest test.test_graded_branch_history test.test_graded_lines
 ```
 
