@@ -1,3 +1,4 @@
+import csv
 import sys
 import unittest
 from math import exp,frexp,log
@@ -10,6 +11,23 @@ from graded_exchange import check,read
 
 
 class Overlap(unittest.TestCase):
+    def test_dense_chemical_profile(self):
+        root = Path(__file__).resolve().parents[1]/"docs/verification/graded-start"
+        with (root/"overlap.csv").open() as f:
+            totals = {r["match"]:float(r["full_L1"]) for r in csv.DictReader(f)
+                      if r["logn"]=="19" and r["field"]=="net_molecules_s"}
+        for name,peak in (("matched",25),("moments",21)):
+            with (root/f"net19-{name}.csv").open() as f:
+                rows = list(csv.DictReader(f))
+            self.assertEqual(coverage(rows)["full_L1"],totals[name])
+            for field in (("fine",) if name=="matched" else ("fine","earlier_fit","later_fit")):
+                diff = [abs(float(r[field])-float(r["base"])) for r in rows]
+                self.assertEqual(diff.index(max(diff))+1,peak)
+                self.assertGreater(sum(diff[17:29])/sum(diff),0.72)
+                if name=="moments":
+                    self.assertAlmostEqual(sum(diff)/sum(abs(float(r["base"])) for r in rows),
+                                           totals[name],delta=0.001)
+
     def test_neutral_cycle(self):
         data = Path(__file__).resolve().parents[1]/"docs/verification/graded-start/cycle.csv"
         rows = read(data)

@@ -181,6 +181,35 @@ of the original sum of magnitudes at matched density and 4.42%
 at matched time. The corresponding line power differences remain
 below 0.012%. This comparison does not establish chemical convergence.
 
+At 10¹⁸ cm⁻³ (steps 519 and 521), the fine central sphere reaches
+the target earlier. The two crossing brackets are disjoint by
+50,357 s. Linear interpolation gives a lead of 106,934 s and both
+quadratics give a lead within 160 s of that estimate. The fine
+temperature is higher by 9.02–9.09 K and xH₂ lower by 0.00509–0.00511.
+The refined region carries 45.4% of the absolute net chemical source
+on the original grid. Full-grid chemical differences rise to 9.56%
+at matched density and 13.49% at matched time. Both line power
+differences stay below 0.011%. Thermal and chemical histories therefore
+need to be checked independently of the surface luminosity.
+
+At 10¹⁹ cm⁻³ (steps 545 and 547), the fine crossing leads by about
+195,430 s. The matched fine sphere is 13.57–13.65 K warmer with
+xH₂ lower by 0.00648–0.00650. The full-grid chemical difference
+is 14.70% at [matched density](net19-matched.csv) and 51.90% at
+[matched time](net19-moments.csv). Both adjacent quadratic time fits
+give 51.8–51.9%. The time comparison samples the fine solution between
+steps 558 and 559, well past its own crossing. The two comparisons
+measure different combinations of timing and radial structure.
+
+The largest absolute chemical discrepancy is in shell 25 at matched
+density and 21 at matched time. Coarse shells 18–29, spanning
+1.006e11 to 2.235e12 cm, contain 72.6% and 85.5% of the respective
+sums of absolute differences. This interval was selected after
+examining the profiles. The disagreement extends well beyond the
+central cell. The full-grid line power difference is below 0.011%
+in both comparisons. Rates in both profile files are molecules/s
+per common shell, with negative values indicating net destruction.
+
 ### Sensitivity to interpolation
 
 The [density fits](interpolation.csv) repeat the common-sphere
@@ -211,11 +240,14 @@ the near-cancelling channels.
 
 Use the same verification checkout as above at cefeefff on
 `science-red-verification`. Supply both managed runs with milestone files,
-Run 106 through step 599 and Run 107 through at least 496.
+Run 106 through step 599 and Run 107 through at least 560.
 
 ```sh
 PYTHONPATH="$VERIFY/test:$VERIFY/scripts" python3 "$VERIFY/test/check_inner_collapse.py" \
-  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 17 --density-match
+  "$OUT/capture" "$OUT/pair" "$F" "$J" --graded --after 5 --through 19 --density-match
+for t in matched moments; do
+  awk -F, 'NR==1||($1==19&&$2>0&&$4=="net_molecules_s")' "$OUT/pair/$t.csv" > "$OUT/net19-$t.csv"
+done
 cp "$OUT/pair/ages.csv" "$OUT/ages.csv"
 python3 -B scripts/graded_interpolation.py "$F" "$J" "$OUT/ages.csv" > "$OUT/interpolation.csv"
 python3 -B test/test_graded_interpolation.py
