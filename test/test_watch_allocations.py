@@ -35,3 +35,26 @@ class AllocationHistory(unittest.TestCase):
             for bad in (dict(time_lo_s=1e-18), dict(step_gc_s=-1), dict(step_gc_s=float("nan"))):
                 with self.assertRaises(ValueError):
                     sample(root,dict(status,state="running",**bad))
+            original = out.read_bytes()
+            watch(root,out,1,append=True)
+            self.assertEqual(out.read_bytes(),original)
+            with (root/"solver.csv").open("a") as ledger:
+                ledger.write("2,1.2,14,0,4,3,5\n")
+            status.update(step=2,time_s=14)
+            (root/"status.toml").write_text('state="step_budget"\n' +
+                "".join(f"{k}={v}\n" for k,v in status.items()))
+            watch(root,out,1,append=True)
+            extended = out.read_bytes()
+            self.assertTrue(extended.startswith(original))
+            with out.open() as stream:
+                self.assertEqual([r["step"] for r in csv.DictReader(stream)],["1","2"])
+            for bad in (extended.rstrip(),extended.replace(b"1.2,",b"1.1,"),
+                        extended+extended.splitlines(keepends=True)[-1]):
+                out.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    watch(root,out,1,append=True)
+                self.assertEqual(out.read_bytes(),bad)
+            out.write_bytes(extended)
+            (root/"provenance.json").write_text("changed")
+            with self.assertRaises(ValueError):
+                watch(root,out,1,append=True)

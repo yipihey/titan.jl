@@ -23,7 +23,11 @@ python3 -B scripts/watch_allocations.py "$run108" "$out.csv"
 
 The observer records a matching published row at most once. It stops
 when the worker exits its running state. Polling can miss fast steps.
-Keep separate logs per invocation and never interpolate missing steps.
+For a resumed worker on the same ledger, wait until it reports running
+and repeat the command with `--append`. This requires an exclusive file
+lock and checks provenance, ordering, complete rows and each recorded
+solver field before continuing. Use a fresh file for a different worker
+lineage or a rollback. Never interpolate missing steps.
 The science-explorer-midpoints server at 2b47c9af reads the new columns
 directly. For this legacy run the launcher passes
 `memory_logs=[(Path(run),Path(log))]` to `server`. It verifies provenance,
