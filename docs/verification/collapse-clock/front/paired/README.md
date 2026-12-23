@@ -31,7 +31,7 @@ histories. Radius, velocity and the adjacent temperatures and fractions
 refer to the largest jump. For velocity peaks, shell is the shell
 ending at the recorded Julia face, so subtract one from its index.
 
-## Elapsed seconds between outward crossings
+## Elapsed seconds between changes in the reported face
 
 For successive endpoints a and b sum accepted durations a+1 through b.
 Use the last outward crossing following the early retreat. Quoted
@@ -44,12 +44,13 @@ substep interpolation. Radii are in solar units.
 | Sonic 1.117 → 1.446 | 740 → 794 | 24,390 | 773 → 853 | 39,798 |
 | H₂ jump 1.117 → 1.446 | 730 → 786 | 23,784 | 752 → 834 | 31,201 |
 
-The first sonic passage agrees within 0.5%. The next takes 63% longer
-on the fine grid. The molecular marker also takes 31% longer. This
-precludes a claim of spatial convergence here. These are evolving
-solutions with different histories and grid-dependent cell averages.
-The comparison cannot separate accumulated errors from differences
-in how the front is represented.
+The first reported sonic passage agrees within 0.5%. The next takes 63%
+longer on the fine grid. The molecular marker also takes 31% longer.
+**The 63% difference does not measure travel between common physical
+radii.** When the reported face advances by one, the preceding face has
+become subsonic. At the start of the second interval this happens at
+0.863 on the coarse grid and 0.982 on the fine grid. At the end it
+happens at 1.117 and 1.271 respectively. See the fixed-face test below.
 
 The second sonic passage takes 54 versus 80 accepted steps, with zero
 rejections on both grids. The [coarse work](coarse/work.csv) totals
@@ -59,6 +60,34 @@ to eleven Newton iterations on average and five transfers per step.
 Reducing retry cost alone would save nothing on this passage.
 The histories exclude wall times because some workers yielded their
 core to offline tests.
+
+## Compare the same physical faces and volumes
+
+At 0.862703 and 1.117048 solar radii record inward face speed minus
+the smaller adjacent sound speed in cm/s. Time each downward zero crossing.
+Separately measure the mass-weighted fraction of H nuclei bound in H₂ in
+the common shell just outside each face. Each coarse shell contains two
+fine shells. Hydrogen mass fraction is fixed. Levels 0.3, 0.2 and 0.1
+span the decline sampled in both shells on both grids and test sensitivity
+to the chosen marker. They impose no criterion on the solver.
+
+| Marker | Coarse duration (s) | Fine duration (s) | Difference |
+|---|---:|---:|---:|
+| Local sonic transition | 24,590 | 26,177 | +6.5% |
+| xH₂ falls below 0.3 | 22,956 | 28,442 | +23.9% |
+| xH₂ falls below 0.2 | 23,882 | 28,489 | +19.3% |
+| xH₂ falls below 0.1 | 24,891 | 31,908 | +28.2% |
+
+Interpolate linearly in elapsed seconds between consecutive samples
+bracketing each unique crossing. The [bounds](crossings.csv) allow each
+crossing anywhere in its sampling interval. They remain disjoint between
+grids for every marker. They cover sampling uncertainty only. The sonic
+criterion still uses local cell means. Neither test establishes a shock
+speed or separates the effects of advection, chemistry and prior history.
+The molecular timing remains sensitive to spatial resolution even after
+matching volumes. [Coarse](coarse/samples.csv) and [fine](fine/samples.csv)
+clocks start at their own step 661. Face indices in both files refer to
+the coarse grid.
 
 ## Local refinement at 1.117 solar radii
 
@@ -134,7 +163,11 @@ python3 -B scripts/graded_front.py --compare "$out" step_errors.csv > comparison
 Use step, lo and hi of 752, 12 and 18 for Run 106 and 773, 23 and 36
 for Run 107. The interval experiment uses Run 106 only.
 
+To regenerate the fixed-face comparison in a fresh directory, place
+each work.csv in the corresponding coarse or fine subdirectory.
+
 ```sh
+python3 -B scripts/graded_crossing.py "$directory" "$coarse_surface" "$fine_surface"
 julia --project="$project" -t1 scripts/graded_line_interval.jl "$tables" "$run" "$interval" 748 curvature 7
 python3 -B -m unittest discover -s test -p 'test_graded_passage.py'
 ```

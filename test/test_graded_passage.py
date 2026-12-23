@@ -7,11 +7,35 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
 from graded_front import compare, read
+from graded_crossing import compare as compare_faces, crossing
+from graded_ledger import read as numeric
 
 DATA = ROOT/"docs/verification/collapse-clock/front/paired"
 
 
 class Passage(unittest.TestCase):
+    def test_common_faces(self):
+        grids = [numeric(DATA/name/"samples.csv") for name in ("coarse","fine")]
+        result = list(compare_faces(*grids))
+        self.assertEqual(len(result),8)
+        for r,s in zip(result,read(DATA/"crossings.csv"),strict=True):
+            self.assertEqual(r["grid"],s["grid"])
+            for key in ("first","last","seconds","lower","upper"):
+                self.assertAlmostEqual(r[key],float(s[key]))
+            self.assertLess(r["lower"],r["seconds"])
+            self.assertLess(r["seconds"],r["upper"])
+        for a,b in zip(result[::2],result[1::2]):
+            self.assertLess(a["upper"],b["lower"])
+        grids[1][0]["r"] += 0.01
+        with self.assertRaises(ValueError):
+            list(compare_faces(*grids))
+
+    def test_recrossing(self):
+        rows = [dict(step=i,elapsed=i,x=x) for i,x in enumerate([3.,-1.,1.,-3.])]
+        self.assertEqual(crossing(rows[:2],"x",0.)[-1],0.75)
+        with self.assertRaises(ValueError):
+            crossing(rows,"x",0.)
+
     def test_common_time(self):
         runs = read(DATA/"interval/steps.csv")
         inputs = read(DATA/"interval/inputs.csv")
