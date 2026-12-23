@@ -12,26 +12,44 @@ function ray_input(lit,root,arg,out)
     all(i->rays[i].first==i,eachindex(rays)) || error("Expected one ray per shell")
     coeff = HL._coefficients(tables.model,x.T,x.T_cmb;spectral=true)
     HL._update_lines!(coeff,tables.model,st.h2_pops,x.n[2])
+    profile,path = ray_geometry(grid,rays)
     nb,nz = length(grid.v),st.nz
-    profile = zeros(nb,nz,nz,2)
+    data = (;profile,path,alpha=coeff.α,eta=coeff.η,chi=spectrum.χ,emission=spectrum.jν,bg=coeff.bg)
+    trace_reference(data,input.sha,nb,nz,out)
+end
+
+function ray_geometry(grid,rays)
+    nb,nz = length(grid.v),length(rays)
+    ray_geometry!(zeros(nb,nz,nz,2),zeros(nz,nz),grid,rays)
+end
+
+function ray_geometry!(profile,path,grid,rays)
+    nb,nz = length(grid.v),length(rays)
+    fill!(profile,0)
+    for (i,ray) in enumerate(rays)
+        copyto!(view(path,:,i),ray.path)
+    end
     for (i,ray) in enumerate(rays), k in i:nz, leg in 1:2, b in 1:nb
         v = (grid.v[b]-(leg==1 ? -1 : 1)*ray.shift[k])/grid.widths[k]
         if abs(v)<HL._PROFILE_WIDTHS
             profile[b,k,i,leg] = exp(-v*v)/(sqrt(π)*grid.widths[k])
         end
     end
-    path = hcat((r.path for r in rays)...)
-    data = (;profile,path,alpha=coeff.α,eta=coeff.η,chi=spectrum.χ,emission=spectrum.jν,bg=coeff.bg)
-    reference = Array{Float64}(undef,nb,length(coeff.bg),nz)
+    profile,path
+end
+
+function trace_reference(data,sha,nb,nz,out)
+    (;profile,path,alpha,eta,chi,emission,bg) = data
+    reference = Array{Float64}(undef,nb,length(bg),nz)
     function trace!()
-        @inbounds for i in 1:nz, l in eachindex(coeff.bg), b in 1:nb
-            intensity = coeff.bg[l]
+        @inbounds for i in 1:nz, l in eachindex(bg), b in 1:nb
+            intensity = bg[l]
             for leg in 1:2
                 for k in (leg==1 ? (nz:-1:i) : (i:nz))
                     ds = path[k,i]
                     p = profile[b,k,i,leg]*ds
-                    e,q,_ = HL._weights(coeff.α[l,k]*p+spectrum.χ[l,k]*ds)
-                    intensity = intensity*e+(coeff.η[l,k]*p+spectrum.jν[l,k]*ds)*q
+                    e,q,_ = HL._weights(alpha[l,k]*p+chi[l,k]*ds)
+                    intensity = intensity*e+(eta[l,k]*p+emission[l,k]*ds)*q
                 end
             end
             reference[b,l,i] = intensity
@@ -41,7 +59,7 @@ function ray_input(lit,root,arg,out)
     elapsed = @elapsed trace!()
     all(isfinite,reference) || error("Invalid reference")
     ispath(out) && error("Choose a new output")
-    serialize(out,(;data,reference,elapsed,sha=input.sha))
-    println((;input.sha,elapsed,shape=size(reference)))
+    serialize(out,(;data,reference,elapsed,sha))
+    println((;sha,elapsed,shape=size(reference)))
 end
 abspath(PROGRAM_FILE)==(@__FILE__) && ray_input(ARGS...)
