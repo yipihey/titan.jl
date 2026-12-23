@@ -84,8 +84,10 @@ function curvature_interval(tables,cfg,bc,start,target,out,refs,control;split=0)
     end
 end
 
-function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";backend=nothing)
+function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";
+                       backend=nothing,original_iteration=false)
     isnothing(backend) || mode=="adaptive" || error("Backend comparison requires adaptive steps")
+    original_iteration && isnothing(backend) && error("Need a backend to compare")
     mode in ("adaptive","fixed","curvature","passage") || error("Unknown interval mode")
     first = parse(Int,first_step)
     n = parse(Int,count)
@@ -131,11 +133,12 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";b
         hashes==Experiment.digest.(paths) || error("Changed inputs")
         return
     end
-    trial = mode=="adaptive" ? line_config(cfg,true,true) : nothing
+    trial = original_iteration ? cfg : mode=="adaptive" ? line_config(cfg,true,true) : nothing
     if isnothing(backend)
         control = evolve_interval(tables,cfg,bc,refs[first],target,out,"control",refs)
     else
-        control = evolve_interval(tables,trial,bc,refs[first],target,out,"cpu",refs;
+        label = original_iteration ? "control" : "cpu"
+        control = evolve_interval(tables,trial,bc,refs[first],target,out,label,refs;
                                   observe=backend(false,out))
     end
     control.step==last(steps) || error("Control missed the archived prefix")

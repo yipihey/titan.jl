@@ -1,5 +1,8 @@
 # Can H₂ column density screen the formal transfer?
 
+The [CPU predictor replay](predictor/README.md) measures the full
+transfer cost and coupled early timesteps after this screen.
+
 The [Run 108 screen](screen.csv) is an offline measurement at frozen
 checkpoint populations. All 231 lines remain in production. A single
 column across the entire cloud is useful early but loses selectivity
