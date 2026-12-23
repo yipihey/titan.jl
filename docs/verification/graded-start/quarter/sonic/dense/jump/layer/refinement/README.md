@@ -96,6 +96,58 @@ all contribute to differences between source and stored. On the
 coarsest grid the outer band's stored change shifts from 13.21 to
 10.75 under reconstruction, so interpreting that band alone is risky.
 
+## What drives the compatible gravity correction?
+
+The [gravity comparison](gravity.csv) evaluates the signed gas power
+from the [binding energy derivative](../../../../../../../gravity/README.md)
+on the same endpoint states. The attribution depends on the choice
+of reference density and length. Use the mean density of the two
+shells weighted by volume and the distance between radial midpoints.
+
+At one face let F be outward reconstructed mass flux, u outward
+velocity, M half the sum of adjacent shell masses, g inward gravity
+and D the jump in the derivative of binding energy with respect to
+shell mass. Let L be half the separation of the two neighbouring
+faces and H half the combined shell volume divided by face area.
+
+```text
+gas correction = M u g − F D
+               = (M u − F H) g + F (H − L) g + F (g L − D)
+                   density         geometry       potential
+```
+
+The first term vanishes for transport at the volume-weighted density,
+the second for a constant-area mesh, and the third for a derivative
+jump equal to point gravity times the midpoint spacing. The halo
+contribution uses the analytic constant-density core throughout this
+region. The mass-weighted split between adjacent shells follows Titan.
+The largest sum of absolute shell discrepancies divided by the sum
+of absolute native corrections is 1.06e−13 across all endpoints.
+
+Integrated terms below are in 10⁴¹ erg. The mass interval spans
+0.0018–0.0029 M☉ with piecewise constant projection. The radius
+interval is the full fixed band above. Centered is a separate offline
+estimate of the **whole correction** with density interpolated
+linearly between adjacent radial midpoints at the same face velocity.
+
+| Interval | Zones | Density | Geometry | Potential | Native sum | Centered |
+|---|---:|---:|---:|---:|---:|---:|
+| Radius | 101 | −7.118 | −13.516 | −4.145 | −24.779 | +18.587 |
+| Radius | 137 | −1.788 | −2.940 | −0.940 | −5.668 | +3.818 |
+| Radius | 209 | −0.530 | −0.720 | −0.229 | −1.480 | +0.910 |
+| Mass | 101 | −8.836 | −6.470 | −3.638 | −18.943 | +12.661 |
+| Mass | 137 | −2.978 | −1.492 | −0.881 | −5.350 | +2.939 |
+| Mass | 209 | −0.816 | −0.362 | −0.208 | −1.386 | +0.693 |
+
+Geometry accounts for 49% of the fine-grid correction at fixed radius.
+The density contribution accounts for 59% at fixed mass. The native
+mass-band correction removes 2.09% of gravitational momentum work on
+the fine grid, down from 7.52% on the medium grid. The CSV momentum
+column is the signed work −M u g, with mass_ marking the mass interval.
+The centered calculation changes the sign on all grids. It holds the
+trajectory fixed and does not test stability or accuracy of replacing
+the limited upwind flux. No production equations or inputs changed.
+
 ## Measurement
 
 [Matched data](matched.csv) give the lower step, fraction to the next
@@ -130,5 +182,9 @@ julia --project="$srcQ" -t1 --startup-file=no --compiled-modules=existing script
 python3 -B scripts/graded_viscosity.py "$profiles" "$rates" > matched.csv
 python3 -B scripts/graded_viscosity.py "$profiles" "$rates" --common > common.csv
 python3 -B scripts/graded_viscosity.py "$profiles" "$rates" --mass > mass.csv
+cmp "$F/boundary.toml" "$Q/boundary.toml"
+cmp "$J/boundary.toml" "$Q/boundary.toml"
+python3 -B scripts/graded_gravity.py "$profiles" "$rates" "$Q/boundary.toml" > gravity.csv
+python3 -B -m unittest test.test_graded_gravity
 python3 -B -m unittest test.test_graded_viscosity test.test_graded_wall_heat test.test_graded_layer test.test_graded_jump test.test_graded_surface
 ```
