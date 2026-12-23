@@ -249,25 +249,20 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             base = Ic[i]
             absorption = power = 0.0
             power,absorption = _wings!(I,D,i,first(active):lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
-            if !diagnostics && _unit_profile(α,c,maxpath)
-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(:unit),unit_beta)
+            # Keep the mode literal in each branch so Julia specializes the
+            # inner loop. Only population sweeps can skip the excess terms.
+            args = (I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,
+                    base,power,absorption,Val(diagnostics))
+            J,L,beta,Je,power,absorption = if !diagnostics && _unit_profile(α,c,maxpath)
+                _bins!(args...,Val(:unit),unit_beta)
             elseif _continuum_profile(α,c,maxpath)
-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:continuum),unit_beta)
+                _bins!(args...,Val(:continuum),unit_beta)
             elseif _opaque_profile(α,c,maxpath)
-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:opaque),unit_beta)
-            # Every rounded depth lies between these endpoints. Evaluate
-            # the same polynomial without a branch per frequency bin.
-            # This also gives the unit tuple for tiny depths (see
-            # _UNIT_ROUNDING). Keep the excess sweep on its original path.
+                _bins!(args...,Val(:opaque),unit_beta)
             elseif !diagnostics && max(abs(c),abs(α*maxpath+c)) < _THIN_DEPTH
-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:thin),unit_beta)
+                _bins!(args...,Val(:thin),unit_beta)
             else
-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:variable),unit_beta)
+                _bins!(args...,Val(:variable),unit_beta)
             end
             power,absorption = _wings!(I,D,i,hi+1:last(active),grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.β_eff[i,k] += fraction*beta
