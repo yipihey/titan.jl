@@ -10,10 +10,11 @@ DATA = Path(__file__).resolve().parents[1]/"docs/verification"
 class Core(unittest.TestCase):
     def test_matching(self):
         pins = (DATA/"graded-transfer/cloud209/through528.sha256").read_text().splitlines()
+        pins += (DATA/"graded-transfer/cloud209/steps529-549.sha256").read_text().splitlines()
         with (DATA/"graded-start/quarter/collapse/core.csv").open() as stream:
             rows = list(csv.DictReader(stream))
         self.assertEqual([(int(r["log_nH"]),int(r["nz"])) for r in rows],
-                         [(n,z) for n in (12,15,17,18) for z in (101,137,209)])
+                         [(n,z) for n in (12,15,17,18,19) for z in (101,137,209)])
         self.assertEqual(len({r["r_cm"] for r in rows}),1)
         for r in rows:
             get = lambda key: float(r[key])

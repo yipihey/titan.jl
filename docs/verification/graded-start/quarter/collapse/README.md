@@ -21,6 +21,9 @@ overlaps the 209-shell crossing at 10¹⁷ cm⁻³.
 |18|101|3202.69|0.740692|−661.48|0.982|
 |18|137|3211.77|0.735590|−708.80|0.865|
 |18|209|3214.43|0.734048|−722.70|0.842|
+|19|101|4125.97|0.561834|−1913.03|0.996|
+|19|137|4139.61|0.555334|−2105.82|0.895|
+|19|209|4143.40|0.553404|−2160.76|0.872|
 
 At 10¹⁸ cm⁻³ the two finer grids differ by 2.66 K, 0.00154 in
 molecular fraction and 13.9 cm/s in infall speed. The pressure ratio
@@ -33,7 +36,11 @@ At this crossing the innermost cell on Run 108 is 0.000212 K hotter
 than its neighbor. The two bracketing checkpoints give 0.000195 and
 0.000217 K. The first coarse sphere is 0.000932 K hotter than the next
 coarse shell. These samples show no large central temperature spike.
-They cannot exclude transients between samples or at later densities.
+At 10¹⁹ cm⁻³ the native Run 108 contrast reaches 0.00306 K while the
+common sphere is 0.01106 K hotter than its adjacent shell. The latter
+contrast is 0.01032 and 0.01092 K on the other grids. The two finer
+grids still differ by 55 cm/s in infall speed and 0.0235 in pressure
+ratio. These samples cannot exclude transients between crossings.
 
 ## Measurement
 
@@ -49,7 +56,7 @@ Float32 face diagnostics. Delays use both parts of each clock relative
 to Run 106. Shell powers and chemical rates are integrated over the
 sphere, in erg/s and molecules/s respectively.
 
-Temperature varies by about 27 K across the last Run 108 bracket.
+Temperature varies by about 27 K and 47 K across the last two Run 108 brackets.
 This span gives the sampling scale, not an error estimate. Separate
 temporal refinement is needed to assign spatial convergence order.
 The short hybrid replay's temperature and abundance differences are
@@ -59,7 +66,7 @@ bound accumulated GPU drift.
 Run from the repository root with Python 3.11+, h5dump and a fresh output path.
 
 ```sh
-python3 -B scripts/graded_core_convergence.py "$F" "$J" "$Q" "$out" 12 15 17 18
+python3 -B scripts/graded_core_convergence.py "$F" "$J" "$Q" "$out" 12 15 17 18 19
 cmp "$out" docs/verification/graded-start/quarter/collapse/core.csv
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```

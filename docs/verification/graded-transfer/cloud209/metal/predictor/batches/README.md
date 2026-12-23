@@ -56,6 +56,39 @@ temperature and absolute H₂ fraction differences below 1.14e−10 K and
 criteria for other epochs. No production physics settings changed.
 Exclude Run 107 steps 924 and 925 from timing while its CPU was loaned.
 
+## Crossing 10¹⁸ hydrogen nuclei per cm³
+
+The [second interval](crossing.csv) starts from checkpoint 518 and
+advances through 526. CPU reproduced all eight checkpoints exactly.
+Every hybrid transfer used two CPU population passes following the
+GPU prediction, with no fallback in 40 transfers. Both paths passed
+the original coupling tolerance with maximum closure below 1.14e−8.
+
+| Steps 520–526 | CPU | Hybrid |
+|---|---:|---:|
+| Wall seconds | 711.02 | 606.60 |
+| Simulated seconds per wall second | 619.23 | 725.83 |
+| Newton iterations | 82 | 82 |
+| GMRES iterations | 685 | 688 |
+| Julia allocations (GB) | 8.091 | 8.042 |
+
+The 14.7% wall saving excludes the first step for both paths. Timings
+include 0.348 s of CPU compilation. CPU ran first on the same shared
+machine. The hybrid predictor accounted for 4.15 s. These are solver
+advances without output writes. Allocation totals exclude persistent
+and device storage. Exclude Run 107 step 964 from performance studies
+because the replay borrowed its CPU slot.
+
+Across all eight steps, maximum clock separation was 2.77e−7 s or less.
+Maximum absolute T and H₂ fraction differences were below 1.79e−10 K
+and 3.56e−14. Relative density differences stayed below 4.26e−13.
+The hybrid escaped H₂ energy exceeded the CPU sum by 1.71e29 erg
+out of 1.061e42 erg. The sum of signed whole-system ledger residuals
+changed by −2.46e32 erg. This compares two discretizations of the
+transfer iteration and does not demonstrate absolute energy accuracy.
+The maximum temperature difference grew at each step. Extrapolation
+through dissociation or a shock requires additional tests.
+
 ## Reproduction
 
 Use the [parent environment](../README.md) and a fresh output directory
@@ -65,5 +98,8 @@ for each command. Test records are read without a GPU.
 export JULIA_LOAD_PATH="@:$gpu:@stdlib"
 julia --project="$solver" --startup-file=no -t1 scripts/graded_metal_batches.jl "$tables" "$run108" "$batches" 449 399 494
 julia --project="$solver" --startup-file=no -t1 scripts/graded_metal_interval.jl "$tables" "$run108" "$interval" 494 497
+julia --project="$solver" --startup-file=no -t1 scripts/graded_metal_interval.jl "$tables" "$run108" "$crossing" 519 526
+python3 -B scripts/audit_metal_interval.py "$interval/interval.csv" 494 497
+python3 -B scripts/audit_metal_interval.py "$crossing/interval.csv" 519 526
 python3 -B -m unittest discover -s test -p 'test_metal_*.py'
 ```
