@@ -1161,6 +1161,19 @@ kinetics="primordial_coupled"
         with self.assertRaisesRegex(ValueError,"outside"):
             verify(span=(10,13))
 
+    def test_verified_midpoints(self):
+        check = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["midpoint_columns"]
+        stats = dict(mode="trbdf2",dt_s="2",rejected_error="1",rejected_newton="0")
+        first = dict(check="1",dt_s="4",fraction=".03",limit=".02",retry="true")
+        final = dict(check="2",dt_s="2",fraction=".02",limit=".02",retry="false")
+        self.assertEqual(check(stats,[first,final]),(4.,1))
+        self.assertEqual(check(stats,[dict(first,fraction="0",retry="false"),final]),(4.,0))
+        self.assertEqual(check(stats,[final]),(None,None))
+        self.assertEqual(check(dict(stats,rejected_newton="1"),[first,final]),(None,None))
+        for bad in (dict(first,dt_s="2"),dict(first,check="2"),dict(first,retry="false")):
+            with self.assertRaises(ValueError):
+                check(stats,[bad,final])
+
     def test_stage_energy_quadrature(self):
         check = runpy.run_path(str(ROOT / "scripts/explorer/verify.py"))["check_stage_energy"]
         stats = dict(mode="be_fallback",dt_s="2",step="3")

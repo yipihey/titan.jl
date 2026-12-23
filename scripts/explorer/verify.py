@@ -7,6 +7,7 @@ No run data is uploaded. The URL is the explorer root, including any mount path.
 """
 import argparse
 import csv
+from collections import defaultdict
 from contextlib import nullcontext
 from fractions import Fraction
 import hashlib
@@ -25,6 +26,27 @@ from cloud_line_budget import integrate_powers
 from cloud_prefix import STAGES
 
 SOLVER = ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error")
+
+
+def midpoint_columns(stats, attempts):
+    """Only a complete series of TR checks identifies the first proposal."""
+    if (stats["mode"]!="trbdf2" or int(stats["rejected_newton"]) or
+            not int(stats["rejected_error"]) or len(attempts)!=1+int(stats["rejected_error"])):
+        return None,None
+    dt = [float(r["dt_s"]) for r in attempts]
+    if (dt[-1]!=float(stats["dt_s"]) or attempts[-1]["retry"]!="false"
+            or not all(0<t<math.inf for t in dt) or any(a<=b for a,b in zip(dt,dt[1:]))):
+        raise ValueError("Invalid TR durations")
+    retries = 0
+    for i,r in enumerate(attempts,1):
+        f,limit = float(r["fraction"]),float(r["limit"])
+        if (int(r["check"])!=i or not 0<=f<math.inf or not 0<limit<math.inf or
+                r["retry"]!=str(f>limit).lower()):
+            raise ValueError("Invalid midpoint rejection")
+        retries += f>limit
+    return dt[0],retries
+
+
 ENERGY = ("dE_tot", "flux_work", "src_net", "imbalance", "rel_imbalance",
           "h2_escaped_erg", "h2_held_erg")
 TOTALS = ("cumulative_imbalance_erg", "cumulative_abs_h2_erg", "imbalance_per_h2")
@@ -120,6 +142,13 @@ def check_index(root, meta, entry, tracer_path=None, ir_replay=None, depth_repla
         fields = line_fields(lines.fieldnames if lines else None)
         extra = [f"h2_{stage}_{k}" for stage in ("midpoint","endpoint") for k in fields] if lines else []
         columns = [] if initial_only else list(SOLVER + counters + ENERGY + TOTALS) + extra
+        checks = defaultdict(list)
+        midpoint = root/"radiation_midpoints.csv"
+        if not initial_only and midpoint.is_file():
+            columns.extend(("tr_first_dt_s","tr_midpoint_retries"))
+            with midpoint.open() as stream:
+                for part in csv.DictReader(line for line in stream if line.endswith("\n")):
+                    checks[int(part["step"])].append(part)
         records = csv.DictReader(continuum) if continuum else None
         if records:
             columns.extend("radiation_"+k for k in RADIATION)
@@ -170,6 +199,8 @@ def check_index(root, meta, entry, tracer_path=None, ir_replay=None, depth_repla
                         parts[stage] = part
                         expected.extend(number(part[k]) for k in fields)
                     check_stage_energy(stats, budget, parts)
+                if "tr_first_dt_s" in columns:
+                    expected.extend(midpoint_columns(stats,checks[step]))
                 if records:
                     r = record(records,step)
                     if float(r["dt_s"]) != float(stats["dt_s"]):
