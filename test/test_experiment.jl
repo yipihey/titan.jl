@@ -67,6 +67,7 @@ end
         @test_throws ErrorException Experiment.main([args;"--compensated-density"])
         @test_throws ErrorException Experiment.main([args;"--compensated-atomic-lines"])
         @test_throws "Logarithmic subdivision requires a fresh run" Experiment.main([args;"--bisect-log=3"])
+        @test_throws "Logarithmic subdivision requires a fresh run" Experiment.main([args;"--refine-log=2,4"])
     end
     args = ["run","unused","z19","12","-1","default","0.03","0","1e6","1","1","1e15"]
     # All four options must reach their own checks regardless of order.

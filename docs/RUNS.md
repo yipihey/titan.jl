@@ -463,6 +463,15 @@ at the join. Inspect the velocity and fluxes there. When using
 `--support-msun`, verify that each fit ends at the same physical
 radius. A new intermediate face can cross the requested mass first.
 
+For more than two children per parent use `--refine-log N PARTS`
+on a fresh run. Count the original logarithmic shells as
+`nz - core_cells - N*(PARTS-1)`. For example, `--nz 209 --core-cells 4
+--refine-log 35 4` quarters the same central sphere and 35 logarithmic
+shells. The core is uniform in radius and the next 140 shells are
+uniform in log radius. The outer 65 remain unchanged. This grid contains
+every face of both the 101- and 137-shell examples. The Julia keyword
+is `refine_log=(35,4)`. Use either this option or `--bisect-log`.
+
 For [controlled diffusion experiments](verification/continuum/gain/coupled/quarter/diffusion/README.md),
 --alpha-t sets the nonnegative coefficient for turbulent energy diffusion
 on a fresh run. The v2 default is 1. A restart retains the stored value.

@@ -200,6 +200,26 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse(out.exists())
 
+    def test_log_refinement(self):
+        out = self.root/"quarter"
+        base = ["titan","run","z19","--out",str(out),"--nz","209","--core-cells","4"]
+        for n,p in ((0,4),(35,1),(52,4)):
+            argv = base+["--refine-log",str(n),str(p)]
+            with patch.object(sys,"argv",argv),self.assertRaisesRegex(ValueError,"refine-log"):
+                cli.main()
+        self.assertFalse(out.exists())
+        argv = base+["--refine-log","35","4"]
+        with patch.object(sys,"argv",argv+["--bisect-log","35"]),patch.object(sys,"stderr",io.StringIO()), self.assertRaises(SystemExit):
+            cli.main()
+        def worker(script,*args):
+            self.assertIn("--refine-log=35,4",args)
+            (out/"status.toml").write_text('step=1\nstate="target"\n')
+        with (patch.object(sys,"argv",argv),patch.object(cli,"julia",worker),
+              patch.object(cli,"provenance",return_value=({"files":{},"git":"test","args":argv[1:]},b"")),
+              patch.object(sys,"stdout",io.StringIO())):
+            cli.main()
+        self.assertTrue((out/"status.toml").is_file())
+
     def test_red_density_is_a_red_inflow_choice(self):
         for problem,opts in (("z19",["--cloud-msun","20000"]),("abn02",[]),("eulerian",[])):
             argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--red-density",*opts]
