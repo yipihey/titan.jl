@@ -421,19 +421,24 @@ function main(args)
     exchange = "--compensated-exchange" in options
     atomic_lines = "--compensated-atomic-lines" in options
     density = "--compensated-density" in options
-    function count_option(prefix,default)
+    function option(prefix,default,parse_value)
         matches = filter(startswith(prefix),options)
         isempty(matches) && return (default,false)
-        return parse(Int,split(only(matches),'=';limit=2)[2]),true
+        return parse_value(chopprefix(only(matches),prefix)),true
     end
+    count_option(prefix,default) = option(prefix,default,s->parse(Int,s))
     ir_rings,has_rings = count_option("--ir-rings=",1)
     bisect_log,has_splits = count_option("--bisect-log=",0)
-    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits ||
+    refine_log,has_refine = option("--refine-log=",nothing,s->Tuple(parse.(Int,split(s,','))))
+    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits+has_refine ||
         error("Unknown or repeated experiment option")
     exchange |= atomic_lines
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
     has_splits && (action!="run" || bisect_log<1) &&
         error("Logarithmic subdivision requires a fresh run and a positive count")
+    refine_log !== nothing && (action!="run" || has_splits || length(refine_log)!=2 ||
+                               refine_log[1]<1 || refine_log[2]<2) &&
+        error("Logarithmic subdivision requires a fresh run, positive count and at least two parts")
     (exchange || density) && !(action=="branch" || (action=="run" && source in ("eulerian","z19") &&
         mode in ("default","eulerian"))) && error("Storage changes require a new fixed cloud or branch")
     has_rings && (action!="run" || ir_rings<1) && error("IR rings require a fresh run and a positive count")
@@ -487,7 +492,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,bisect_log,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,bisect_log,refine_log,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
             h2_tables=tables,h2_spectrum,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
