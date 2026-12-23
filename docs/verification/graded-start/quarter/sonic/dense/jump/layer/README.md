@@ -1,5 +1,8 @@
 # Finite-volume balance around Run 108's sonic crossing
 
+The [three-grid comparison](refinement/README.md) checks how the
+width and integrated artificial heating change under refinement.
+
 During step 689 the two cells sharing face 59 **lost** 4.985e27 g
 over 502.562 s. The inner face passed 2.007e28 g inward while the
 outer face supplied 1.509e28 g. This storage change accounts for

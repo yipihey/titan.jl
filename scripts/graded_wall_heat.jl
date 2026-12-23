@@ -1,4 +1,4 @@
-# Evaluate the pinned Run 108 spatial operator at saved endpoints.
+# Evaluate the pinned graded cloud spatial operator at saved endpoints.
 include("experiment.jl")
 include("replay_tables.jl")
 include("graded_kinetic.jl")
@@ -8,17 +8,17 @@ using Titan.Residuals: build_old_stage, _resid_ws, _group_exchange, idx_E
 using Titan.Gravity: add_gravity_work!
 using Printf: @sprintf
 
-function endpoint(st,cfg,bc,L,frame,sha)
+function endpoint(st,cfg,bc,L,frame,sha,shells=1:6)
     old = build_old_stage(st,cfg;ir_snapshot=true)
     s = _line_snapshot(st,old,cfg,bc,L,st.dt_next,1.,nothing)
     w = _resid_ws(Float64,st.nz,L.ng,L.ns,st.nnuc)
     w.uθ==st.u==w.ur && w.dθ==st.rho && w.dmn==old.dm && st.r[1]==st.u[1]==0 &&
         cfg.hydro.compatible_gravity_work && !cfg.hydro.hydrostatic && cfg.convection.enabled ||
-        error("Expected fixed Run 108 cloud")
+        error("Expected a fixed graded cloud")
     R = s[:residual]
     gravity = zeros(length(R))
     add_gravity_work!(gravity,L,w.rθ,w.mθ,w.uθ,w.dmθ,w.dmdt,bc.ext_halo)
-    map(1:6) do k
+    map(shells) do k
         frame["mom_advection"][k]==Float32(s[:momentum].advection[k]) &&
             frame["mom_pressure"][k]==Float32(s[:momentum].pressure[k]) ||
             error("Saved momentum mismatch")
@@ -51,11 +51,12 @@ function endpoint(st,cfg,bc,L,frame,sha)
     end
 end
 
-function audit(tables,root,out,lo,hi)
+function audit(tables,root,out,lo,hi,first_shell=1,last_shell=6)
     Threads.nthreads()==1 && Experiment.BLAS.get_num_threads()==1 || error("One CPU")
     replay_tables(tables,root)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
     1<=lo<=hi<=latest.step || error("Unpublished interval")
+    1<=first_shell<=last_shell<latest.nz || error("Expected interior shells")
     L = Experiment.check_layout(latest,cfg)
     dir = joinpath(root,"export")
     names,_,scalars,frames = Titan.ExplorerFrame._read_index(joinpath(dir,"frames.json"))
@@ -68,7 +69,7 @@ function audit(tables,root,out,lo,hi)
             sha = Experiment.digest(path)
             st,saved = load_checkpoint(path)
             f = only(f for f in frames if f.s[i]==step)
-            saved==cfg && st.step==step && f.s[t]==st.time && f.n==st.nz==209 &&
+            saved==cfg && st.step==step && f.s[t]==st.time && f.n==st.nz==latest.nz &&
                 latest.r==st.r && sha==Experiment.digest(path) || error("Different state")
             frame = Dict{String,Vector{Float32}}()
             for (j,key) in enumerate(names)
@@ -76,11 +77,14 @@ function audit(tables,root,out,lo,hi)
                 seek(io,f.off+(j-1)*f.n*sizeof(Float32))
                 frame[key] = read!(io,Vector{Float32}(undef,f.n))
             end
-            for row in endpoint(st,cfg,bc,L,frame,sha)
+            for row in endpoint(st,cfg,bc,L,frame,sha,first_shell:last_shell)
                 Experiment.append_row(joinpath(out,"rates.csv"),row)
             end
         end
     end
 end
 
-abspath(PROGRAM_FILE)==(@__FILE__) && audit(ARGS[1:3]...,parse.(Int,ARGS[4:5])...)
+if abspath(PROGRAM_FILE)==(@__FILE__)
+    length(ARGS) in (5,7) || error("Expected TABLES ROOT OUT FIRST LAST [INNER_SHELL OUTER_SHELL]")
+    audit(ARGS[1:3]...,parse.(Int,ARGS[4:end])...)
+end
