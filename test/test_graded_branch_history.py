@@ -13,6 +13,35 @@ def read(file):
 
 
 class BranchHistory(unittest.TestCase):
+    def test_continuation_inputs(self):
+        def manifest(path,first,last):
+            lines = (DATA/path).read_text().splitlines()
+            entries = [line.split("  ",1) for line in lines]
+            self.assertEqual([name for _,name in entries],
+                             ["Manifest.toml","config.toml","boundary.toml","provenance.json"]+
+                             [f"ck/ck_{i:09d}.h5" for i in range(first,last+1)])
+            for digest,_ in entries:
+                self.assertRegex(digest,r"^[a-f0-9]{64}$")
+            return {name:digest for digest,name in entries}
+        parent = manifest("parent/through717.sha256",0,717)
+        trial = manifest("trial/through693.sha256",681,693)
+        for name in ("Manifest.toml","boundary.toml"):
+            self.assertEqual(parent[name],trial[name])
+        self.assertNotEqual(parent["config.toml"],trial["config.toml"])
+        for row in read("history"):
+            name = f"ck/ck_{int(row['step']):09d}.h5"
+            self.assertEqual(row["parent_sha"],parent[name])
+            self.assertEqual(row["trial_sha"],trial[name])
+        measured = read("parent/allocations")
+        self.assertEqual([int(r["step"]) for r in measured],list(range(682,718)))
+        self.assertEqual({r["provenance"] for r in measured},{parent["provenance.json"]})
+        for row in read("parent/windows"):
+            steps = [r for r in measured if int(row["first"])<=int(r["step"])<=int(row["last"])]
+            self.assertEqual(int(row["steps"]),len(steps))
+            self.assertEqual(float(row["wall_s"]),fsum(float(r["wall_s"]) for r in steps))
+            self.assertEqual(float(row["bytes_per_step"]),
+                             sum(int(r["step_allocated_bytes"]) for r in steps)/len(steps))
+
     def test_clocks_and_transfer_work(self):
         history = read("history")
         self.assertEqual([int(r["step"]) for r in history],list(range(681,694)))

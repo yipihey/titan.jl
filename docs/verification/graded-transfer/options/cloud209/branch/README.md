@@ -73,3 +73,41 @@ The worker CSV files are preserved in trial. Parent rows are the
 matching steps from the original worker. The restart was run when the
 common prefix ended at 687. The comparison was extended to 693 as
 the parent advanced.
+
+## Resumed experiment and control archive
+
+Run 108 reached its six-hour wall budget at step 717. The
+[parent manifest](parent/through717.sha256) pins its initial state,
+717 accepted checkpoints and input files. The local prefix check
+validated the saved clocks, solver history, diagnostics, radiation
+budgets and line stages. Run 110 is the separate accelerated branch.
+The [trial manifest](trial/through693.sha256) pins the 13 checkpoints
+from 681 through 693 before resuming. Each list describes its own
+run directory. The hashes identify the retained HDF5 containers.
+Copies regenerated in a fresh calculation can have different timestamps.
+
+The [parent measurements](parent/allocations.csv) and
+[summary](parent/windows.csv) retain a timing reference for the
+independent continuation. Steps 694–717 advanced 16,054.83 physical
+seconds in 3,507.23 timed solver seconds with zero rejections.
+Allocation traffic averaged 765.68 MB per step. The worker high-water
+mark was 3.15 GB. Garbage collection used 0.050% of solver time.
+Exclude Run 107 step 1101 from timing because its worker yielded
+the CPU for the prefix verification.
+
+Verify the stored containers with the paths set to absolute locations.
+Use the original Julia runtime and thread settings above for resume.
+The resume command applies once to the trial stopped at 693.
+
+```sh
+data="$PWD/docs/verification/graded-transfer/options/cloud209/branch"
+(cd "$run108" && shasum -a 256 -c "$data/parent/through717.sha256")
+(cd "$trial" && shasum -a 256 -c "$data/trial/through693.sha256")
+python3 -B scripts/allocation_windows.py "$run108" "$data/parent/allocations.csv" 682-693 694-717 | cmp - "$data/parent/windows.csv"
+"$child/bin/titan" resume "$trial" --existing-cache --h2-tables "$tables" --every 1 --snap 1 --steps 1000 --until 3.15576e14 --wall 21600
+```
+
+The explorer identifies Run 110 by the verified Run 108 checkpoint
+at 681. Its allocation observer starts at 693. Earlier counters for
+the trial are unavailable. Use the observer's --append option on
+the same output after the worker publishes its running status.
