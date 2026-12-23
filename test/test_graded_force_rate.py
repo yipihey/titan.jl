@@ -8,11 +8,36 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from graded_force_rate import flux, response, transport_response
 from graded_pressure_projection import paired_pressure, bracket
+from graded_pressure_terms import differences
 
 DATA = Path(__file__).resolve().parents[1]/"docs/verification/graded-start/quarter/collapse"
 
 
 class ForceRate(unittest.TestCase):
+    def test_pressure_terms(self):
+        with (DATA/"pressure_terms.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows),96)
+        self.assertEqual(len({x["sha"] for x in rows}),12)
+        for x in rows:
+            gas = math.fsum(float(x[k]) for k in ("density","temperature","composition","field"))
+            self.assertAlmostEqual(gas,float(x["gas"]),places=12)
+            self.assertEqual(float(x["turbulent"]),0.)
+            self.assertEqual(x["gas"],x["total"])
+        with (DATA/"pressure_delta.csv").open() as stream:
+            saved = [{k:float(v) for k,v in x.items()} for x in csv.DictReader(stream)]
+        self.assertEqual(saved,list(differences(DATA)))
+        with (DATA/"projection.csv").open() as stream:
+            native = [x for x in csv.DictReader(stream) if x["nz"]=="209"]
+        for x,y in zip(saved,native,strict=True):
+            self.assertEqual((x["nH"],x["face"]),(float(y["nH"]),int(y["face"])))
+            self.assertLess(x["density"],0)
+            self.assertGreater(x["composition"],0)
+            self.assertGreater(x["temperature"],max(-x["density"],x["composition"]))
+            # Each native force is rounded once to Float32 before interpolation.
+            p,q = float(y["pressure"]),float(y["coarse_pressure"])
+            self.assertLessEqual(abs(x["total"]-(p-q)),2**-24*(p+q))
+
     def test_paired_pressure(self):
         # Compare the three-jump reconstruction to averaging actual pressures.
         r = [0.,0.5,1.,1.2,1.5]

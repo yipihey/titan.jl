@@ -212,6 +212,46 @@ All radii are in cm. The comparison uses Float32 force diagnostics,
 without recomputing an EOS from averaged primitive variables or
 altering the simulation.
 
+### Which pressure terms differ?
+
+The temperature contribution to the gas pressure gradient is larger
+on Run 108 at all 24 matched samples. The density contribution offsets
+much of it. The composition contribution reinforces it. The direct
+turbulent pressure drop is zero at the sampled faces. This does not
+exclude effects of convection on the earlier thermal evolution.
+
+| Central nH (cm⁻³) | Face | Density | Temperature | Composition | Total |
+|---:|---:|---:|---:|---:|---:|
+| 1e22 | 1 | −0.222 | +0.387 | +0.064 | +0.229 |
+| 1e22 | 8 | −0.919 | +1.884 | +0.316 | +1.281 |
+| 2e22 | 1 | −0.852 | +0.958 | +0.083 | +0.189 |
+| 2e22 | 8 | −3.267 | +4.365 | +0.344 | +1.441 |
+
+[Differences](pressure_delta.csv) are Run 108 minus Run 107 in cm/s².
+At each [endpoint](pressure_terms.csv) rebuild the original gas and
+turbulent pressures and verify that the total acceleration rounds
+to the saved Float32 value. For gas pressure replace outer-shell
+inputs with inner-shell inputs in four groups. These are density,
+temperature, all chemical and nuclear abundances, and the radiation
+field together with shell thickness and shielding columns. Evaluate
+all 16 combinations in that run's EOS. Both original pressures must
+match exactly. Average the incremental changes over all 24 possible
+orders and multiply by the native face area over dual mass. Add the
+turbulent pressure term separately. Interpolate in common central
+density before subtracting the two runs.
+
+The field term differs by less than 2.38e−8 cm/s². It measures only
+the direct effect on gas pressure. Radiation force and radiative heat
+transport are separate. The largest absolute closure error is below
+2.9e−14 cm/s². The split allocates interactions symmetrically. It
+cannot determine why the temperature gradients evolved differently.
+In particular the native stencils and dual masses differ.
+
+Use the original Julia projects c345dfc6 (srcJ) and 682e39d6 (srcQ)
+and the archived line and CIA tables (LIT). Exclude Run 107 step
+1153 from timing comparisons because the offline checks borrowed
+its CPU slot.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -248,6 +288,14 @@ python3 -B scripts/graded_infall_peak.py "$F" "$J" "$Q" > "$out.infall"
 cmp "$out.infall" docs/verification/graded-start/quarter/collapse/infall.csv
 python3 -B scripts/graded_pressure_projection.py "$J" "$Q" "$out.infall" > "$out.projection"
 cmp "$out.projection" docs/verification/graded-start/quarter/collapse/projection.csv
+mkdir "$out.terms"
+cp "$out.infall" "$out.terms/infall.csv"
+julia --project="$srcJ" --startup-file=no -t1 scripts/graded_pressure_terms.jl "$LIT" "$J" "$out.terms/J.csv"
+julia --project="$srcQ" --startup-file=no -t1 scripts/graded_pressure_terms.jl "$LIT" "$Q" "$out.terms/Q.csv"
+(cat "$out.terms/J.csv" && tail -n +2 "$out.terms/Q.csv") > "$out.terms/pressure_terms.csv"
+python3 -B scripts/graded_pressure_terms.py "$out.terms" > "$out.terms/pressure_delta.csv"
+cmp "$out.terms/pressure_terms.csv" docs/verification/graded-start/quarter/collapse/pressure_terms.csv
+cmp "$out.terms/pressure_delta.csv" docs/verification/graded-start/quarter/collapse/pressure_delta.csv
 python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```
