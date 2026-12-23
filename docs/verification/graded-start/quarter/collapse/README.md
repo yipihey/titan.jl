@@ -42,6 +42,58 @@ contrast is 0.01032 and 0.01092 K on the other grids. The two finer
 grids still differ by 55 cm/s in infall speed and 0.0235 in pressure
 ratio. These samples cannot exclude transients between crossings.
 
+## Fixed-face velocity and momentum
+
+[Force records](forces.csv) use both checkpoints at each crossing.
+For face velocity u and dual mass M (half the sum of adjacent shell
+masses), the saved net acceleration is d(Mu)/dt divided by M. The
+Eulerian velocity rate is therefore net − u(dM/dt)/M. Reconstruct
+dM/dt as half the difference of outward mass fluxes one face to either
+side. The independent reconstruction uses the graded density flux
+and harmonic velocity slope in 471c4992, c345dfc6 and 682e39d6.
+It reproduces the stored Float32 momentum advection at all 30 endpoints.
+Later solver revisions with a kinetic energy limiter require a separate
+check. These results apply to the pinned runs.
+
+At the 209-shell 10¹⁹ crossing, endpoint means in cm/s² give −0.013203
+for net and +0.009007 for the mass correction. Their sum is −0.004195.
+The actual face velocity change divided by elapsed time is −0.004194.
+Across all 15 brackets the endpoint mean rate differs from the measured
+secant by at most 0.081% and the mean mass rate by at most 0.119%.
+Endpoint averaging is a temporal quadrature check, distinct from the
+solver's TR-BDF2 stage integration.
+
+### Geometry tests at the shared radius R
+
+Assume uniform density, pressure P₀ − C r² averaged over shell volumes,
+and velocity proportional to −r. Define A as the discrete pressure
+acceleration divided by 2 C R / ρ. With radial bounds a and b around R,
+A = 3 R (⟨r²⟩outer − ⟨r²⟩inner)/(b³ − a³). Define B as the discrete
+momentum transport including the mass correction divided by −u²/R.
+For this linear inflow the harmonic slopes are exact. Using x=a/R and
+y=b/R, B = 3 [(1+x³)(1−x)+(1+y³)(y−1)] / [2(y³−x³)].
+Both expressions approach unity as both widths shrink at fixed R.
+
+| Grid | A | B | Measured transport / (−u²/R) at 10¹⁹ | Pressure / inward gravity / A at 10¹⁹ |
+|---:|---:|---:|---:|---:|
+| 101 | 1.04011 | 1.33692 | 1.33729 | 0.95773 |
+| 137 | 1.08194 | 1.00519 | 1.00553 | 0.82733 |
+| 209 | 1.05362 | 0.95306 | 0.95316 | 0.82728 |
+
+The measured transport ratio agrees with B to within 0.0475% across
+all crossings. The 137-shell grid happens to give a closer value to
+unity here. The pressure ratio divided by A agrees closely on the two
+finer grids at 10¹⁹. The actual pressure includes the turbulent term
+and need not follow a quadratic shell average. This test isolates a
+possible geometric explanation. No force has been rescaled in Titan.
+A momentum change must also preserve pressure work and kinetic energy
+accounting. A further test should vary the spacing transition around R.
+
+Columns matched_rate and matched_transport use the original matching
+weights. The unprefixed forces, mass, mdot, u, correction and
+velocity_rate are arithmetic endpoint means. du_dt and dm_dt are
+secants. All dimensional quantities use cgs units.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -68,5 +120,8 @@ Run from the repository root with Python 3.11+, h5dump and a fresh output path.
 ```sh
 python3 -B scripts/graded_core_convergence.py "$F" "$J" "$Q" "$out" 12 15 17 18 19
 cmp "$out" docs/verification/graded-start/quarter/collapse/core.csv
+python3 -B scripts/graded_force_rate.py "$F" "$J" "$Q" "$out" > "$forces"
+cmp "$forces" docs/verification/graded-start/quarter/collapse/forces.csv
+python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```

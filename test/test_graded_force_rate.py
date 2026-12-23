@@ -1,0 +1,49 @@
+"""Independent analytic checks for the central velocity diagnostic."""
+import csv
+import math
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+from graded_force_rate import flux, response, transport_response
+
+DATA = Path(__file__).resolve().parents[1]/"docs/verification/graded-start/quarter/collapse"
+
+
+class ForceRate(unittest.TestCase):
+    def test_reconstruction(self):
+        r = [0.,1.,1.3,1.6,2.]
+        rho = [10-(a+b)/2 for a,b in zip(r,r[1:])]
+        for u in (-1.,1.):
+            self.assertAlmostEqual(flux(r,[u]*5,rho,2),4*math.pi*r[2]**2*u*(10-r[2]))
+
+    def test_geometry(self):
+        for a,b in ((0.,1.3),(.5,1.14),(.75,1.067),(.99,1.01)):
+            expected = 1.5*((1+a**3)*(1-a)+(1+b**3)*(b-1))/(b**3-a**3)
+            r = ([0.,a] if a else [0.])+[1.,b,2.]
+            self.assertAlmostEqual(transport_response(r,r.index(1.)),expected)
+            # Integrate r² P(r) with Simpson panels and the quartic correction.
+            def average(x,y):
+                h = y-x
+                integral = h*(x**4+4*((x+y)/2)**4+y**4)/6-h**5/120
+                return 3*integral/(y**3-x**3)
+            self.assertAlmostEqual(response(a,1.,b),3*(average(1.,b)-average(a,1.))/(b**3-a**3))
+
+    def test_measured(self):
+        with (DATA/"forces.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        with (DATA/"core.csv").open() as stream:
+            core = list(csv.DictReader(stream))
+        for row,ref in zip(rows,core,strict=True):
+            for key in ("nz","log_nH","r_cm"):
+                self.assertEqual(row[key],ref[key])
+            r = {k:float(v) for k,v in row.items()}
+            self.assertAlmostEqual(r["velocity_rate"],r["net"]+r["correction"],places=15)
+            self.assertAlmostEqual(r["matched_rate"],float(ref["net"])-float(ref["advection"])
+                                   +r["matched_transport"],places=15)
+            # Rounded published maxima, specific to these 15 brackets.
+            self.assertLess(abs(r["velocity_rate"]/r["du_dt"]-1),0.00081)
+            self.assertLess(abs(r["mdot"]/r["dm_dt"]-1),0.00119)
+            self.assertLess(abs(r["matched_transport"]/r["homologous"]/r["transport_response"]-1),
+                            0.000475)
