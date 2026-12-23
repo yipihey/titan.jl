@@ -20,6 +20,12 @@ end
 # Move away from zero in optical depth. When x and d have the same
 # sign, the two terms in q(x) - exp(-x)*q(d) have that sign too.
 @inline function _attenuation_change(x,d,e,q,w)
+    # Once positive transmission has rounded to zero, both terms
+    # involving weights of the added depth vanish. Keep the original
+    # order of the remaining ratio and product, including signed zero.
+    if e isa Float64 && e == 0.0 && d isa Float64 && isfinite(d) && d > 0.0
+        return -e, -d/(x+d)*q
+    end
     _,qd,wd = _weights(d)
     difference = abs(x) < 1 ? x*(q-w) : q-e
     -e*(d*qd), -d/(x+d)*(difference+e*d*wd)

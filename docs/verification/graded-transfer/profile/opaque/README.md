@@ -1,5 +1,8 @@
 # H₂ transfer through opaque profiles
 
+The [excess attenuation test](attenuation/README.md) measures a further
+shortcut when the reference transmission already rounded to zero.
+
 At positive optical depth t ≥ 746, exp(−t) rounds to zero in Float64.
 The cutoff is the ceiling of 1075 ln 2, beyond which the result lies
 below half the smallest positive subnormal. At these depths expm1(−t)

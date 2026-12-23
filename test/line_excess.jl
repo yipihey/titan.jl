@@ -35,6 +35,15 @@ end
     end
 end
 
+@testset "Opaque excess attenuation preserves both differences" begin
+    for x in (745.,746.,1e7,floatmax()), d in (nextfloat(0.),1e-20,0.1,1.,746.,floatmax())
+        e,q,w = H2Lines._weights(x)
+        _,qd,wd = H2Lines._weights(d)
+        reference = (-e*(d*qd),-d/(x+d)*(q-e+e*d*wd))
+        @test H2Lines._attenuation_change(x,d,e,q,w) === reference
+    end
+end
+
 @testset "Tiny signed H₂ depths retain the original arithmetic" begin
     h = H2Lines._UNIT_ROUNDING
     depths = [s*v for s in (-1.,1.) for v in
