@@ -47,6 +47,7 @@ function line_trial(tables,initial,ref,cfg,bc,out,label)
            max_xH2=maximum(abs,st.x_chem[I_H2,:].-ref.x_chem[I_H2,:]),
            max_pop=maximum(abs,st.h2_pops.-ref.h2_pops))
     Experiment.append_row(joinpath(out,"states.csv"),row)
+    return (;st,stage,transfers=lines.transfers)
 end
 
 function line_options(lit,root,out,steps...)
