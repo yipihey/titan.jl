@@ -91,6 +91,9 @@ the coarse grid.
 
 ## Does the sonic marker trace a resolved accretion shock?
 
+The [compression and shear test](compression/README.md) follows the
+velocity gradients independently of sound speed and composition.
+
 The [moving-frame measurements](frame.csv) test the two common
 sonic crossings above. The marker moves outward at a mean 7.20 km/s
 on the coarse grid and 6.76 km/s on the finer grid. Evaluate the gas
