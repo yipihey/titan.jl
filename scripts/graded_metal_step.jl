@@ -2,7 +2,7 @@
 module Predictor
 include("graded_metal_predictor.jl")
 end
-include("graded_line_options.jl")
+include("graded_line_interval.jl")
 using Titan.H2Lines: H2ALIWorkspace, SpectralContinuum
 using Titan.H2Levels: H2Tables
 import Titan.H2Lines: material_field!

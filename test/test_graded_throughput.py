@@ -57,19 +57,51 @@ class Throughput(unittest.TestCase):
         self.assertLess(fsum(float(s["step_gc_s"]) for s in samples)/float(row["wall"]),0.001)
 
     def test_interval(self):
+        self.check_interval("late","control")
+
+    def check_interval(self,folder,baseline):
         def stamp(r):
             return float(r["time"]),float(r["time_lo"])
-        inputs = rows_of("late/inputs.csv")
-        steps = rows_of("late/steps.csv")
+        inputs = rows_of(folder+"/inputs.csv")
+        steps = rows_of(folder+"/steps.csv")
         control,trial,restart = ([s for s in steps if s["label"]==label]
-                                 for label in ("control","both","restart"))
-        self.assertEqual(list(map(stamp,control[:-1])),list(map(stamp,inputs[1:-1])))
+                                 for label in (baseline,"both","restart"))
+        self.assertEqual(steps,control+trial+restart)
+        if baseline=="control":
+            self.assertEqual(list(map(stamp,control[:-1])),list(map(stamp,inputs[1:-1])))
         self.assertEqual(stamp(control[-1]),stamp(trial[-1]))
         self.assertEqual(list(map(stamp,restart)),list(map(stamp,trial[-2:])))
+        for a,b in zip(restart,trial[-2:],strict=True):
+            for key in ("dt_used","err_est","closure","imbalance","held_erg","escaped_erg"):
+                self.assertEqual(a[key],b[key])
         for group in (control,trial,restart):
             previous = stamp(trial[-3] if group is restart else inputs[0])
             for s in group:
                 self.assertTrue(valid_advance(previous,stamp(s),float(s["dt_used"])))
                 self.assertTrue(0<=float(s["closure"])<=1e-6)
                 previous = stamp(s)
-        self.assertEqual(len(rows_of("late/profiles.csv")),101)
+        self.assertEqual(len(rows_of(folder+"/profiles.csv")),101)
+
+    def test_combined_prediction(self):
+        self.check_interval("hybrid","cpu")
+        self.assertEqual(rows_of("late/inputs.csv"),rows_of("hybrid/inputs.csv"))
+        steps = rows_of("hybrid/steps.csv")
+        for work,s in zip(rows_of("hybrid/backend.csv"),steps,strict=True):
+            for key in ("step","label"):
+                self.assertEqual(work[key],s[key])
+            gpu = s["label"]!="cpu"
+            self.assertEqual(work["gpu"],str(gpu).lower())
+            self.assertEqual(float(work["predictor_s"])>0,gpu)
+            self.assertGreaterEqual(int(work["cpu_passes"]),int(s["transfers"]))
+        original = [s for s in rows_of("late/steps.csv") if s["label"]=="both"]
+        cpu = [s for s in steps if s["label"]=="cpu"]
+        for a,b in zip(original,cpu,strict=True):
+            for key in a.keys()-{"label","wall","compile"}:
+                self.assertEqual(a[key],b[key])
+        for label,n in (("cpu",24),("both",32)):
+            warm = [r for r in rows_of("hybrid/backend.csv") if r["label"]==label][1:]
+            self.assertEqual(sum(int(r["cpu_passes"]) for r in warm),n)
+            self.assertTrue(all(r["fallbacks"]=="0" for r in warm))
+        for r in rows_of("hybrid/profiles.csv"):
+            self.assertLess(abs(float(r["T"])-float(r["T1"])),2.19e-10)
+            self.assertLess(abs(float(r["x"])-float(r["x1"])),9.44e-15)

@@ -94,3 +94,46 @@ The 24.0% warm saving comes from one ordered pair on a shared laptop.
 It measures the two CPU options together. It cannot be added to the
 Metal result because both can reduce the same population iteration
 work. This short experiment does not establish long-term accuracy.
+
+## Does Metal still help with the improved CPU iteration?
+
+Repeat the same [interval](hybrid/inputs.csv) with both CPU options
+enabled throughout. The [CPU records](hybrid/steps.csv) match the
+previous trial on every numerical field and work count. The second
+path (`both`) also uses the [Metal predictor](../../cloud209/metal/predictor/README.md)
+on each transfer, with Float64 CPU correction and final diagnostics.
+
+| Steps 1260–1263 | Optimized CPU | CPU plus Metal |
+|---|---:|---:|
+| Wall seconds | 57.334 | 57.880 |
+| Julia allocations (GB) | 1.276 | 1.258 |
+| Transfer calls | 16 | 16 |
+| CPU population passes | 24 | 32 |
+| GPU prediction seconds | 0 | 1.957 |
+
+The [pass counts](hybrid/backend.csv) exclude final diagnostic sweeps.
+Each warm step required six CPU passes alone and eight with Metal.
+No fallback occurred. Local population estimates can already be close
+to convergence. The aggregate counts cannot identify which estimates
+were displaced. A useful follow-up would separate transfers by whether
+they received a local estimate. This one ordered pair shows no speed
+benefit from predicting every transfer. It does not resolve a 1% timing
+difference. The excluded CPU and hybrid first steps took 183.96 and
+19.18 s including 167.66 and 2.36 s of compilation in the same process.
+
+Across five steps, the largest relative timestep difference was
+7.58e−12. The integrated escaped H₂ energies differed by 1.91e−14
+relative. Signed energy imbalances were +9.796e34 and +9.793e34 erg.
+The [endpoint profiles](hybrid/profiles.csv) differed by at most
+2.19e−10 K and 9.44e−15 in H₂ abundance. The hybrid restart matched
+both states exactly with the same backend. Cross-backend restart
+equivalence remains unverified. Exclude Run 107 step 1002 from timing
+studies because it yielded its CPU slot.
+
+Use the same Run 109 solver as above and the separate GPU environment.
+
+```sh
+export JULIA_LOAD_PATH="@:$gpu:@stdlib"
+julia --project="$solver" --startup-file=no --compiled-modules=yes -t1 scripts/graded_metal_adaptive.jl "$tables" "$run109" "$new_dir" 1258 5
+python3 -B -m unittest discover -s test -p 'test_graded_throughput.py'
+```

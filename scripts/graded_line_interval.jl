@@ -18,7 +18,7 @@ function passage_sample(st,cfg,out,label,n)
     end
 end
 
-function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0)
+function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0,observe=nothing)
     st,stage = copy(start),copy(start)
     L = Experiment.check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
@@ -47,6 +47,7 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0
                gmres=nk.gmres_total-gm,transfers=lines.transfers-nt,reuses=lines.reuses-nr,
                closure,ledger.imbalance,r.h2.held_erg,r.h2.escaped_erg,wall=tm.time,compile=tm.compile_time)
         Experiment.append_row(joinpath(out,"steps.csv"),row)
+        isnothing(observe) || observe(row,tm.bytes)
         split>0 && passage_sample(st,cfg,out,label,split)
         println(row)
         flush(stdout)
@@ -83,7 +84,8 @@ function curvature_interval(tables,cfg,bc,start,target,out,refs,control;split=0)
     end
 end
 
-function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4")
+function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";backend=nothing)
+    isnothing(backend) || mode=="adaptive" || error("Backend comparison requires adaptive steps")
     mode in ("adaptive","fixed","curvature","passage") || error("Unknown interval mode")
     first = parse(Int,first_step)
     n = parse(Int,count)
@@ -129,19 +131,25 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4")
         hashes==Experiment.digest.(paths) || error("Changed inputs")
         return
     end
-    control = evolve_interval(tables,cfg,bc,refs[first],target,out,"control",refs)
+    trial = mode=="adaptive" ? line_config(cfg,true,true) : nothing
+    if isnothing(backend)
+        control = evolve_interval(tables,cfg,bc,refs[first],target,out,"control",refs)
+    else
+        control = evolve_interval(tables,trial,bc,refs[first],target,out,"cpu",refs;
+                                  observe=backend(false,out))
+    end
     control.step==last(steps) || error("Control missed the archived prefix")
     if mode=="curvature"
         curvature_interval(tables,cfg,bc,refs[first],target,out,refs,control)
         hashes==Experiment.digest.(paths) || error("Changed inputs")
         return
     end
-    trial = line_config(cfg,true,true)
-    both = evolve_interval(tables,trial,bc,refs[first],target,out,"both",refs)
+    observe = isnothing(backend) ? nothing : backend(true,out)
+    both = evolve_interval(tables,trial,bc,refs[first],target,out,"both",refs;observe)
     start,c = load_checkpoint(joinpath(out,"step-$(both.step-2).h5"))
     start.step>first || error("Not enough accepted steps for restart comparison")
     c==trial && start.time<target || error("Invalid restart")
-    replay = evolve_interval(tables,trial,bc,start,target,out,"restart",refs)
+    replay = evolve_interval(tables,trial,bc,start,target,out,"restart",refs;observe)
     isequal(replay,both) && hashes==Experiment.digest.(paths) || error("Changed state")
     control.r==both.r || error("Different grids")
     for k in 1:control.nz
