@@ -210,6 +210,10 @@ central cell. The full-grid line power difference is below 0.011%
 in both comparisons. Rates in both profile files are molecules/s
 per common shell, with negative values indicating net destruction.
 
+The [dissociation budgets](dissociation/README.md) separate mass
+and rate effects through 10²⁰ cm⁻³. They also test timestep refinement
+on each mesh at the 10¹⁹ crossing.
+
 ### Sensitivity to interpolation
 
 The [density fits](interpolation.csv) repeat the common-sphere

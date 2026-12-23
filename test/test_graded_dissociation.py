@@ -1,0 +1,58 @@
+import csv
+from math import fsum, ulp
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"scripts"))
+from graded_dissociation import common_budget
+from graded_ledger import read
+
+DATA = ROOT/"docs/verification/graded-start/dissociation"
+
+
+class Dissociation(unittest.TestCase):
+    def test_crossings(self):
+        with (DATA.parent/"net19-matched.csv").open() as f:
+            saved = list(csv.DictReader(f))
+        for n,peak,norm in ((19,24,0.14701400910955584),(20,20,0.25581130260510254)):
+            rows = read(DATA/f"profile{n}.csv")
+            self.assertEqual([r["shell"] for r in rows],list(range(1,102)))
+            for r,prior in zip(rows,saved,strict=True):
+                self.assertEqual(float(prior["r_cm"]),r["r_cm"])
+                if n==19:
+                    self.assertEqual((float(prior["base"]),float(prior["fine"])),(r["R0"],r["R1"]))
+                self.assertAlmostEqual(r["R1"]-r["R0"],r["mass_term"]+r["specific_term"],
+                                       delta=6*ulp(abs(r["R1"])+abs(r["R0"])))
+            for grid in ("R0","R1"):
+                self.assertEqual(min(rows,key=lambda r:r[grid])["shell"],peak)
+            self.assertAlmostEqual(fsum(abs(r["R1"]-r["R0"]) for r in rows)/
+                                   fsum(abs(r["R0"]) for r in rows),norm,places=14)
+
+    def test_stage_budgets(self):
+        saved = read(DATA/"budget.csv")
+        for label,nz in (("coarse",101),("fine",137)):
+            rows = list(common_budget(DATA/label,nz))
+            self.assertEqual(rows,[r for r in saved if r["nz"]==nz])
+            rates = []
+            for n in (1,2,4):
+                group = [r for r in rows if r["bins"]==n]
+                self.assertEqual([r["shell"] for r in group],list(range(17,31)))
+                for r in group:
+                    self.assertEqual(r["mixing_x"],0.)
+                    expected = fsum(r[k] for k in ("chemistry_x","advection_x","mixing_x","closure_x"))
+                    self.assertAlmostEqual(expected,r["delta_x"],delta=5e-16)
+                rates.append(fsum(r["chemistry_x"]*r["m1"]/r["dt"] for r in group))
+                if n>1:
+                    err = max(abs(x["x1"]-y["x1"]) for x,y in zip(group,previous,strict=True))
+                    if n==4:
+                        self.assertLess(err,first_err/3)
+                    else:
+                        first_err = err
+                previous = group
+            self.assertLess((max(rates)-min(rates))/abs(rates[0]),2e-4)
+
+
+if __name__=="__main__":
+    unittest.main()
