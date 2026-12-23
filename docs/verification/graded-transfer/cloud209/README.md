@@ -1,5 +1,26 @@
 # Run 108 H₂ quadrature and transfer cost
 
+## Run provenance and restart
+
+The [checkpoint manifest](through528.sha256) pins the input and all
+529 checkpoint files through the wall stop at step 528. The solver
+682e39d6 resumed with the same configuration and accepted its stored
+48,816.41482072522 s proposal at step 529 without a rejection.
+The first post-restart measurement includes process warmup and an
+additional transfer. Exclude it from steady-state speed estimates.
+The external memory log and phone replay retained every sample from
+399 through 529. The saved history prefix was checked again after
+resumption. This verifies continuity of the stored record. It does
+not test equality against an uninterrupted calculation past 528.
+
+```sh
+python3 -B scripts/cloud_prefix.py "$run108" 528 "$fresh_record" --extend
+cmp "$fresh_record/prefix.sha256" docs/verification/graded-transfer/cloud209/through528.sha256
+python3 -B scripts/cloud_prefix.py "$run108" 528 "$fresh_record"
+```
+
+## Frozen snapshots
+
 These are stationary transfer replays at fixed gas state on the original
 209 shells. They do not advance the coupled calculation. Run 108 continues
 with one angular annulus per shell and two samples per narrowest thermal

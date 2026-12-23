@@ -25,10 +25,11 @@ in restart.csv. Cold and warm replay both match. Exclude step 1281
 from throughput estimates because the worker was suspended for profiling.
 
 ```sh
-python3 -B scripts/cloud_prefix.py "$run109" 1183 "$record" --parent "$run106" --solver-pair docs/verification/graded-transfer/profile/throughput/pair.json
+python3 -B scripts/cloud_prefix.py "$run109" 1183 "$record" --parent "$run106" --solver-pair docs/verification/graded-transfer/profile/throughput/pair.json --extend
 ```
 
-The pair binds the two original provenance files and names the only
+Use a fresh record directory. Repeat without `--extend` to verify the
+existing record. The pair binds the two original provenance files and names the only
 permitted source changes. This check verifies the archived files, inputs
 and shared checkpoint. It does not imply that subsequent states equal a
 separate continuation with A. The default check requires identical solvers.
