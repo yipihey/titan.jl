@@ -195,6 +195,36 @@ end
 # so that exact equilibrium gives zero and small E-E_bg is retained.
 @inline _outer_flux_over_c(g, E, E_bg) = g*(E-E_bg) + (g-0.5)*(0.5*E_bg)
 
+# A half-shell lump at each end carries excess specific kinetic energy
+# (u_right-u_left)^2/8 relative to motion at the mean speed. Advect this
+# excess from the donor shell. Both the limiter and gas energy equation
+# must use precisely the same divergence, including the boundary convention.
+@inline function _kinetic_flux(dmdt,u,j)
+    @inbounds begin
+        flux = dmdt[j]
+        donor = value(flux) >= 0.0 ? j-1 : j
+        return flux * 0.125 * (u[donor+1]-u[donor])^2
+    end
+end
+
+@inline function _kinetic_divergence(dmdt,u,k,nz)
+    lo = k > 1  ? _kinetic_flux(dmdt,u,k)   : zero(eltype(u))
+    hi = k < nz ? _kinetic_flux(dmdt,u,k+1) : zero(eltype(u))
+    return hi-lo
+end
+
+@inline function _momentum_fraction(sL,sR,phi_max)
+    phi0 = if value(sL) * value(sR) > 0.0
+        q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
+        q2 = q*q
+        opq2 = 1.0 + q2
+        (2.0*q2)/(opq2*opq2)
+    else
+        zero(sL)
+    end
+    return 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
+end
+
 """
 Evaluate the full implicit residual `R` (length `neqn * (nz + 1)`) at `state ⊕ δ` for
 a θ-step of duration `dt` from `old::OldStageData`.
@@ -635,9 +665,7 @@ end
     @inbounds for k in 1:nz
         dm_z[k] = 0.5 * (dmdt[k] + dmdt[k + 1])
         du_k = uθ[k + 1] - uθ[k]
-        ks_lo_k = (k > 1)  ? (let up = value(dmdt[k])     >= 0.0 ? k - 1 : k;     dmdt[k]     * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
-        ks_hi_k = (k < nz) ? (let up = value(dmdt[k + 1]) >= 0.0 ? k     : k + 1; dmdt[k + 1] * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
-        dks_k   = ks_hi_k - ks_lo_k
+        dks_k = _kinetic_divergence(dmdt,uθ,k,nz)
         abs_dmz = value(dm_z[k]) >= 0.0 ? dm_z[k] : -dm_z[k]
         Dk_adv  = abs_dmz * (du_k * du_k)
         dks_pos = 0.5 * (dks_k + sqrt(dks_k * dks_k + 1.0e-200))
@@ -647,14 +675,7 @@ end
             if k > 1
                 sL = (uθ[k] - uθ[k - 1]) / (rθ[k] - rθ[k - 1])
                 sR = du_k / (rθ[k + 1] - rθ[k])
-                phi0 = if value(sL) * value(sR) > 0.0
-                    q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
-                    q2 = q * q; opq2 = 1.0 + q2
-                    (2.0 * q2) / (opq2 * opq2)
-                else
-                    zero(T)
-                end
-                phi = 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
+                phi = _momentum_fraction(sL,sR,phi_max)
                 u_z[k] = uθ[k] + phi * du_k
             else
                 u_z[k] = uθ[k]
@@ -663,14 +684,7 @@ end
             if k < nz
                 sL = du_k / (rθ[k + 1] - rθ[k])
                 sR = (uθ[k + 2] - uθ[k + 1]) / (rθ[k + 2] - rθ[k + 1])
-                phi0 = if value(sL) * value(sR) > 0.0
-                    q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
-                    q2 = q * q; opq2 = 1.0 + q2
-                    (2.0 * q2) / (opq2 * opq2)
-                else
-                    zero(T)
-                end
-                phi = 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
+                phi = _momentum_fraction(sL,sR,phi_max)
                 u_z[k] = uθ[k + 1] - phi * du_k
             else
                 u_z[k] = uθ[k + 1]
@@ -1157,9 +1171,7 @@ end
         e_kin_adv = if cfg.hydro.hydrostatic || cfg.mesh.mode == :lagrangian
             zero(T)
         else
-            ks_lo = (k > 1)  ? (let up = value(dmdt[k])     >= 0.0 ? k - 1 : k;     dmdt[k]     * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
-            ks_hi = (k < nz) ? (let up = value(dmdt[k + 1]) >= 0.0 ? k     : k + 1; dmdt[k + 1] * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
-            -dm_z[k] * (uθ[k + 1] - uθ[k]) * (0.5 * (uθ[k] + uθ[k + 1]) - u_z[k]) + (ks_hi - ks_lo)
+            -dm_z[k] * (uθ[k + 1] - uθ[k]) * (0.5 * (uθ[k] + uθ[k + 1]) - u_z[k]) + _kinetic_divergence(dmdt,uθ,k,nz)
         end
 
         # In optically thick LTE zones (`sc.rad_therm[k] == true`), row `L.it` represents total

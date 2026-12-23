@@ -54,10 +54,46 @@ Matching widths improves the join without moving a large error into
 its immediate neighbors. The first face needs a separate consistency
 study of the momentum operator, associated energy flux and kinetic
 energy accounting. The bounds apply to the original harmonic slope
-with half-shell mass lumping. Test the newer limited formulation
-independently before transferring these results.
+with half-shell mass lumping.
+
+## Direct residual test with the new kinetic energy limiter
+
+`test/test_central_transport.jl` runs the Julia residual with uniform
+ideal gas at 1000 K and 1 g/cm³, zero gravity and viscosity, and closed
+walls. Face velocity is ±0.01 r per second except at the outer wall.
+The core extends to 10⁹ cm and five log shells use the first Run 108
+radius ratio. The outer turn to zero is outside the reported stencils.
+These manufactured states are separate from the checkpoint measurements.
+
+| Direction | Core cells | B at first face | B just inside join | B at join | B just outside |
+|---|---:|---:|---:|---:|---:|
+| In | 4 | 1.87500 | 1.22518 | 0.87005 | 1.00696 |
+| Out | 4 | 1.40625 | 1.04464 | 1.08994 | 0.96397 |
+| In | 15 | 1.87500 | 1.00594 | 1.00521 | 1.00696 |
+| Out | 15 | 1.40625 | 1.00212 | 1.00162 | 0.98533 |
+
+For inflow the new limiter increases the magnitude of the four-cell
+join error from 4.69% to 13.00%. Matching widths still helps there.
+The first-face bias persists. The test records the existing behavior
+so that a deliberate change will require independent verification.
+
+The gas residual at twice the velocity minus twice the original
+residual plus the stationary residual isolates six times the cubic
+kinetic term in this flow. The sum equals the discrete kinetic energy
+rate Σ(u d(Mu)/dt − u² dM/dt / 2) within 64 machine epsilons times
+the sum of absolute face contributions. The sign is negative for
+these closed profiles. The gas gains the lost kinetic energy.
+
+In particular, the innermost shell receives approximately |F|u²/8
+in both directions, where F is the mass flow rate at its outer face.
+For fixed uniform density and velocity gradient this scales as radius
+to the fifth power, or radius squared per gram. A closed global
+energy ledger therefore does not rule out local numerical heating.
+This is an instantaneous discrete test. It does not measure accumulated
+heating in the evolving cloud.
 
 ```sh
 python3 -B scripts/graded_spacing.py "$Q" docs/verification/graded-start/quarter/collapse/core.csv "$newdir"
 python3 -B -m unittest discover -s test -p test_graded_spacing.py
+julia -t1 --startup-file=no --project=. test/test_central_transport.jl
 ```

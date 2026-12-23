@@ -30,7 +30,8 @@ proposal without rejection. Subtraction of the two-part clocks gave
 the accepted duration exactly. The full prefix check passed again
 after step 977. This verifies stored history continuity only.
 Exclude step 964 (worker suspension) and 977 (restart warmup) from
-steady performance measurements.
+steady performance measurements. Steps 980 and 981 also include
+worker suspensions during the isolated momentum tests.
 
 ```sh
 python3 -B scripts/cloud_prefix.py "$J" 976 "$fresh" --extend
