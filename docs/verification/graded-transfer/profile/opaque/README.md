@@ -1,5 +1,8 @@
 # H₂ transfer through opaque profiles
 
+A [per-bin rounding trial](rounded/README.md) found a small dense
+improvement and an early regression. It remains an offline patch.
+
 The [excess attenuation test](attenuation/README.md) measures a further
 shortcut when the reference transmission already rounded to zero.
 

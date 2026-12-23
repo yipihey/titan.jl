@@ -20,7 +20,10 @@ class Windows(unittest.TestCase):
         rows = read("live.csv")+read("dense.csv")
         self.assertEqual(len({r["provenance"] for r in rows}),1)
         expected = read("windows.csv")
-        self.assertEqual(len(expected),3)
+        self.assertEqual(len(expected),4)
+        dense = [r for r in rows if int(r["step"])>=565]
+        self.assertTrue(all(r["h2_transfers"]=="5" and
+                            r["rejected_error"]==r["rejected_newton"]=="0" for r in dense))
         for row in expected:
             window = summarize(rows,int(row["first"]),int(row["last"]))
             self.assertEqual({k:str(v) for k,v in window.items()},row)
