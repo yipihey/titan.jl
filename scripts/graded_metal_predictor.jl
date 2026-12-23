@@ -5,15 +5,16 @@ import Titan.H2Lines: _formal!
 
 # One ray and transition per worker. Only this worker uses its intensity
 # history. Both legs contribute to the same annular volume fraction.
-@kernel function moments!(B,J,I,weights,profile,path,alpha,eta,chi,emission,bg,nz,nb)
+@kernel function moments!(B,J,I,weights,profile,path,alpha,eta,chi,emission,bg,nz,nb,offset)
     l,i = @index(Global,NTuple)
+    first_shell = offset+i
     @inbounds begin
         for b in 1:nb
             I[l,i,b] = bg[l]
         end
         for leg in 1:2
-            k = leg==1 ? nz : i
-            for _ in i:nz
+            k = leg==1 ? nz : first_shell
+            for _ in first_shell:nz
                 ds = path[k,i]
                 c = chi[l,k]*ds
                 S = emission[l,k]*ds
@@ -38,20 +39,36 @@ import Titan.H2Lines: _formal!
     end
 end
 
-function workspace(nt,nz,nb)
-    profile = Array{Float64}(undef,nb,nz,nz,2)
-    path = Matrix{Float64}(undef,nz,nz)
+function workspace(nt,nz,nb,nr=min(nz,32))
+    1<=nr<=nz || throw(ArgumentError("Invalid number of rays per batch"))
+    profile = Array{Float64}(undef,nb,nz,nr,2)
+    path = Matrix{Float64}(undef,nz,nr)
     host = (;profile=similar(profile,Float32),path=similar(path,Float32),
             alpha=Matrix{Float32}(undef,nt,nz),eta=Matrix{Float32}(undef,nt,nz),
             chi=Matrix{Float32}(undef,nt,nz),emission=Matrix{Float32}(undef,nt,nz),
             bg=Vector{Float32}(undef,nt),weights=Vector{Float32}(undef,nb))
     device = map(x->MtlArray{Float32}(undef,size(x)...),host)
     # Each inward leg writes every entry that the return leg reads.
-    B = MtlArray{Float32}(undef,nt,nz,nz)
+    B = MtlArray{Float32}(undef,nt,nr,nz)
     J = similar(B)
-    I = MtlArray{Float32}(undef,nt,nz,nb)
-    beta = Array{Float32}(undef,nt,nz,nz)
+    I = MtlArray{Float32}(undef,nt,nr,nb)
+    beta = Array{Float32}(undef,nt,nr,nz)
     (;B,J,I,beta,je=similar(beta),host,device,profile,path)
+end
+
+# Use the same normalization across all batches. A sampled Gaussian
+# on a sorted grid peaks at one of the two bins bracketing its center.
+function profile_peak(grid,rays)
+    peak = 0.0
+    for ray in rays, k in ray.first:length(grid.widths), leg in 1:2
+        center = (leg==1 ? -1 : 1)*ray.shift[k]
+        b = searchsortedfirst(grid.v,center)
+        for j in max(1,b-1):min(length(grid.v),b)
+            peak = max(peak,ray_profile(grid,ray,k,leg,j))
+        end
+    end
+    peak>0 || error("Empty line profiles")
+    peak
 end
 
 # Single-process diagnostic. Reuse only storage and rewrite every input.
@@ -60,31 +77,40 @@ function predict!(buf,ws,coeff,rays,grid,spectrum,volume)
     nz,nt,nb = ws.nz,ws.ntrans,length(grid.v)
     length(rays)==nz && all(i->rays[i].first==i,1:nz) || error("Expected one ray per shell")
     (;B,J,I,beta,je,host,device,profile,path) = buf
-    ray_geometry!(profile,path,grid,rays)
-    L,P = maximum(path),maximum(profile)
+    L,P = maximum(ray->maximum(ray.path),rays),profile_peak(grid,rays)
     source = intensity_units((;eta=coeff.η,emission=spectrum.jν,bg=coeff.bg),L,P)
-    host.profile .= profile./P
-    host.path .= path./L
     host.alpha .= coeff.α.*(L*P)
     host.eta .= coeff.η.*(L*P)./source
     host.chi .= spectrum.χ.*L
     host.emission .= spectrum.jν.*L./source
     host.bg .= coeff.bg./source
     host.weights .= grid.weights.*P
-    foreach(copyto!,values(device),values(host))
+    for key in (:alpha,:eta,:chi,:emission,:bg,:weights)
+        copyto!(device[key],host[key])
+    end
     backend = get_backend(B)
-    moments!(backend,(32,4))(B,J,I,device.weights,device.profile,device.path,
-        device.alpha,device.eta,device.chi,device.emission,device.bg,nz,nb;ndrange=(nt,nz))
-    KernelAbstractions.synchronize(backend)
-    copyto!(beta,B)
-    copyto!(je,J)
     fill!(ws.β_eff,0)
     fill!(ws.J_eff,0)
-    for k in 1:nz, i in 1:k
-        frac = rays[i].area*path[k,i]/volume[k]
-        for l in 1:nt
-            ws.β_eff[l,k] += frac*beta[l,i,k]
-            ws.J_eff[l,k] += frac*je[l,i,k]*source[l]
+    nr = size(I,2)
+    for offset in 0:nr:nz-1
+        count = min(nr,nz-offset)
+        batch = view(rays,offset+1:offset+count)
+        ray_geometry!(profile,path,grid,batch)
+        host.profile .= profile./P
+        host.path .= path./L
+        copyto!(device.profile,host.profile)
+        copyto!(device.path,host.path)
+        moments!(backend,(32,4))(B,J,I,device.weights,device.profile,device.path,
+            device.alpha,device.eta,device.chi,device.emission,device.bg,nz,nb,offset;ndrange=(nt,count))
+        KernelAbstractions.synchronize(backend)
+        copyto!(beta,B)
+        copyto!(je,J)
+        for k in offset+1:nz, i in 1:min(count,k-offset)
+            frac = batch[i].area*path[k,i]/volume[k]
+            for l in 1:nt
+                ws.β_eff[l,k] += frac*beta[l,i,k]
+                ws.J_eff[l,k] += frac*je[l,i,k]*source[l]
+            end
         end
     end
     all(isfinite,ws.β_eff) && all(isfinite,ws.J_eff) || error("Invalid predictor")
@@ -99,7 +125,8 @@ function _formal!(ws::HL.H2ALIWorkspace,coeff,model,rays,grid,spectrum::HL.Spect
     if !diagnostics && remaining[]>0
         remaining[] -= 1
         dims = (ws.ntrans,ws.nz,length(grid.v))
-        if isnothing(storage[]) || size(storage[].I)!=dims
+        if isnothing(storage[]) || size(storage[].I,1)!=ws.ntrans ||
+           size(storage[].I,3)!=length(grid.v) || size(storage[].B,3)!=ws.nz
             storage[] = workspace(dims...)
         end
         gpu_seconds[] += @elapsed predict!(storage[],ws,coeff,rays,grid,spectrum,volume)

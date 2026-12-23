@@ -23,17 +23,19 @@ function ray_geometry(grid,rays)
     ray_geometry!(zeros(nb,nz,nz,2),zeros(nz,nz),grid,rays)
 end
 
+@inline function ray_profile(grid,ray,k,leg,b)
+    v = (grid.v[b]-(leg==1 ? -1 : 1)*ray.shift[k])/grid.widths[k]
+    abs(v)<HL._PROFILE_WIDTHS ? exp(-v*v)/(sqrt(π)*grid.widths[k]) : 0.0
+end
+
 function ray_geometry!(profile,path,grid,rays)
-    nb,nz = length(grid.v),length(rays)
+    nb,nz = length(grid.v),length(grid.widths)
     fill!(profile,0)
     for (i,ray) in enumerate(rays)
         copyto!(view(path,:,i),ray.path)
     end
-    for (i,ray) in enumerate(rays), k in i:nz, leg in 1:2, b in 1:nb
-        v = (grid.v[b]-(leg==1 ? -1 : 1)*ray.shift[k])/grid.widths[k]
-        if abs(v)<HL._PROFILE_WIDTHS
-            profile[b,k,i,leg] = exp(-v*v)/(sqrt(π)*grid.widths[k])
-        end
+    for (i,ray) in enumerate(rays), k in ray.first:nz, leg in 1:2, b in 1:nb
+        profile[b,k,i,leg] = ray_profile(grid,ray,k,leg,b)
     end
     profile,path
 end
