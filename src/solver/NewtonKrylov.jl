@@ -336,6 +336,15 @@ function _final_merit(st,L,trace_weight,rows,scale)
     peak
 end
 
+@inline _rescue_limit(tol) = max(0.5 * tol, 1.0e-10)
+
+# A tiny steepest-descent update cannot establish Newton step convergence.
+# Keep the existing two-update guard and scaled correction threshold, but
+# judge the residual against the cap that actually applies to a rescue.
+@inline function _cauchy_streak(previous, did_cauchy, dmax, residual, tol)
+    did_cauchy && dmax < 1.0e-9 && residual > _rescue_limit(tol) ? previous + 1 : 0
+end
+
 function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              dt::Float64, θ::Float64;
@@ -1329,7 +1338,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 break
             end
 
-            if trueres <= max(0.5 * tol, 1.0e-10) && _admissible_convection(st, L, cfg, sc_it, tol)
+            if trueres <= _rescue_limit(tol) && _admissible_convection(st, L, cfg, sc_it, tol)
                 return (converged = true, niters = it, dmax = min(dmax, prev_dmax), trueres = trueres, ncauchy = ncauchy)
             end
 
@@ -1411,7 +1420,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         end
 
         if !accepted
-            if trueres <= max(0.5 * tol, 1.0e-10)
+            if trueres <= _rescue_limit(tol)
                 if _admissible_convection(st, L, cfg, sc_it, tol)
                     return (converged = true, niters = it, dmax = min(dmax, prev_dmax), trueres = trueres, ncauchy = ncauchy)
                 end
@@ -1443,14 +1452,6 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         prev_merit1       = merit1_acc
         prev_gmres_iters  = gmres_it
         force_reassemble  = did_cauchy || did_crease || did_ynuc_polish
-        if did_cauchy && dmax_acc < 1.0e-9 && trueres > max(10.0 * tol, 1.0e-7)
-            n_stag_cauchy += 1
-            if n_stag_cauchy >= 2
-                return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
-            end
-        else
-            n_stag_cauchy = 0
-        end
         is_creeping_fold = !did_crease && trueres > max(10.0 * tol, 1.0e-7) &&
                            ((did_cauchy  && (dmax_acc < 1.0e-3 || prev_merit_ratio > 0.985)) ||
                             (!did_cauchy && α_acc < 3.0e-3 && prev_merit_ratio > 0.985))
@@ -1495,7 +1496,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         if step_conv || qs_conv || res_conv
             tr_f = _final_merit(st,L,trace_x_weight,nk.R_try,row_mer)
             tr_cap = step_conv ? max(10.0 * tol, 1.0e-8) :
-                     (qs_conv  ? max(0.25 * tol, 1.0e-12) : max(0.5 * tol, 1.0e-10))
+                     (qs_conv  ? max(0.25 * tol, 1.0e-12) : _rescue_limit(tol))
             if tr_f <= tr_cap
                 if _admissible_convection(st, L, cfg, sc_it, tol)
                     if step_conv && cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
@@ -1507,6 +1508,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             if step_conv
                 force_reassemble = true
             end
+        end
+        # Give the updated state its normal convergence check first.
+        n_stag_cauchy = _cauchy_streak(n_stag_cauchy,did_cauchy,dmax_acc,trueres,tol)
+        if n_stag_cauchy >= 2
+            return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
         end
     end
     return (converged = false, niters = maxit, dmax = (isfinite(prev_dmax) ? prev_dmax : dmax), trueres = trueres, ncauchy = ncauchy)
