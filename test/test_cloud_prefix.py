@@ -11,6 +11,25 @@ from refinement_cost import check_proposals, interval, interval_end, requested_t
 
 
 class CloudPrefix(unittest.TestCase):
+    def test_pinned_solver_sources(self):
+        roots = (self.run,self.out)
+        pair = {"changed":["src/kernel.jl"]}
+        records = []
+        for root,key in zip(roots,("parent","child")):
+            folder = root/"source/src"
+            folder.mkdir(parents=True)
+            (folder/"kernel.jl").write_text(key)
+            (root/"provenance.json").write_text(key)
+            pair[key] = prefix.file_digest(root/"provenance.json")
+            records.append({"files":{"src/kernel.jl":prefix.file_digest(folder/"kernel.jl")}})
+        prefix.verify_solver_pair(*roots,*records,pair)
+        for bad in (dict(pair,changed=[]),dict(pair,child=pair["parent"])):
+            with self.assertRaises(ValueError):
+                prefix.verify_solver_pair(*roots,*records,bad)
+        (self.out/"source/src/kernel.jl").write_text("modified")
+        with self.assertRaisesRegex(ValueError,"Changed archived"):
+            prefix.verify_solver_pair(*roots,*records,pair)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

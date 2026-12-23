@@ -23,13 +23,34 @@ def file_digest(path):
         return hashlib.file_digest(stream,"sha256").hexdigest()
 
 
-def continuation_step(root,child):
-    """Require identical solver, inputs and all checkpoint datasets at the join."""
+def verify_solver_pair(root,child,parent,meta,pair):
+    """Check the two pinned archives and the complete list of changed source files."""
+    for directory,record,key in ((root,parent,"parent"),(child,meta,"child")):
+        if file_digest(directory/"provenance.json")!=pair[key]:
+            raise ValueError("Unrecognized solver provenance")
+        for name,digest in record["files"].items():
+            path = directory/"source"/name
+            if (not path.resolve().is_relative_to((directory/"source").resolve())
+                    or file_digest(path)!=digest):
+                raise ValueError(f"Changed archived file {name}")
+    a,b = parent["files"],meta["files"]
+    if (a.keys()!=b.keys() or sorted(k for k in a if a[k]!=b[k])!=pair["changed"]
+            or any(not k.startswith("src/") for k in pair["changed"])):
+        raise ValueError("Unexpected solver differences")
+
+
+def continuation_step(root,child,*,pair=None):
+    """Require unchanged inputs and checkpoint. Default to the identical solver."""
     parent = json.loads((root/"provenance.json").read_text())
     meta = json.loads((child/"provenance.json").read_text())
     if (meta["args"][0]!="branch" or
-            meta["parent_provenance_sha256"]!=file_digest(root/"provenance.json") or
-            any(meta[k]!=parent[k] for k in ("git","files"))):
+            meta["parent_provenance_sha256"]!=file_digest(root/"provenance.json")):
+        raise ValueError("Different parent or solver")
+    if pair is not None:
+        if not parent["files"] or not pair["changed"]:
+            raise ValueError("Missing solver changes")
+        verify_solver_pair(root,child,parent,meta,pair)
+    elif any(meta[k]!=parent[k] for k in ("git","files")):
         raise ValueError("Different parent or solver")
     for name in ("config.toml","boundary.toml","Manifest.toml","changes.patch"):
         if file_digest(root/name)!=file_digest(child/name):
@@ -217,6 +238,8 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--parent",type=Path,
                         help="Verify a continuation against this parent and use absolute step numbers.")
+    parser.add_argument("--solver-pair",type=Path,
+                        help="Require a specific audited parent and child provenance pair and source changes.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--at-least",action="store_true",
                       help="Verify the entire record, requiring at least STOP steps.")
@@ -226,6 +249,9 @@ if __name__ == "__main__":
            for run in (args.run,args.parent) if run):
         parser.error("Keep the record outside the managed run")
     stop = recorded_stop(args.out,args.stop) if args.at_least else args.stop
-    start = continuation_step(args.parent,args.run) if args.parent else 0
+    if args.solver_pair and not args.parent:
+        parser.error("--solver-pair requires --parent")
+    pair = json.loads(args.solver_pair.read_text()) if args.solver_pair else None
+    start = continuation_step(args.parent,args.run,pair=pair) if args.parent else 0
     publish(args.out, collect(args.run, stop, start=start), args.extend)
     print(f"Verified through step {stop} ({stop-start+1} checkpoints)")
