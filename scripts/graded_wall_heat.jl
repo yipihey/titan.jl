@@ -29,6 +29,10 @@ function endpoint(st,cfg,bc,L,frame,sha,shells=1:6)
         gravity_work = -gravity[off+L.it]
         adv(j) = w.dmdt[j]*(w.e_face[j]-w.en[k])
         advection = adv(k)-adv(k+1)
+        # The specific-energy budget subtracts e times the mass row.
+        # Retain both oriented fluxes for independent volume integrals.
+        energy_left = w.dmdt[k]*w.e_face[k]
+        energy_right = w.dmdt[k+1]*w.e_face[k+1]
         convection = w.Aθ[k]*w.F_conv[k]-w.Aθ[k+1]*w.F_conv[k+1]
         exchange = sum(_group_exchange(w,old,g,k,1.,cfg.radiation.compensated_exchange)*w.dmθ[k] -
                        w.Λ_line[g,k]*w.dVθ[k] for g in 1:L.ng)
@@ -45,7 +49,8 @@ function endpoint(st,cfg,bc,L,frame,sha,shells=1:6)
                            line+viscous+turbulent+conduction)
         row = (;step=st.step,k,time=st.time,time_lo=st.time_lo,mass=w.dmθ[k],T=st.T[k],
                rho=st.rho[k],v,recon,flux,kinetic,compression,gravity_work,advection,
-               convection,exchange,line,viscous,turbulent,conduction,remainder,total)
+               convection,exchange,line,viscous,turbulent,conduction,remainder,total,
+               energy_left,energy_right)
         all(isfinite,values(row)) || error("Invalid rate")
         (;row...,sha)
     end

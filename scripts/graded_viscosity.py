@@ -1,4 +1,5 @@
 """Match fixed-volume viscous heating by first upward central density crossing."""
+import argparse
 from collections import namedtuple
 from fractions import Fraction
 from itertools import groupby, pairwise
@@ -11,9 +12,17 @@ from compare_cloud_forces import R_SUN
 from compare_line_profiles import write_table
 from graded_ledger import read
 from graded_timestep import read as records
+from graded_wall_heat import TERMS
 
 
-Snapshot = namedtuple("Snapshot","step time logn radii powers error sha")
+Snapshot = namedtuple("Snapshot","step time logn radii powers error sha rates gas",defaults=(None,None))
+
+
+def core_density(core):
+    faces = [0.]+[r["r"] for r in core]
+    if any(l>=r for l,r in pairwise(faces)):
+        raise ValueError("Unordered central shells")
+    return fsum(s["rho"]*(r**3-l**3) for s,(l,r) in zip(core,pairwise(faces)))/faces[-1]**3
 
 
 def heat(a,b):
@@ -26,9 +35,20 @@ def heat(a,b):
     return -4*pi*((r+l)/2)**3*stress*(v/r-u/l)
 
 
-def profiles(zones,rates,n):
+def gas_budget(rows,z,step):
+    shells = [int(r["k"]) for r in rows]
+    budget = {key:fsum(float(r[key]) for r in rows)
+              for key in (*TERMS,"remainder") if key not in ("viscous","advection")}
+    budget["transport"] = float(rows[0]["energy_left"])-float(rows[-1]["energy_right"])
+    budget["source"] = fsum(float(r["total"])-float(r["advection"]) for r in rows)
+    gas = fsum(float(r["mass"])*z[step,k]["e"] for k,r in zip(shells,rows))
+    return budget,gas
+
+
+def profiles(zones,rates,n,common_radius=None):
     z = {(r["step"],r["k"]):r for r in read(zones)}
     shells = range(10*n+1,19*n+1)
+    groups = {"all":[]}
     for step,group in groupby(records(rates),lambda r:int(r["step"])):
         rows = list(group)
         if [int(r["k"]) for r in rows]!=list(shells) or len({
@@ -41,11 +61,35 @@ def profiles(zones,rates,n):
         error = fsum(abs(p-heat(z[step,k-1],z[step,k])) for k,p in zip(shells,powers))
         row = rows[0]
         time = Fraction(float(row["time"]))+Fraction(float(row["time_lo"]))
-        yield Snapshot(step,time,log10(z[step,1]["rho"]/M_H),radii,powers,error/fsum(powers),row["sha"])
+        rho = z[step,1]["rho"]
+        budget = gas = None
+        if common_radius is not None:
+            if z[step,n]["r"]!=common_radius or any(
+                    float(r["rho"])!=z[step,k]["rho"] for k,r in zip(shells,rows)):
+                raise ValueError("Inconsistent central radius or shell density")
+            rho = core_density([z[step,k] for k in range(1,n+1)])
+            if any(a["energy_right"]!=b["energy_left"] for a,b in pairwise(rows)):
+                raise ValueError("Energy flux discontinuity at a shared face")
+        for label,left,right in intervals(n,common_radius is not None):
+            if common_radius is not None:
+                budget,gas = gas_budget(rows[left:right],z,step)
+            sample = Snapshot(step,time,log10(rho/M_H),radii[left:right+1],powers[left:right],
+                              error/fsum(powers),row["sha"],budget,gas)
+            groups.setdefault(label,[]).append(sample)
+    return groups
+
+
+def intervals(n,subdivide):
+    yield "all",0,9*n
+    if subdivide:
+        for i in range(9):
+            yield str(11+i),i*n,(i+1)*n
 
 
 def moments(radii,powers):
     total = fsum(powers)
+    if total==0:
+        return 0.,None,None
     center = fsum(p*(l+r)/2 for (l,r),p in zip(pairwise(radii),powers))/total
     # Uniform power per unit radius inside each finite shell.
     var = fsum(p*(((l+r)/2-center)**2+(r-l)**2/12)
@@ -57,7 +101,7 @@ def compare(samples,stride=1):
     grid = samples[0].radii
     if any(a.step+1!=b.step or a.time>=b.time or b.radii!=grid for a,b in pairwise(samples)):
         raise ValueError("Expected consecutive fixed-grid endpoints")
-    energy = 0.
+    energy = dict.fromkeys(("erg",*(samples[0].rates or {})),0.)
     start = samples[0].time
     targets = iter(i/10 for i in range(221,227))
     target = next(targets)
@@ -66,35 +110,52 @@ def compare(samples,stride=1):
     subset = samples[:-1:stride]+samples[-1:]
     for a,b in pairwise(subset):
         dt = float(b.time-a.time)
-        p0,p1 = fsum(a.powers),fsum(b.powers)
+        p0 = dict(erg=fsum(a.powers),**(a.rates or {}))
+        p1 = dict(erg=fsum(b.powers),**(b.rates or {}))
+
+        def integrated(f):
+            return {k:energy[k]+f*dt*(p0[k]+(p1[k]-p0[k])*f/2) for k in energy}
         while a.logn<target<=b.logn:
             f = (target-a.logn)/(b.logn-a.logn)
             powers = [(1-f)*x+f*y for x,y in zip(a.powers,b.powers)]
             power,center,width = moments(grid,powers)
             elapsed = float(a.time-start)+f*dt
-            integral = energy+f*dt*(p0+power)/2
+            integral = integrated(f)
+            if a.gas is not None:
+                integral["stored"] = a.gas+f*(b.gas-a.gas)
             if target==22.1:
                 t0,e0 = elapsed,integral
-            yield dict(logn=target,step=a.step,fraction=f,seconds=elapsed-t0,erg=integral-e0,
+            delta = {k:v-e0[k] for k,v in integral.items()}
+            yield dict(logn=target,step=a.step,fraction=f,seconds=elapsed-t0,**delta,
                        erg_s=power,center_Rsun=center,rms_Rsun=width,sha0=a.sha,sha1=b.sha)
             target = next(targets,None)
             if target is None:
                 return
-        energy += dt*(p0+p1)/2
+        energy = integrated(1.)
     raise ValueError("Missing upper bracket")
 
 
 if __name__=="__main__":
-    zones,rates = map(Path,sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("zones",type=Path)
+    parser.add_argument("rates",type=Path)
+    parser.add_argument("--common",action="store_true",help="Use the coarse central sphere and include signed gas budgets")
+    args = parser.parse_args()
+    zones,rates = args.zones,args.rates
+    radius = read(zones/"101/zones.csv")[0]["r"] if args.common else None
     rows = []
     for name,n in (("101",1),("137",2),("209",4)):
-        samples = list(profiles(zones/name/"zones.csv",rates/name/"rates.csv",n))
+        groups = profiles(zones/name/"zones.csv",rates/name/"rates.csv",n,radius)
+        samples = groups["all"]
         faces = samples[0].radii[::n]
         if n==1:
             common = faces
         if common!=faces:
             raise ValueError("Different physical volume")
         print(name,"max relative L1 discrepancy",max(s.error for s in samples),file=sys.stderr)
-        for row,half in zip(compare(samples),compare(samples,2),strict=True):
-            rows.append(dict(nz=name,**row,stride2_erg=half["erg"]))
+        for label,history in groups.items():
+            band = dict(band=label,inner=history[0].radii[0],outer=history[0].radii[-1]) if args.common else {}
+            for row,half in zip(compare(history),compare(history,2),strict=True):
+                if label=="all" or row["logn"]==22.6:
+                    rows.append(dict(nz=name,**band,**row,stride2_erg=half["erg"]))
     write_table(sys.stdout,rows)

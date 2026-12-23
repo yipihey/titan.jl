@@ -19,6 +19,44 @@ This alone cannot identify a physical shock or determine how much
 dissipation is necessary. The first cell volumes differ, so matching
 by the explorer's central density also admits a phase offset.
 
+## Same central volume and gas energy balance
+
+The [common-volume comparison](common.csv) uses the volume-weighted
+mean density inside 0.02316917 R☉, spanning 1, 2 and 4 central cells.
+The 14.7% medium-to-fine heating difference persists. The integrated
+gas internal energy changes agree to 1.03% across the whole band,
+but appreciable local differences cancel in the sum.
+
+All entries below are in 10⁴¹ erg, positive into the gas, from 22.1
+to 22.6 on the common density scale.
+
+| Zones | Pressure work | Viscous | Gravity correction | All local sources | Net transport | Stored change |
+|---:|---:|---:|---:|---:|---:|---:|
+| 101 | 146.85 | 12.51 | −24.78 | 136.46 | −55.24 | 81.01 |
+| 137 | 120.35 | 6.59 | −5.67 | 121.81 | −40.26 | 81.54 |
+| 209 | 116.30 | 5.62 | −1.48 | 120.73 | −38.35 | 82.37 |
+
+The compatible gravity correction becomes less negative, offsetting
+much of the drop in pressure and viscous work. This term reconciles
+discrete gravitational binding energy transport and momentum work.
+Its magnitude alone cannot measure the gravitational force error.
+Between 0.515 and 0.666 R☉ the source integral falls from 27.91 to
+23.86, while between 0.666 and 0.863 R☉ it rises from 19.19 to 22.26.
+In the inner of these two bands the stored change even reverses sign
+between 101 and 137 zones. Local convergence remains unresolved.
+
+In the CSV, band numbers denote coarse shells, inner and outer are
+in solar radii, and erg is the artificial viscous contribution.
+Blank moments mean zero heating. The source column integrates the
+specific-energy diagnostic total minus its advection term. Transport
+uses signed mass flux times reconstructed specific internal energy at
+the two boundaries, inner minus outer. Stored is the change in summed
+shell mass times EOS internal energy, linearly interpolated at both
+crossings. At 22.6, source plus transport minus stored is 0.157%,
+0.0095% and 0.0077% of source. These endpoint comparisons include
+time interpolation and quadrature errors. Only the [stage audit](../README.md)
+uses the actual TR-BDF2 weights for step 689.
+
 ## Measurement
 
 [Matched data](matched.csv) give the lower step, fraction to the next
@@ -43,12 +81,14 @@ Follow the [jump audit](../../README.md) for the pinned solvers,
 tables and zones.csv files. Set f, j and q to subdirectories 101,
 137 and 209 of the profiles directory. Use fresh output directories
 and one Julia and BLAS thread. Exclude Run 107 step 1071 from timing
-comparisons because that worker yielded its CPU slot.
+comparisons because that worker yielded its CPU slot. The second
+extraction including energy fluxes also interrupted step 1073.
 
 ```sh
 julia --project="$srcF" -t1 --startup-file=no --compiled-modules=existing scripts/graded_wall_heat.jl "$LIT" "$F" "$rates/101" 635 673 11 19
 julia --project="$srcJ" -t1 --startup-file=no --compiled-modules=existing scripts/graded_wall_heat.jl "$LIT" "$J" "$rates/137" 633 662 21 38
 julia --project="$srcQ" -t1 --startup-file=no --compiled-modules=existing scripts/graded_wall_heat.jl "$LIT" "$Q" "$rates/209" 640 696 41 76
 python3 -B scripts/graded_viscosity.py "$profiles" "$rates" > matched.csv
+python3 -B scripts/graded_viscosity.py "$profiles" "$rates" --common > common.csv
 python3 -B -m unittest test.test_graded_viscosity test.test_graded_wall_heat test.test_graded_layer test.test_graded_jump test.test_graded_surface
 ```
