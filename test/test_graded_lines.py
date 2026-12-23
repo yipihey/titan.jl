@@ -109,7 +109,50 @@ class LineControls(unittest.TestCase):
             for key,bound in (("T",1.93e-4),("x",2.06e-9),("u",0.00557)):
                 self.assertLess(abs(float(r[key])-float(s[key])),bound)
 
-    def check_interval(self,folder,first,t_max,x_max,count=4):
+    def test_cloud209_live(self):
+        rows = read(ROOT/"cloud209/live_stages.csv")
+        live = read(ROOT.parent/"profile/allocations/dense.csv")
+        steps = [r for r in live if 640<=int(r["step"])<=666]
+        self.assertEqual([int(r["step"]) for r in steps],list(range(640,667)))
+        for s,m,e in zip(steps,rows[::2],rows[1::2],strict=True):
+            self.assertEqual([(r["step"],r["stage"]) for r in (m,e)],
+                             [(s["step"],"midpoint"),(s["step"],"endpoint")])
+            for k in ("newton","gmres"):
+                self.assertEqual(int(m[k])+int(e[k]),int(s[k]))
+            self.assertEqual(int(s["h2_transfers"])+int(s["h2_reuses"]),6)
+            for r in (m,e):
+                self.assertEqual((r["solves"],r["predictions"]),("2","0"))
+                for k in ("first_thermal","relative","thermal"):
+                    self.assertTrue(0<=float(r[k])<=1e-6)
+
+    def test_cloud209_interval(self):
+        folder = ROOT/"cloud209"
+        # Rounded upper bounds describe this replay only.
+        self.check_interval(folder,639,6.53e-9,5.59e-13,nz=209)
+        profiles = read(folder/"profiles.csv")
+        self.assertLess(max(abs(float(p["hd1"])-float(p["hd"])) for p in profiles),8.96e-13)
+        self.assertLess(max(float(p["pop"]) for p in profiles),5.24e-14)
+        steps = read(folder/"steps.csv")
+        detail = read(folder/"detail.csv")
+        for s,d in zip(steps,detail,strict=True):
+            self.assertEqual((s["label"],s["step"]),(d["label"],d["step"]))
+            self.assertEqual((d["reject_newton"],d["reject_error"]),("0","0"))
+            self.assertEqual((d["mid_solves"],d["end_solves"]),("2","2"))
+            predicted = int(s["label"]!="control")
+            self.assertEqual((int(d["mid_predictions"]),int(d["end_predictions"])),(0,predicted))
+            self.assertEqual(int(s["transfers"])+int(s["reuses"]),6-predicted)
+            self.assertEqual(float(s["closure"]),max(float(d[p+"_"+k])
+                             for p in ("mid","end") for k in ("relative","thermal")))
+        for a,b in zip(detail[6:8],detail[8:],strict=True):
+            for k in a.keys()-{"label","bytes","gc_s"}:
+                self.assertEqual(a[k],b[k])
+        def total(start,key):
+            return fsum(float(r[key]) for r in steps[start:start+4])
+        self.assertEqual(total(0,"dt_used"),total(4,"dt_used"))
+        self.assertAlmostEqual(total(0,"escaped_erg")/total(4,"escaped_erg"),1.,places=13)
+        self.assertEqual([total(i,"transfers") for i in (0,4)],[21,17])
+
+    def check_interval(self,folder,first,t_max,x_max,count=4,nz=101):
         steps = read(folder/"steps.csv")
         inputs = read(folder/"inputs.csv")
         start = inputs[0]
@@ -136,7 +179,7 @@ class LineControls(unittest.TestCase):
                       "closure","imbalance","held_erg","escaped_erg"):
                 self.assertEqual(r[k],b[k])
         profiles = read(folder/"profiles.csv")
-        self.assertEqual([int(p["k"]) for p in profiles],list(range(1,102)))
+        self.assertEqual([int(p["k"]) for p in profiles],list(range(1,nz+1)))
         self.assertLess(max(abs(float(p["T1"])-float(p["T"])) for p in profiles),t_max)
         self.assertLess(max(abs(float(p["x1"])-float(p["x"])) for p in profiles),x_max)
 

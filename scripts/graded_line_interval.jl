@@ -47,6 +47,14 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0
                gmres=nk.gmres_total-gm,transfers=lines.transfers-nt,reuses=lines.reuses-nr,
                closure,ledger.imbalance,r.h2.held_erg,r.h2.escaped_erg,wall=tm.time,compile=tm.compile_time)
         Experiment.append_row(joinpath(out,"steps.csv"),row)
+        detail = (;label,step=st.step,bytes=tm.bytes,gc_s=tm.gctime,st.dt_next,
+                  reject_newton=st.ctrl.n_reject_newton-before.ctrl.n_reject_newton,
+                  reject_error=st.ctrl.n_reject_err-before.ctrl.n_reject_err,
+                  mid_solves=lines.midpoint.solves,end_solves=lines.endpoint.solves,
+                  mid_predictions=lines.midpoint.predictions,end_predictions=lines.endpoint.predictions,
+                  mid_relative=lines.midpoint.relative,mid_thermal=lines.midpoint.thermal,
+                  end_relative=lines.endpoint.relative,end_thermal=lines.endpoint.thermal)
+        Experiment.append_row(joinpath(out,"detail.csv"),detail)
         isnothing(observe) || observe(row,tm.bytes)
         split>0 && passage_sample(st,cfg,out,label,split)
         println(row)
@@ -160,6 +168,7 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";
         rho,T,u,x = compare(control)
         rho1,T1,u1,x1 = compare(both)
         row = (;k,r_cm=control.r[k+1],rho,T,u,x,rho1,T1,u1,x1,
+               hd=control.x_chem[Titan.PrimordialNet.I_HD,k],hd1=both.x_chem[Titan.PrimordialNet.I_HD,k],
                pop=maximum(abs,both.h2_pops[:,k].-control.h2_pops[:,k]))
         Experiment.append_row(joinpath(out,"profiles.csv"),row)
     end

@@ -1,5 +1,8 @@
 # How often does gas evolution require another H₂ transfer?
 
+The [209-shell Run 108 replay](cloud209/README.md) checks accelerated
+iteration, allocations and restart through step 642 and part of 643.
+
 Both original runs use secant iteration with LTE population starts.
 In [accepted histories](windows.csv), steps 271–310 used 359 transfers
 on each grid, 319 gas solves and 99 secant predictions. GMRES counts
