@@ -19,7 +19,7 @@ low-density z = 19 calculation.
 
 ## What costs time
 
-[The grouped history](cost.csv) uses the first 3,870 accepted steps. For
+[The grouped history](cost.csv) uses the first 5,300 accepted steps. For
 example, step 2709 advanced 5,541.354 s in 6.581 wall seconds with eight
 Newton iterations and no retries. A single inexpensive step misses the cost
 of occasional rejected proposals.
@@ -29,8 +29,24 @@ of occasional rejected proposals.
 | 1–2700 | 12.06 | 239 | 37.1% | 4.8% |
 | 2701–3300 | 4.26 | 92 | 54.7% | 12.3% |
 | 3301–3870 | 8.96 | 121 | 68.3% | 17.9% |
+| 3871–4400 | 3.80 | 74 | 44.1% | 14.0% |
+| 4401–4900 | 2.67 | 114 | 54.6% | 15.2% |
+| 4901–5300 | 1.96 | 91 | 59.8% | 18.2% |
 
-The last interval had 175 nonlinear rejections and zero error-estimator
+In steps 3871–4400, 36 additional steps with only error-estimator
+retries took 6.9% of wall time. There were no estimator rejections
+in the next 900 steps. In steps 4901–5300 the median cost was 28.64 s
+with retries and 8.70 s without. Even excluding the 656.7 s outlier,
+steps with retries consumed 55.7% of the remaining wall time.
+Step 5045 alone incurred eight nonlinear rejections before accepting in
+six iterations. The following clean step took seven iterations and 5.47 s.
+This makes checkpoint 5040 a useful starting point for tracing failed
+proposals. Record the first failed stage, dominant residual, linear
+iterations and Jacobian rebuilds before changing the controller.
+Comparisons across windows mix changes in state, hardware load and
+possibly executable revision.
+
+Steps 3301–3870 had 175 nonlinear rejections and zero error-estimator
 rejections. Median wall cost was 161.1 s on steps with retries and 18.86 s
 on the 449 clean steps. Median reported Newton counts were 10 and 8.
 The timer surrounds the entire call to `advance_step!`, including the
@@ -320,6 +336,8 @@ The original data are external. The paired CSV includes SHA-256 identifiers
 for the input checkpoints. The SHA-256 of the performance CSV through
 step 3870, including its header and newline, is
 `51c30f5eb8e5ed4a4648c5927f7e10e6e27e1285312f10e7a05aaa5fe988dd33`.
+The extended prefix through step 5300 has SHA-256
+`8d9602ba1565ba6972490c653341f2a410867f5dfa03b0054095ee1f6a27458f`.
 The driver inspected was `run_eulerian_collapse_explorer_nz300.jl` with
 SHA-256 `3afc026add368b00af5886cf5781c42362b9b5a0ae574b0c44014722ea46a8bd`.
 
@@ -334,7 +352,7 @@ from the pinned Git object and needs local history.
 ```sh
 export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 python3 test/test_audit_step_cost.py
-python3 scripts/audit_step_cost.py "$PERF" "$OUT/cost.csv" 2700 3300 3870
+python3 scripts/audit_step_cost.py "$PERF" "$OUT/cost.csv" 2700 3300 3870 4400 4900 5300
 julia --project=. --startup-file=no -t1 test/test_surface_weights.jl
 julia --project=. --startup-file=no -t1 -O0 test/audit_surface_gravity.jl \
   "$RUN" "$OUT/gravity.csv" 2700 3300 3870
