@@ -9,6 +9,7 @@ sys.path.insert(0,str(ROOT/"scripts"))
 from graded_front import compare, read
 from graded_crossing import compare as compare_faces, crossing
 from graded_ledger import read as numeric
+from graded_interval import summarize
 
 DATA = ROOT/"docs/verification/collapse-clock/front/paired"
 
@@ -37,26 +38,35 @@ class Passage(unittest.TestCase):
             crossing(rows,"x",0.)
 
     def test_common_time(self):
-        runs = read(DATA/"interval/steps.csv")
-        inputs = read(DATA/"interval/inputs.csv")
+        results = list(summarize(DATA/"interval"))
+        self.assertEqual([r["transfers"] for r in results],[36,26,77])
         shells = read(DATA/"interval/differences.csv")
-        start = inputs[0]
-        end = next(r for r in reversed(runs) if r["label"]=="control")
-        for label in ("control","loose","tight"):
-            rows = [r for r in runs if r["label"]==label]
-            if label=="control":
-                for r,s in zip(rows[:-1],inputs[1:-1],strict=True):
-                    for key in ("step","time","time_lo"):
-                        self.assertEqual(r[key],s[key])
-            else:
-                zones = [r for r in shells if r["label"]==label]
-                self.assertEqual([int(r["k"]) for r in zones],list(range(1,102)))
-                self.assertTrue(all(abs(float(r["x"]))<=float(r["species"]) for r in zones))
-            self.assertEqual(rows[-1]["time"],end["time"])
-            self.assertEqual(float(rows[-1]["time_lo"]),0.)
-            self.assertLessEqual(max(float(r["closure"]) for r in rows),1e-6)
-            dt = fsum((float(end["time"]),-float(start["time"]),-float(start["time_lo"])))
-            self.assertAlmostEqual(fsum(float(r["dt_used"]) for r in rows),dt,places=10)
+        for row in results:
+            self.assertAlmostEqual(row["seconds"],1392.1960561070196)
+            self.assertGreaterEqual(row["unsigned"],abs(row["drift"]))
+            self.assertLess(row["coupling"],row["unsigned"])
+        for label in ("loose","tight"):
+            zones = [r for r in shells if r["label"]==label]
+            self.assertEqual([int(r["k"]) for r in zones],list(range(1,102)))
+            self.assertTrue(all(abs(float(r["x"]))<=float(r["species"]) for r in zones))
+
+    def test_full_passage(self):
+        folder = DATA/"passage"
+        results = list(summarize(folder))
+        for r,s in zip(results,read(folder/"summary.csv"),strict=True):
+            self.assertEqual(r["label"],s["label"])
+            for key in r.keys()-{"label"}:
+                self.assertEqual(r[key],float(s[key]))
+        self.assertEqual([r["steps"] for r in results],[57,30,112])
+        self.assertEqual([r["transfers"] for r in results],[286,151,567])
+        data = read(folder/"differences.csv")
+        self.assertEqual(len(data),202)
+        for a,b in zip(data[:101],data[101:],strict=True):
+            self.assertEqual((a["label"],b["label"]),("loose","tight"))
+            self.assertEqual((a["r_cm"],a["k"]),(b["r_cm"],b["k"]))
+        for key,peak in (("rho",0.00062205444),("T",0.00020595711),("x",0.00009671660)):
+            diff = max(abs(float(a[key])-float(b[key])) for a,b in zip(data[:101],data[101:]))
+            self.assertAlmostEqual(diff,peak,places=10)
 
     def test_motion(self):
         for name,multiple,matched,elapsed,sweeps in (

@@ -142,8 +142,57 @@ tight gives peak differences of 5.29e−6 in density and 3.20e−6 in
 temperature in control units, and 9.26e−7 in xH₂. Both trials move
 xH₂ in the same direction in shell 17. The nonmonotonic changes
 preclude an order estimate. This short comparison does not justify a
-global tolerance change. Test across a full front passage with the
-same endpoints and audit energy and timing before production use.
+global tolerance change.
+
+## Full passage on 101 shells
+
+Start at [checkpoint 739](passage/inputs.csv) and stop halfway through
+archived step 796. The control reproduced all 56 intervening checkpoints
+and their energy ledger entries exactly. The trials cover the same
+25,896.144604 s, including the control's sonic transition at both common
+faces. Only the control has stored intermediate surface profiles.
+The trial counts do not establish equal crossing times.
+
+| dterr_rtol | Steps | Newton | GMRES | H₂ transfers | Wall less compilation (s) |
+|---|---:|---:|---:|---:|---:|
+| 0.00125 | 30 | 330 | 1,280 | 151 | 702 |
+| 0.0003125 | 57 | 607 | 2,240 | 286 | 1,331 |
+| 0.000078125 | 112 | 1,137 | 4,069 | 567 | 2,606 |
+
+The loose trial saved 47.2% of transfers and ran about 1.90 times as
+fast in [this single sequence](passage/steps.csv). Wall times exclude
+80.10 s of reported compilation from the control. All paths escaped
+5.34228e40 erg in H₂ lines to the precision shown. Escaping power
+alone is a poor check of interior accuracy.
+
+In the [profiles](passage/differences.csv), the largest loose-to-tight
+density and temperature differences were 0.0622% and 0.0206% of the
+control, both in shell 13. Both fields moved in opposite directions
+relative to control, with loose differences about four times the tight
+differences there. The largest absolute H₂ fraction difference was
+9.67e−5 in shell 17. The largest velocity difference was 429 cm/s.
+
+### Energy accounting
+
+Normalize the [ledger summaries](passage/summary.csv) by total H₂ escape
+to compare against the same energy scale. Drift sums signed residuals
+ΔE + outward work − sources. Unsigned sums their magnitudes. Coupling
+sums absolute differences between held and escaping line energies per
+step. The latter can still hide cancellations within a step.
+
+| Trial | Drift | Unsigned | Coupling |
+|---|---:|---:|---:|
+| Loose | 1.62e−5 | 1.88e−5 | 1.14e−10 |
+| Control | 2.45e−5 | 2.73e−5 | 3.03e−11 |
+| Tight | 5.85e−5 | 6.59e−5 | 8.22e−12 |
+
+The tight trial improves line closure but increases accumulated ledger
+drift. The net held-versus-escaped difference is too small to account
+for it. The drift has a consistent sign in aggregate. Check the per-step
+gas and radiation residuals and cancellation in the ledger before
+attributing this to time integration. The reduction in work warrants a
+matched replay on the next grid with intermediate markers. Production
+settings remain unchanged.
 
 ## Reproduction
 
@@ -169,5 +218,7 @@ each work.csv in the corresponding coarse or fine subdirectory.
 ```sh
 python3 -B scripts/graded_crossing.py "$directory" "$coarse_surface" "$fine_surface"
 julia --project="$project" -t1 scripts/graded_line_interval.jl "$tables" "$run" "$interval" 748 curvature 7
+julia --project="$project" -t1 scripts/graded_line_interval.jl "$tables" "$run" "$passage" 739 curvature 57
+python3 -B scripts/graded_interval.py "$passage" "$run" > "$passage/summary.csv"
 python3 -B -m unittest discover -s test -p 'test_graded_passage.py'
 ```
