@@ -58,7 +58,7 @@ using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_sour
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, _tdc_par, tdc_dmix, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_gas_exchange!
-using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, lresp_dJ, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup, lresp_nlookup, lresp_nstore!
+using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, lresp_dJ, _direct_lift!, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup, lresp_nlookup, lresp_nstore!
 import ..LinearResponse: lresp_aux
 
 """

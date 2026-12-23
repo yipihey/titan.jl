@@ -101,6 +101,33 @@ bin/titan test h2
 
 ## Convection response setup
 
+### Nonfinite derivatives in the convection cache
+
+The fixed and evolving composition paths cache derivatives of the
+local response Jacobian along unit input directions. Previously both
+could replace a nonfinite component with zero. A unit derivative
+can overflow while a product along the requested direction is
+representable. Keep the original column, and if its contraction
+is nonfinite, repeat automatic differentiation directly along
+the active input directions. The retry uses no magnitude cutoff.
+If it still fails, the nonfinite result remains visible to the
+caller. Zero seed components skip the affected columns.
+
+For f(x) = (10¹⁶⁰ x)² at zero the unit second derivative exceeds
+Float64 range. A direction of 10⁻¹⁰⁰ gives 2e220. The regression
+checks this scaled result with a cold and a warm cache and verifies
+that a unit direction still reports failure. A second check invalidates
+the populated composition Hessians in a 16-zone ABN02 residual.
+The five directional products agree with the unperturbed cache in
+the initial and hot states. These forced failures test the recovery
+path. They do not demonstrate a failure in an archived calculation.
+
+```sh
+JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 julia -O1 --project=. --startup-file=no --compiled-modules=existing test/test_lresp_exact_second_order.jl
+```
+
+### Allocation benchmark
+
 A 36 s macOS sample of Run 106 showed runtime construction of the
 response cache type in `_lresp_setup`. Many native frames lacked symbols.
 The profile motivated an isolated benchmark and cannot measure an
