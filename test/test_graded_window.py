@@ -41,3 +41,8 @@ class GradedWindow(unittest.TestCase):
                         writer.writerows(records)
                     with self.assertRaises(ValueError):
                         compare(CONTROL,path,WORKER)
+
+    def test_pivot_storage(self):
+        result = compare(CANDIDATE,DATA/"pivots.csv",WORKER)
+        self.assertEqual(result["control_bytes"]-result["candidate_bytes"],345639712)
+        self.assertAlmostEqual(result["candidate_s"],305.684537459)

@@ -44,3 +44,23 @@ held and escaped H₂ energies was below 8.82 × 10⁻¹¹. These are observed
 bounds for this fixture. They check the source trajectory's internal
 accounting. Neither the ratios nor identical replay establish physical
 accuracy of the transport or convergence with grid resolution.
+
+## Atomic pivot experiment
+
+Repeat the candidate command with project 05523533 and a fresh output
+directory for pivots.csv. This branch builds on aae10932. Each atomic
+workspace owns a LAPACK pivot vector for ordinary and first derivative
+rate solves. Each call factors the current matrix again. Run the comparison
+with candidate.csv as control and pivots.csv as candidate.
+
+All four states reproduced exactly. The warmed allocation total fell
+from 4,766,427,744 to 4,420,788,032 bytes (7.3%). Elapsed time increased
+from 300.34 to 305.68 seconds (1.8%). The measurements were sequential
+on a shared laptop. There is no demonstrated speed benefit. Keep this
+experiment separate from the throughput candidate. Exclude Run 107 step
+908 from timing comparisons because it yielded its core for the experiment.
+
+Julia 1.12.6 passed test/test_cr_atom.jl and test/test_atom_second_order.jl
+on one thread, including 25 assertions for workspace isolation, pivot
+capacity, changes in pivot order, singular and nonfinite matrices and
+subsequent recovery. The older Julia fallback was not exercised.
