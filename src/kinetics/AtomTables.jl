@@ -514,12 +514,26 @@ end
 @inline _nan_of(::Type{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V,C} =
     ForwardDiff.Dual{Tag}(_nan_of(V), ForwardDiff.Partials{C,V}(ntuple(_ -> _nan_of(V), Val(C))))
 
-@inline function _solve_mmat_ift_f64!(U::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64})
+# Same row-pivoted LAPACK factorization as lu!. The workspace owns only
+# the storage, never a previous factorization. getrf! writes min(m,n)
+# indices through a pointer, so check capacity before entering LAPACK.
+@inline function _atom_lu!(A::Matrix{Float64}, pivots::Vector{LinearAlgebra.BlasInt})
+    length(pivots) == min(size(A)...) || throw(DimensionMismatch("atom pivot count"))
+    if applicable(LAPACK.getrf!, A, pivots)
+        _, _, info = LAPACK.getrf!(A, pivots)
+        return LU{Float64,typeof(A),typeof(pivots)}(A, pivots, info)
+    end
+    # Older Julia versions only provide getrf! with allocated pivots.
+    lu!(A; check=false)
+end
+@inline _atom_lu!(A, ::Nothing) = lu!(A; check=false)
+
+@inline function _solve_mmat_ift_f64!(U::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64}, pivots=nothing)
     if !all(isfinite, A)
         fill!(U, NaN)
         return U
     end
-    F = lu!(A; check = false)
+    F = _atom_lu!(A, pivots)
     if !issuccess(F)
         fill!(U, NaN)
         return U
@@ -549,7 +563,7 @@ end
 function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                           Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{Float64}, Rhs::Matrix{Float64},
                           A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
-                          B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C}
+                          B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}, pivots=nothing) where {Tag,C}
     m = size(A, 1)
     @inbounds for j in 1:m, i in 1:m
         Av[i, j] = ForwardDiff.value(A[i, j])
@@ -561,7 +575,7 @@ function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
         fill!(U, _nan_of(ForwardDiff.Dual{Tag,Float64,C}))
         return U
     end
-    F = lu!(Av; check = false)
+    F = _atom_lu!(Av, pivots)
     if !issuccess(F)
         fill!(U, _nan_of(ForwardDiff.Dual{Tag,Float64,C}))
         return U
@@ -767,6 +781,7 @@ mutable struct _AtomWS{S,IWS}
     bx::Dict{DataType,Any}
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
     Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # 1st-order IFT solve scratch
+    pivots::Vector{LinearAlgebra.BlasInt}
     ift_ws::IWS                     # arbitrary-depth nested IFTWorkspace (concretely typed, zero dynamic dispatch)
     n_lev_a::Vector{S}; n_lev_b::Vector{S}
     empty_g::Vector{S}; r_sc::Vector{S}; inv_norm::Vector{S}
@@ -788,7 +803,7 @@ mutable struct _AtomWS{S,IWS}
                    (_TBlock{_Jet2}(), _TBlock{_Jet2}(), _TBlock{_Jet2}()),
                    Dict{DataType,Any}(),
                    S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
-                   Matrix{Float64}(undef, m, 2 * C), nested_ws,
+                   Matrix{Float64}(undef, m, 2 * C), Vector{LinearAlgebra.BlasInt}(undef, m), nested_ws,
                    Vector{S}(undef, N), Vector{S}(undef, N),
                    Vector{S}(undef, 0), Vector{S}(undef, ng), Vector{S}(undef, ng),
                    Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, 49),
@@ -797,7 +812,7 @@ mutable struct _AtomWS{S,IWS}
 end
 
 @inline _solve_mmat_ift_ws(ws::_AtomWS{Float64,Nothing}, A::Matrix{Float64}, B::Matrix{Float64}) =
-    _solve_mmat_ift_f64!(ws.U_out, A, B)
+    _solve_mmat_ift_f64!(ws.U_out, A, B, ws.pivots)
 
 @inline function _solve_mmat_ift_ws(ws::_AtomWS{S,IWS}, A::Matrix{S},
                                     B::Matrix{S}) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C},IWS}
@@ -811,7 +826,7 @@ end
 
 @inline _solve_mmat_ift_ws(ws::_AtomWS{ForwardDiff.Dual{Tag,Float64,C},Nothing}, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                            B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
-    _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)
+    _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B, ws.pivots)
 
 @inline _scr(ws::_AtomWS, ::Float64) = ws.s64
 @inline _scr(ws::_AtomWS, ::_Jet1) = ws.sd1

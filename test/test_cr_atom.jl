@@ -700,6 +700,33 @@ end
     end
 end
 
+@testset "Atomic rate solves reuse pivot storage across successes and failures" begin
+    A = [0.0 2.0; 3.0 4.0]
+    B = [2.0 -1.0; 5.0 3.0]
+    @test_throws DimensionMismatch ModelAtom._atom_lu!(copy(A),zeros(LinearAlgebra.BlasInt,1))
+    for S in (Float64,ForwardDiff.Dual{Nothing,Float64,2})
+        ws = ModelAtom._AtomWS{S}(3,1)
+        other = ModelAtom._AtomWS{S}(3,1)
+        @test ws.pivots !== other.pivots
+        if applicable(LAPACK.getrf!, A, ws.pivots)
+            @test ModelAtom._atom_lu!(copy(A),ws.pivots).ipiv === ws.pivots
+        end
+        lift = x -> S===Float64 ? x : S(x,ForwardDiff.Partials((1.0,-x)))
+        rhs = lift.(B)
+        for M in (A,[1.0 2.0; 2.0 4.0],[NaN 0.0; 0.0 1.0],[3.0 1.0; 1.0 2.0],A)
+            mat = lift.(M)
+            expected = ModelAtom._solve_mmat_ift(mat,rhs)
+            result = ModelAtom._solve_mmat_ift_ws(ws,copy(mat),rhs)
+            @test isequal(result,expected)
+            if all(isfinite,expected)
+                @test isequal(copy(result), ModelAtom._solve_mmat_ift_ws(other,copy(mat),rhs))
+            else
+                @test all(isnan,result)
+            end
+        end
+    end
+end
+
 # Failure convention (Unification rule 6): an invalid or non-finite atom input never throws.  The solve returns NaN in
 # every value and every partial (non-finite residual -> line search / step rejection).  Regression: a Newton trial state with
 # T = 0.24 K made the top-shell photoionization rate 0 * Inf = NaN and `lu!` threw an untyped ArgumentError out of the step.
