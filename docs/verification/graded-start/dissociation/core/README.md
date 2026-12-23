@@ -2,6 +2,8 @@
 
 The [increment experiment](increment.md) recovers a stable conditional
 H₂ budget in the same two intervals. It leaves the original runs unchanged.
+The [shell 62 audit](retreat/README.md) extends this check to the
+H₂-limited endpoints of Run 108 and separates advection from chemistry.
 
 **Do not interpret the reported net H₂ rates as measured formation,
 destruction or heating in this regime.** Time refinement stabilizes the
