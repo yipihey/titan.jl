@@ -345,6 +345,43 @@ shell energy and mass separately before dividing. This changes the
 two swapped contrasts by less than 0.007 in the table units. The
 CSV integrals are in erg/g and elapsed time is in seconds.
 
+### Which part of the specific energy differs?
+
+In the [matched profiles](energy_profile.csv), compare band 1 minus
+band 9 and then subtract Run 107 from Run 108. The inter-run
+contrast is already present during molecular dissociation. It grows
+strongly as the gas ionizes. The samples do not locate an exact onset.
+
+| Central nH (cm⁻³) | Energy contrast difference (erg/g) | H₂ binding | H ionization |
+|---|---:|---:|---:|
+| 1e19 | 9.87e6 | 1.03e7 | 17.3 |
+| 1e20 | 1.68e8 | 1.48e8 | 7.98e4 |
+| 1e21 | 2.91e9 | 4.15e8 | 8.76e8 |
+| 1e22 | 4.74e10 | 1.68e9 | 2.98e10 |
+
+For each pinned checkpoint recompute Titan's gas specific energy e
+and species densities. Relative to neutral H atoms, binding is
+−D₀ n(H₂)/ρ and ion is χ_H n(H⁺)/ρ. Inventory tracks the absolute
+neutral reference E₀,H times the combined number density of H and D
+nuclei divided by ρ. These terms are already in the EOS. The remaining
+energy includes particle motion, excitation, nonideal effects and
+other species. Sum mass times each value before interpolating and
+dividing by interpolated mass. The direct column interpolates the
+band mean e instead. Both estimates give the same sign at the four
+tabulated densities. The small earlier contrasts are sensitive to
+cancellation and density matching.
+
+Over the 1e22 to 2e22 doubling, the [advected energy](advected_energy.csv)
+contrast difference of 2.862e10 erg/g contains 1.794e10 from H
+ionization (62.7%) and 9.461e8 from H₂ binding (3.3%). Use the face
+interpolation weight of **total** specific energy for each component,
+so contributions add even when their slopes oppose one another.
+These are contributions to transport with the realized limiter.
+They do not measure local chemical heating or validate the
+[instantaneous ionization rates](../../dissociation/core/ions.md).
+No chemical source was added. The Run 107 worker lent its core
+during step 1161, which should be excluded from timing.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -403,6 +440,15 @@ julia --project="$srcQ" --startup-file=no --compiled-modules=existing -t1 script
 python3 -B scripts/graded_inner_advection.py "$out.profiles" "$out.heat" > "$out.advection"
 cmp "$out.advection" docs/verification/graded-start/quarter/collapse/advection.csv
 python3 -B -m unittest test.test_graded_inner_advection
+data=docs/verification/graded-start/quarter/collapse
+mkdir "$out.energy"
+julia --project="$srcJ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_energy_profile.jl "$LIT" "$J" "$data" "$out.energy/J.csv"
+julia --project="$srcQ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_energy_profile.jl "$LIT" "$Q" "$data" "$out.energy/Q.csv"
+python3 -B scripts/graded_energy_profile.py profiles "$out.energy" "$data" > "$out.energy/profile.csv"
+python3 -B scripts/graded_energy_profile.py advection "$out.energy" "$out.heat" > "$out.energy/advected.csv"
+cmp "$out.energy/profile.csv" "$data/energy_profile.csv"
+cmp "$out.energy/advected.csv" "$data/advected_energy.csv"
+python3 -B -m unittest test.test_graded_energy_profile
 python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```

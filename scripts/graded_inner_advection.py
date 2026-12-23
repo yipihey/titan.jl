@@ -84,7 +84,7 @@ def sample(data,other,n,band):
                    conservative=rate(conservative))
 
 
-def integrate(rows):
+def integrate(rows,keys=("native","common","swapped","conservative")):
     def endpoint(target):
         a,b,w = bracket(rows,target)
         return {k:a[k]+w*(b[k]-a[k]) for k in a}
@@ -92,7 +92,7 @@ def integrate(rows):
     def integral(key):
         return fsum((b["seconds"]-a["seconds"])*(a[key]+b[key])/2 for a,b in pairwise(points))
     return dict(elapsed=points[-1]["seconds"]-points[0]["seconds"],
-                **{key:integral(key) for key in ("native","common","swapped","conservative")})
+                **{key:integral(key) for key in keys})
 
 
 def compare(folder,rates):
