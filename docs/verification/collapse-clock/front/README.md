@@ -1,5 +1,8 @@
 # Does the timestep limit move with the H₂ front?
 
+The [two-grid follow-up](paired/README.md) checks front motion and the
+cost of changing the timestep tolerance over a common physical interval.
+
 Run 106, solver 471c4992, fixed 101-shell grid. During steps 702–775,
 the shell limiting the timestep lay immediately inside the largest
 outward jump in H₂ fraction on 70 of 74 accepted steps. The inward

@@ -42,8 +42,29 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references)
     st
 end
 
+function curvature_interval(tables,cfg,bc,start,target,out,refs,control)
+    # A fourfold curvature tolerance change would double a step on a smooth
+    # quadratic trajectory. Keep the actual controller and all closure tests.
+    for (label,factor) in (("loose",4.),("tight",0.25))
+        d = Titan.Config.config_to_dict(cfg)
+        d["solver"]["dterr_rtol"] *= factor
+        trial = Titan.Config.config_from_dict(d)
+        Titan.Config.config_to_dict(trial)==d || error("Unrelated config change")
+        st = evolve_interval(tables,trial,bc,start,target,out,label,refs)
+        st.r==control.r || error("Different grids")
+        for k in 1:st.nz
+            row = (;label,rtol=trial.solver.dterr_rtol,k,r_cm=st.r[k+1],
+                   rho=st.rho[k]/control.rho[k]-1,T=st.T[k]/control.T[k]-1,
+                   u=st.u[k+1]-control.u[k+1],w=st.w[k+1]-control.w[k+1],
+                   x=st.x_chem[I_H2,k]-control.x_chem[I_H2,k],
+                   species=maximum(abs,st.x_chem[:,k].-control.x_chem[:,k]))
+            Experiment.append_row(joinpath(out,"differences.csv"),row)
+        end
+    end
+end
+
 function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4")
-    mode in ("adaptive","fixed") || error("Expected adaptive or fixed")
+    mode in ("adaptive","fixed","curvature") || error("Expected adaptive, fixed or curvature")
     first = parse(Int,first_step)
     n = parse(Int,count)
     n>=3 || error("Need a restart point before the two final control steps")
@@ -65,8 +86,8 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4")
     # Halfway through the next step avoids a tiny terminal interval caused by
     # a small change in adaptive proposals. Use the solver's normal output clock.
     target = refs[last(steps)-1].time + refs[last(steps)].dt/2
-    trial = line_config(cfg,true,true)
     if mode=="fixed"
+        trial = line_config(cfg,true,true)
         fixed = evolve_interval(tables,trial,bc,refs[first],target,out,"fixed",refs)
         fixed.step==last(steps) && hashes==Experiment.digest.(paths) || error("Invalid fixed trial")
         for k in 1:fixed.nz
@@ -77,6 +98,12 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4")
     end
     control = evolve_interval(tables,cfg,bc,refs[first],target,out,"control",refs)
     control.step==last(steps) || error("Control missed the archived prefix")
+    if mode=="curvature"
+        curvature_interval(tables,cfg,bc,refs[first],target,out,refs,control)
+        hashes==Experiment.digest.(paths) || error("Changed inputs")
+        return
+    end
+    trial = line_config(cfg,true,true)
     both = evolve_interval(tables,trial,bc,refs[first],target,out,"both",refs)
     start,c = load_checkpoint(joinpath(out,"step-$(both.step-2).h5"))
     start.step>first || error("Not enough accepted steps for restart comparison")

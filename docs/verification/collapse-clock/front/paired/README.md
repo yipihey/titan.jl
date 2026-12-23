@@ -1,0 +1,140 @@
+# What sets the timestep as the molecular transition expands?
+
+These are diagnostic histories from Run 106 (101 shells, 471c4992)
+and Run 107 (137 shells, c345dfc6). The second grid splits interior
+cells. The two solutions have different collapse epochs. Compare elapsed
+times between crossings of common radii, never equal step numbers.
+The time experiments below use the archived physics on each grid.
+
+## Which shell controls the step?
+
+Steps 661–857 cover an early retreat on the coarse grid followed by
+outward motion. At each accepted endpoint find the largest outward
+difference between adjacent cell means of xH₂. Face j is the outer
+edge of shell j. The sonic marker follows the [surface diagnostic](../../formation/README.md)
+beyond the inner slow dense region, including candidates beyond the
+usual six-face search. It uses the smaller adjacent sound speed.
+Both markers are discrete and may move without a resolved shock.
+
+| Accepted steps or events | 101 shells | 137 shells |
+|---|---:|---:|
+| H₂ controls the curvature estimate | 151/197 | 131/197 |
+| Controlling H₂ shell ends at largest jump | 127/151 | 130/131 |
+| Controlling H₂ shell ends at sonic marker | 116/151 | 53/131 |
+| Minimum timestep in this window (s) | 211.52 | 197.47 |
+| Step and controlling shell at minimum | 752, 16 | 733, 31 |
+
+At all other H₂ peaks the controlling shell ends one face from the
+largest jump. The fine grid often places that shell one face outside
+the sonic marker. See the [coarse](coarse/track.csv) and [fine](fine/track.csv)
+histories. Radius, velocity and the adjacent temperatures and fractions
+refer to the largest jump. For velocity peaks, shell is the shell
+ending at the recorded Julia face, so subtract one from its index.
+
+## Elapsed seconds between outward crossings
+
+For successive endpoints a and b sum accepted durations a+1 through b.
+Use the last outward crossing following the early retreat. Quoted
+times identify the first sampled endpoint on each face. There is no
+substep interpolation. Radii are in solar units.
+
+| Marker and interval | Coarse steps | Seconds | Fine steps | Seconds |
+|---|---:|---:|---:|---:|
+| Sonic 0.863 → 1.117 | 689 → 740 | 22,806 | 702 → 773 | 22,910 |
+| Sonic 1.117 → 1.446 | 740 → 794 | 24,390 | 773 → 853 | 39,798 |
+| H₂ jump 1.117 → 1.446 | 730 → 786 | 23,784 | 752 → 834 | 31,201 |
+
+The first sonic passage agrees within 0.5%. The next takes 63% longer
+on the fine grid. The molecular marker also takes 31% longer. This
+precludes a claim of spatial convergence here. These are evolving
+solutions with different histories and grid-dependent cell averages.
+The comparison cannot separate accumulated errors from differences
+in how the front is represented.
+
+The second sonic passage takes 54 versus 80 accepted steps, with zero
+rejections on both grids. The [coarse work](coarse/work.csv) totals
+578 Newton iterations, 2,128 GMRES iterations and 270 H₂ transfers.
+The [fine work](fine/work.csv) totals 846, 3,778 and 400. Both use ten
+to eleven Newton iterations on average and five transfers per step.
+Reducing retry cost alone would save nothing on this passage.
+The histories exclude wall times because some workers yielded their
+core to offline tests.
+
+## Local refinement at 1.117 solar radii
+
+Select the shortest accepted H₂ step in each shell ending at this radius.
+Start from its own preceding checkpoint and integrate once, twice and
+four times to exactly the same two-part clock. Compare differences
+at the shell that controlled the original step. The normalized difference
+is the absolute change in log(xH₂ + 0.05) times weight / rtol.
+The curvature column uses both TR-BDF2 stage slopes. A difference between
+two numerical endpoints measures something distinct from curvature.
+Neither gives an absolute bound on the accumulated integration error.
+
+| Grid and step | dt (s) | Curvature | 1 vs 2 | 2 vs 4 |
+|---|---:|---:|---:|---:|
+| [101, 752](coarse/comparison.csv) | 211.52 | 0.7466 | 0.001959 | 0.000764 |
+| [137, 773](fine/comparison.csv) | 200.82 | 0.7445 | 0.001320 | 0.000592 |
+
+Over all shells, maximum absolute H₂ differences fell from 6.36e−7
+to 3.29e−7 on [101 shells](coarse/resolution.csv) and from 2.43e−7
+to 8.27e−8 on [137 shells](fine/resolution.csv). The controlling shell
+alone understates the maximum difference. Do not interpret the
+instantaneous chemistry columns in front.csv as accurate signed
+rates in the presence of [large cancellations](../README.md).
+
+## Does a larger timestep help at this radius?
+
+From [checkpoint 748](interval/inputs.csv) schedule a common output
+halfway through step 755, 1,392.196056 s later. The control reproduced
+checkpoints 749–754 exactly. Change only dterr_rtol by factors of four
+because a smooth quadratic trajectory has curvature proportional to dt².
+Retain the original starting proposal, growth limits, Newton and transfer
+tolerances, chemistry and transport. All three paths reached the same clock.
+
+| Tolerance | Steps | Newton | GMRES | Transfers | Max absolute ΔxH₂ | Max relative ΔT |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.00125 | 5 | 55 | 211 | 26 | 1.34e−6 | 1.53e−6 |
+| 0.0003125 | 7 | 76 | 289 | 36 | reference | reference |
+| 0.000078125 | 14 | 129 | 471 | 77 | 4.11e−7 | 1.88e−6 |
+
+[Steps](interval/steps.csv) count Newton iterations on accepted attempts
+and GMRES and transfers across attempts. The largest accepted line
+closure metric was 1.94e−11 or less. Compilation consumed 65.56 s on
+the first call. Subtracting that reported time gives roughly 159 s
+for the control versus 124 s for the loose trial. Use the 28% reduction
+in transfer count for planning pending repeated warm timings.
+
+[Endpoint differences](interval/differences.csv) are trial minus control,
+relative to control for density and temperature, in cm/s for outer face
+u and w, and absolute fraction units for H₂. Species reports the largest
+absolute change over chemical components. Comparing loose directly with
+tight gives peak differences of 5.29e−6 in density and 3.20e−6 in
+temperature in control units, and 9.26e−7 in xH₂. Both trials move
+xH₂ in the same direction in shell 17. The nonmonotonic changes
+preclude an order estimate. This short comparison does not justify a
+global tolerance change. Test across a full front passage with the
+same endpoints and audit energy and timing before production use.
+
+## Reproduction
+
+Use the archived Julia project for each run with one thread, its verified
+line tables and original checkpoint directory. Use a new output directory
+for each job. Run these commands from the audit checkout.
+
+```sh
+julia --project="$project" -t1 scripts/graded_surface.jl "$tables" "$run" "$surface" 661 857
+awk -F, 'NR==1||($1>=661&&$1<=857&&$6=="true")' "$run/step_errors.csv" > step_errors.csv
+awk -F, 'NR==1||($1>=661&&$1<=857)' "$run/solver.csv" | cut -d, -f1,3,6-7,9-10,12 > work.csv
+python3 -B scripts/graded_front.py "$surface" step_errors.csv > track.csv
+julia --project="$project" -t1 scripts/graded_front.jl "$tables" "$run" "$out" "$step" "$lo" "$hi"
+python3 -B scripts/graded_front.py --compare "$out" step_errors.csv > comparison.csv
+```
+
+Use step, lo and hi of 752, 12 and 18 for Run 106 and 773, 23 and 36
+for Run 107. The interval experiment uses Run 106 only.
+
+```sh
+julia --project="$project" -t1 scripts/graded_line_interval.jl "$tables" "$run" "$interval" 748 curvature 7
+python3 -B -m unittest discover -s test -p 'test_graded_passage.py'
+```

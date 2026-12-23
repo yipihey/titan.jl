@@ -1,11 +1,12 @@
 """Track the steepest outward H₂ jump and audit fixed-time TR-BDF2 replays."""
 import csv
 from itertools import groupby
-from math import fsum, isfinite
+from math import fsum, isfinite, log1p
 from pathlib import Path
 import sys
 
 from central_h2_budget import tracer_change
+from collapse_clock import curvature
 from graded_ledger import read as numeric
 from graded_surface import candidate
 from graded_timestep import read
@@ -25,8 +26,12 @@ def track(folder, peaks):
             raise ValueError("Missing or unordered profiles")
         p = errors[step]
         k = int(p["k"])
-        field = {("T","0"):"T",("x","2"):"xH2",("x","1"):"xHp"}[p["family"],p["component"]]
-        if z[k-1][field]!=float(p["after"]):
+        field = {("T","0"):"T",("x","2"):"xH2",("x","1"):"xHp",
+                 ("x","3"):"xHep",("x","6"):"xHD",("rho","0"):"rho",
+                 ("u","0"):"u",("w","0"):"w"}[p["family"],p["component"]]
+        if field in ("u","w"):
+            k -= 1  # Record the shell ending at this Julia face.
+        if not 1<=k<=len(z) or z[k-1][field]!=float(p["after"]):
             raise ValueError("Peak and profile disagree")
         # Interface j is the OUTER face of shell j (Julia face j+1).
         j = max(range(1,len(z)),key=lambda q:z[q]["xH2"]-z[q-1]["xH2"])
@@ -71,9 +76,34 @@ def budgets(folder):
                        outer_u=last["outer_u"],x=last["final_x"],inferred_x=inferred,**change)
 
 
+def compare(folder, peaks):
+    """Compare the controlling H₂ curvature with local endpoint differences."""
+    work = read(folder/"substeps.csv")
+    step = work[0]["step"]
+    peak, = (p for p in read(peaks) if p["step"]==step and p["accepted"]=="true")
+    if (peak["family"],peak["component"])!=("x","2"):
+        raise ValueError("Expected H₂ control")
+    k = int(peak["k"])
+    states = {r["bins"]:r for r in budgets(folder) if r["k"]==k}
+    if (float(peak["dt_s"])!=float(work[0]["dt_used"]) or
+            float(peak["value"])!=float(work[0]["err_est"]) or
+            float(peak["after"])!=states[1]["x"]):
+        raise ValueError("Original step and replay disagree")
+    for n in (1,2):
+        a,b = states[n],states[2*n]
+        delta = b["x"]-a["x"]
+        change = log1p(delta/(a["x"]+float(peak["scale"])))
+        yield dict(step=int(step),k=k,bins=n,refined_bins=2*n,original_curvature=curvature(peak),
+                   delta_x=delta,weighted_log_difference=abs(change)*float(peak["weight"])/float(peak["rtol"]),
+                   delta_T=b["T"]-a["T"],delta_u=b["outer_u"]-a["outer_u"])
+
+
 if __name__=="__main__":
-    args = list(map(Path,sys.argv[1:]))
-    rows = list(budgets(*args) if len(args)==1 else track(*args))
+    if sys.argv[1:2]==["--compare"]:
+        rows = list(compare(*map(Path,sys.argv[2:])))
+    else:
+        args = list(map(Path,sys.argv[1:]))
+        rows = list(budgets(*args) if len(args)==1 else track(*args))
     writer = csv.DictWriter(sys.stdout,fieldnames=rows[0],lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
