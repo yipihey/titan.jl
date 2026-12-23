@@ -117,3 +117,5 @@ with the independently captured front.csv, clocks and shell budgets
 from the earlier replay. Stage shifts are measured in spacings of
 the saved end-of-stage abundance. The linear trial records corrections
 in absolute abundance and raw sources in stage increment units.
+
+The [gas and radiation replay](feedback.md) checks the energy response to the joint molecular change.
