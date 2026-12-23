@@ -40,6 +40,11 @@ this comparison to the gas energy and the early Run 106 trajectory.
 
 ## Initial perturbation
 
+The [closed neutral calculation](stationary.md) instead compares
+stationary compositions and relaxation times at identical temperature
+and conserved inventories. It tests whether the molecular recovery
+requires the circulating current.
+
 The [fixed-bath calculation](clock.csv) isolates the reaction
 D + H₂ ⇌ HD + H at the beginning of each interval. Holding H and H₂
 fixed, with other reactions absent, f = n(HD)/(n(D)+n(HD)) obeys
