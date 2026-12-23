@@ -1,4 +1,4 @@
-"""Bracket first upward density crossings in the two graded z19 clouds."""
+"""Bracket first upward density crossings in graded z19 clouds."""
 import argparse
 import csv
 import json
@@ -10,7 +10,8 @@ from compare_cloud_states import read, checkpoint_config
 
 M_H = 1.6735575e-24
 SOURCES = {101: "471c4992f6764ec7adf0d98cc9ce6da837f76fbd",
-           137: "c345dfc6dfb77613edfb78a377a5488ab1b81847"}
+           137: "c345dfc6dfb77613edfb78a377a5488ab1b81847",
+           209: "682e39d622607d96ae9c50b7fc493e02eb69af54"}
 X = 0.75
 
 
@@ -45,7 +46,7 @@ def samples(root, zones, stop, levels):
             if not math.isclose(logn, float(rows[i]["logn_c"])+math.log10(x),
                                 rel_tol=0, abs_tol=8*math.ulp(logn)):
                 raise ValueError("Density convention mismatch")
-            j = 1 if zones == 101 else 2
+            j = {101:1,137:2,209:4}[zones]
             cache[i] = dict(step=i, time_s=t[0], time_lo_s=t[1], log_nH=logn,
                             T_K=s["T"][0], xH2=s["x_chem_2"][0],
                             radius_cm=s["r"][j], velocity_cm_s=s["u"][j])

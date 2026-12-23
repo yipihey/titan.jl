@@ -38,7 +38,10 @@ loss across shells divided by the sum of absolute reference losses.
 The reference uses a=4 and f=4. It is the finest tested grid. Spatial
 discretization and the error of this reference remain open questions.
 
-| Step | log₁₀ central hydrogen density (cm⁻³) | a=1 f=2 | a=2 f=1 | Seconds per transfer, respectively |
+The density proxy is ρ_c/m_H. Multiply by X = 0.75 before taking the
+logarithm to obtain the log hydrogen nuclei density.
+
+| Step | log₁₀(ρ_c/m_H) (cm⁻³) | a=1 f=2 | a=2 f=1 | Seconds per transfer, respectively |
 |---|---:|---:|---:|---:|
 | 164 | 6.027 | 5.11e−9 | 2.47e−9 | 4.06 / 3.66 |
 | 350 | 12.016 | 3.35e−3 | 9.07e−4 | 6.37 / 7.00 |
