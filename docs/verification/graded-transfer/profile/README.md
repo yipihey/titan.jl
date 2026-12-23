@@ -88,3 +88,49 @@ julia --project="$OUT/candidate" --startup-file=no --compiled-modules=yes script
 julia --project=. --startup-file=no --compiled-modules=existing test/test_h2_transfer.jl
 python3 -B test/test_collapse_clock.py
 ```
+
+## Isolate the upstream metal cache change
+
+[Run 107 step 772](cache.csv) on 137 shells advanced 201.20955 s.
+The uninterrupted steps 761–772 took 50.6–56.1 s each with zero rejections.
+Replay starts with empty line caches, requiring six transfers instead of
+five. Both cold and warm calls in all four processes reproduced the entire
+saved state by Julia isequal, with 11 Newton and 53 GMRES iterations.
+
+Keep the archived solver c345dfc6 and vary only the primal metal cache
+capacity to isolate one change already present in main 8439758d. Retain
+the archived lookup policy and derivatives. In 256 / 2048 / 2048 / 256
+order, mean warm time fell from 66.25 to 53.51 s (19.2%). Inclusive
+metal_ions_fixed_hhe samples fell from 4387/16753 to 1171/13434.
+The nested five-field solve accounts for 4113 and 927 respectively.
+H₂ transfer stayed near 9800 samples per pair and now accounts for 73%.
+Sampling fractions estimate time, not cache misses. Each warm call
+allocated 578,294,896 bytes cumulatively. The larger persistent cache
+is allocated outside this measure. One Julia package build reached
+20.3 GiB resident at a spot check. This is a compilation cost.
+
+At steps 0 and 772 inspect /state/Y_nuc with h5dump -y -m '%.17g'.
+The 14 entries with Z > 2 per shell started at 1e−30 and remained
+within 6e−14 relative of that value across all shells. Positive seeds
+activate the exact metal EOS. This test introduces no abundance cutoff.
+One checkpoint cannot establish a full-run speedup or validate all
+upstream changes. Keep the capacity and profile H₂ transfer next.
+
+Use the archived Julia environment with one thread and the Run 107 inputs.
+The following commands use a fresh output directory and a private project
+copy. Keep the original package image available and build the copy once
+before timing. The profiler verifies the runtime and both checkpoints.
+
+```sh
+export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1 JULIA_IMAGE_THREADS=1
+mkdir "$OUT/cache"
+cp -R "$SRCJ"/{Project.toml,Manifest.toml,src,data} "$OUT/cache/"
+sed -i.bak 's/^const _METAL_PRIMAL_CACHE_N = 256 /const _METAL_PRIMAL_CACHE_N = 2048 /' "$OUT/cache/src/eos/Equilibrium.jl"
+julia --project="$OUT/cache" --startup-file=no -t1 -e 'using Titan'
+for i in 1 2 3 4; do
+    project="$SRCJ"
+    case "$i" in 2|3) project="$OUT/cache" ;; esac
+    nice -n 10 julia --project="$project" --startup-file=no --compiled-modules=existing -t1 scripts/graded_profile.jl "$LIT" "$J" "$OUT/p$i" 772
+done
+python3 -B scripts/graded_cache.py "$OUT"/p{1,2,3,4}
+```
