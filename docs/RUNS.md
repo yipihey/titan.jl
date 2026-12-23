@@ -290,7 +290,8 @@ The following check requires the external line and collision data.
 julia --startup-file=no --project=. -t1 test/test_h2_spectrum.jl "$TABLES"
 ```
 
-A fresh coupled cloud accepts `--h2-iteration secant` as an experiment.
+New coupled runs and explicit branches accept `--h2-iteration secant`
+as an experiment. Branches inherit the parent settings unless overridden.
 The default is `picard`, including for old checkpoints. Resume uses the
 saved method and requires the same tables. Both methods recompute line
 transport after each gas solve. The experiment uses successive signed
@@ -300,7 +301,7 @@ coefficients before accepting either stage. Both convergence tests and
 the transfer quadrature are unchanged. A prediction can change Newton
 work, step selection and roundoff. Compare matched physical times.
 
-On a fresh fixed Eulerian cloud with line tables, `--h2-local-start`
+On a fixed Eulerian TR-BDF2 cloud with line tables, `--h2-local-start`
 uses the local level populations at the updated gas state as the first
 iterate of intermediate transfer solves. It works independently of the
 choice of H₂ iteration. The full ray sweep, spin and population checks,
@@ -317,7 +318,12 @@ measures these options separately and together on archived states. For
 new numerical comparisons the combined flags are
 `--h2-iteration midpoint_secant --h2-local-start`.
 
-On a fresh Eulerian cloud, `--h2-iteration midpoint_secant` also
+To compare from an existing fixed Eulerian TR-BDF2 checkpoint use
+`bin/titan branch "$parent" --out "$child" --h2-tables "$TABLES" --h2-iteration midpoint_secant --h2-local-start`.
+The parent must already have coupled transfer. Keep the branch as a
+separate numerical experiment. A resume cannot change these settings.
+
+On a fixed Eulerian TR-BDF2 cloud, `--h2-iteration midpoint_secant` also
 estimates the first endpoint field from the start and converged
 trapezoidal midpoint of this attempt. The time fraction of the latter
 is p = (2 − √2)/2. For escape factors, mean intensities and absorption

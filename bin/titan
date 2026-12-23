@@ -228,8 +228,13 @@ def launch(a):
                 raise ValueError("Compensated exchange requires an existing transient IR history on branch")
         elif source not in ("eulerian", "z19") or a.mesh not in ("default", "eulerian"):
             raise ValueError("Compensated storage requires a fixed Eulerian cloud")
+    predict = a.h2_local_start or a.h2_iteration == "midpoint_secant"
+    if branch and predict:
+        parent = read(a.source / "config.toml")
+        if parent["mesh"]["mode"] != "eulerian" or parent["solver"]["integrator"] != "trbdf2":
+            raise ValueError("H₂ prediction requires a fixed Eulerian TR-BDF2 parent")
     if (a.transient_ir or a.matched_ir or a.reconstruct_ir or a.ir_rings > 1 or a.precond_lw or
-        a.correct_thermal_groups or a.h2_local_start or a.h2_iteration == "midpoint_secant") and (
+        a.correct_thermal_groups or (predict and not branch)) and (
         a.command != "run" or source not in ("eulerian","z19") or a.mesh not in ("default","eulerian")
     ):
         raise ValueError("These radiation solver options require a fresh fixed eulerian or z19 cloud")
@@ -449,6 +454,11 @@ def main():
         cmd.set_defaults(balanced_isotopes=False, ir_rings=1, bisect_log=0, refine_log=None)
         cmd.set_defaults(compensated_exchange=False, compensated_density=False, compensated_atomic_lines=False)
         if name in ("run", "branch"):
+            cmd.add_argument("--h2-local-start", action="store_true",
+                             help="Seed intermediate H2 transfer from local populations on fixed grids")
+            cmd.add_argument("--h2-iteration", choices=["picard", "secant", "midpoint_secant"],
+                             help="Select H₂ iteration for a new run or branch. Experimental midpoint_secant "
+                                  "uses the TR midpoint to estimate the endpoint on fixed grids.")
             cmd.add_argument("--compensated-exchange", action="store_true",
                              help="Retain all group energy remainders (fresh runs enable transient IR)")
             cmd.add_argument("--compensated-density", action="store_true",
@@ -489,11 +499,6 @@ def main():
             cmd.add_argument("--no-convection", action="store_true",
                              help="Diagnostic z19 control without stellar convection for the entire run")
             cmd.add_argument("--h2-tol", type=float, help="Stage radiation refresh tolerance")
-            cmd.add_argument("--h2-local-start", action="store_true",
-                             help="Seed intermediate H2 transfer from local populations on fixed grids")
-            cmd.add_argument("--h2-iteration", choices=["picard", "secant", "midpoint_secant"],
-                             help="Line iteration on fresh clouds. Experimental midpoint_secant uses "
-                                  "the TR midpoint to estimate the endpoint on fixed grids.")
             cmd.add_argument("--compatible-gravity-work", action="store_true",
                              help="Experimental Eulerian gravity work correction")
             cmd.add_argument("--balanced-isotopes", action="store_true",
