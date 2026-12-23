@@ -7,8 +7,10 @@ function front_stage(st,old,cfg,bc,L,dt,θ,shells)
     w.dmθ == s[:dm] && w.xθ == s[:h2_x] && w.D_if == s[:D_if] ||
         error("Stale stage workspace")
     x = view(w.xθ,I_H2,:)
-    adv(j) = w.dmdt[j]*graded_face(x,w.rθ,w.rcθ,w.ur[j],j,st.nz)
-    mix(j) = -w.C_mix[j]*(x[j]-x[j-1])
+    # The regular origin has zero area and no neighbouring shell.
+    first(shells)==1 && !iszero(w.dmdt[1]) && error("Mass crosses the origin")
+    adv(j) = j==1 ? 0.0 : w.dmdt[j]*graded_face(x,w.rθ,w.rcθ,w.ur[j],j,st.nz)
+    mix(j) = j==1 ? 0.0 : -w.C_mix[j]*(x[j]-x[j-1])
     # Outward fluxes enter at face k and leave at k+1. Save scalars
     # before the next residual evaluation reuses the workspace.
     map(shells) do k
@@ -23,7 +25,7 @@ function front_replay(lit,root,out,step,lo,hi)
     function observe(before,stage,st,cfg,bc,L,info,lines,res,ledger)
         cfg.mesh.geometry===:spherical && cfg.mesh.mode===:eulerian &&
             cfg.mesh.regular_centre && cfg.convection.enabled && L.iw>0 &&
-            1<first(shells)<=last(shells)<st.nz || error("Expected interior shells in a fixed cloud")
+            1<=first(shells)<=last(shells)<st.nz || error("Expected a fixed cloud excluding the outer boundary")
         dt = info.dt_used
         old = build_old_stage(before,cfg)
         bdf = combine_bdf2_old(before,stage,cfg;bc,old_n=old)
@@ -34,7 +36,9 @@ function front_replay(lit,root,out,step,lo,hi)
             row = (;info.step,info.bins,info.bin,k,dt,initial_g=old.dm[k],final_g=b.g,
                    initial_x=before.x_chem[I_H2,k],final_x=st.x_chem[I_H2,k],
                    final_T=st.T[k],outer_u=st.u[k+1],dm_g=integral(:dm),
-                   adv_g=integral(:adv),mix_g=integral(:mix),chem_g=integral(:chem))
+                   adv_g=integral(:adv),mix_g=integral(:mix),chem_g=integral(:chem),
+                   tr_chem_g_s=a.chem,end_chem_g_s=b.chem,
+                   tracer_residual_g=integral(:residual))
             all(isfinite,values(row)) || error("Nonfinite budget")
             Experiment.append_row(joinpath(out,"front.csv"),row)
         end

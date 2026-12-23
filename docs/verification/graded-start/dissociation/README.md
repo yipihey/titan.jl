@@ -1,5 +1,9 @@
 # Where do the molecular destruction rates disagree?
 
+At higher densities the [direct tracer residual audit](core/README.md)
+finds unreliable net rates on both grids. Do not extrapolate the
+agreement of integrated sources at 10¹⁹ cm⁻³ into the hot core.
+
 The peak of net destruction is in the same common shell on both grids.
 The integrated rate differs. This distinction survives matching the
 central density in the same physical sphere. It leaves open smaller

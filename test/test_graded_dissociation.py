@@ -13,6 +13,24 @@ DATA = ROOT/"docs/verification/graded-start/dissociation"
 
 
 class Dissociation(unittest.TestCase):
+    def test_hot_core_stage_closure(self):
+        folder = DATA/"core"
+        saved = read(folder/"budget.csv")
+        for label,nz,step in (("coarse",101,638),("fine",137,636)):
+            rows = list(common_budget(folder/label,nz,step=step,first=1,last=18,include_stages=True))
+            self.assertEqual(rows,[r for r in saved if r["nz"]==nz])
+            for r in rows:
+                self.assertAlmostEqual(r["tr_x"]+r["bdf_x"],r["chemistry_x"],delta=3e-15)
+                # Include the gas mass gap when normalizing m*x to x.
+                closure = r["residual_x"]-r["x0"]*r["mass_gap_g"]/r["m1"]
+                self.assertAlmostEqual(closure,r["closure_x"],delta=3e-15)
+            centre = [r for r in rows if r["shell"]==1]
+            self.assertEqual([r["bins"] for r in centre],[1,2,4])
+            self.assertTrue(all(r["delta_x"]<0 for r in centre))
+            self.assertLess(centre[0]["chemistry_x"]*centre[1]["chemistry_x"],0)
+            self.assertLess(abs(centre[2]["x1"]-centre[1]["x1"]),
+                            abs(centre[1]["x1"]-centre[0]["x1"])/3)
+
     def test_crossings(self):
         with (DATA.parent/"net19-matched.csv").open() as f:
             saved = list(csv.DictReader(f))
