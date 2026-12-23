@@ -3584,6 +3584,8 @@ function chips() {
   add("T_c", fmt(s.T_c) + " K");
   if (finite(s.has_protostar)) {
     add("Protostar criterion", s.has_protostar ? "met" : "unmet");
+    if (RUNS[ST.run].scalars.includes("central_criterion"))
+      add("Central density and H₂ test", finite(s.central_criterion) ? (s.central_criterion ? "met" : "unmet") : "–");
     if (finite(s.centre_growth_ff)) add("Centre · Δln ρ per free-fall time", fmt(s.centre_growth_ff));
   }
   if (finite(s.lw_outside_zones)) {

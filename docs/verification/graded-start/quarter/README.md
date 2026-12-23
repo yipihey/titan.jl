@@ -2,6 +2,8 @@
 
 F (Run 106), J (Run 107) and Q (Run 108) contain 101, 137 and 209 shells.
 See the [matched collapse profiles](collapse/README.md) for later evolution.
+The [surface event comparison](sonic/README.md) separates the molecular
+threshold from the resolution-dependent sonic search.
 Q quarters the innermost sphere in radius starting at zero and the next
 35 shells in log radius. J halves the same parents. All three retain the
 same outer envelope, static halo and fitted pressure boundary. See the
