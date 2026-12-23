@@ -7,6 +7,10 @@ function front_stage(st,old,cfg,bc,L,dt,θ,shells;species=I_H2)
     w.dmθ == s[:dm] && w.xθ == s[:h2_x] && w.D_if == s[:D_if] ||
         error("Stale stage workspace")
     w.dx_dt[I_H2,:]==s[:dxH2_dt] || error("Chemical source workspace mismatch")
+    tracer_terms(w,st,L,s[:residual],shells,species)
+end
+
+function tracer_terms(w,st,L,rows,shells,species)
     x = view(w.xθ,species,:)
     # The regular origin has zero area and no neighbouring shell.
     first(shells)==1 && !iszero(w.dmdt[1]) && error("Mass crosses the origin")
@@ -17,7 +21,7 @@ function front_stage(st,old,cfg,bc,L,dt,θ,shells;species=I_H2)
     map(shells) do k
         (;g=w.dmn[k],dm=w.dmdt[k]-w.dmdt[k+1],adv=adv(k)-adv(k+1),
           mix=mix(k)-mix(k+1),chem=w.dmθ[k]*w.dx_dt[species,k],
-          residual=s[:residual][(k-1)*L.neqn+Titan.Residuals.idx_x(L,species)])
+          residual=rows[(k-1)*L.neqn+Titan.Residuals.idx_x(L,species)])
     end
 end
 
