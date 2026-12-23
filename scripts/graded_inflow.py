@@ -56,14 +56,20 @@ def split(old,new,i,j):
     return (new[k]-old[k])/M_SUN,fsum((new[j]-new[k],old[k]-old[i]))/M_SUN
 
 
-def crossing(rows,target,logarithmic):
+def crossing(rows,target,logarithmic,fields=("elapsed","mass","inward")):
     if any(a["rho"]>=b["rho"] or a["elapsed"]>=b["elapsed"] or a["radius"]!=b["radius"]
            for a,b in zip(rows,rows[1:])):
         raise ValueError("Expected fixed face and increasing central density and time")
     (a,b), = [(a,b) for a,b in zip(rows,rows[1:]) if a["rho"]<target<=b["rho"]]
     ratio = log if logarithmic else float
     f = (ratio(target)-ratio(a["rho"]))/(ratio(b["rho"])-ratio(a["rho"]))
-    return {k:a[k]+f*(b[k]-a[k]) for k in ("elapsed","mass","inward")}
+    return {k:a[k]+f*(b[k]-a[k]) for k in fields}
+
+
+def time_mean(knots,key):
+    integral = fsum((x[key]+y[key])*(y["elapsed"]-x["elapsed"])/2
+                    for x,y in zip(knots,knots[1:]))
+    return integral/(knots[-1]["elapsed"]-knots[0]["elapsed"])
 
 
 def measure(rows,lo=0.010,hi=0.013):
@@ -75,10 +81,8 @@ def measure(rows,lo=0.010,hi=0.013):
         dt = b["elapsed"]-a["elapsed"]
         mid = [r for r in rows if lo<r["rho"]<hi]
         knots = [a,*mid,b]
-        integral = fsum((x["inward"]+y["inward"])*(y["elapsed"]-x["elapsed"])/2
-                        for x,y in zip(knots,knots[1:]))
         return dict(dt=dt,start=a["mass"],end=b["mass"],mean=(b["mass"]-a["mass"])*YEAR/dt,
-                    trapezoid=integral/dt,growth_ff=log(b["mass"]/a["mass"])*sqrt(3*pi/(32*G*hi))/dt)
+                    trapezoid=time_mean(knots,"inward"),growth_ff=log(b["mass"]/a["mass"])*sqrt(3*pi/(32*G*hi))/dt)
     trial = estimate(False)
     return dict(run=rows[0]["run"],face=rows[0]["face"],radius=rows[0]["radius"],
                 **estimate(True),linear_dt=trial["dt"],linear_mean=trial["mean"])

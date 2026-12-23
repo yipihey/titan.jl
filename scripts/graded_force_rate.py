@@ -16,20 +16,27 @@ def flux(r,u,q,j):
     """Outward g/s, graded van Leer interpolation at zero-based internal face j."""
     if j == 0:
         return 0.
+    return 4*math.pi*r[j]**2*u[j]*face_value(r,u,q,j)
+
+
+def face_value(r,u,q,j,*,centres=None):
+    """Graded van Leer reconstruction at an interior face."""
+    if not 0<j<len(q):
+        raise ValueError("Expected interior face")
     direction = 1 if u[j]>=0 else -1
     k = j-1 if direction==1 else j
     value = q[k]
     if 0 < k < len(q)-1:
         d,b = k+direction,k-direction
         def center(i):
-            return (r[i]+r[i+1])/2
+            return (r[i]+r[i+1])/2 if centres is None else centres[i]
         up = (q[k]-q[b])/(center(k)-center(b))
         down = (q[d]-q[k])/(center(d)-center(k))
         if (up>0 and down>0) or (up<0 and down<0):
             # Equivalent to graded_face for the moderate density slopes here.
             x,y = (r[j]-center(k))*up,(center(d)-r[j])*down
             value += (q[d]-q[k])*(x/(x+y))
-    return 4*math.pi*r[j]**2*u[j]*value
+    return value
 
 
 def response(a,r,b):

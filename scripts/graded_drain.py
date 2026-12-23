@@ -12,14 +12,14 @@ from graded_retreat import budget,table
 CASES = ((106,1,616,625),(107,2,613,621),(108,4,615,626))
 
 
-def restrict(z,n,m):
+def restrict(z,n,m,parents=19):
     """Rebin a fine snapshot onto a nested mesh with m subcells per parent."""
-    if m<=0 or n%m:
+    if n<=0 or m<=0 or n%m or parents<=0 or parents*n>len(z["rho"]):
         raise ValueError("Non-nested mesh")
     # Only need the inner mesh, including two donor neighbours on both sides.
     r,u,q = z["r"],z["u"],z["rho"]
     stride = n//m
-    indices = range(0,19*n+1,stride)
+    indices = range(0,parents*n+1,stride)
     radii = [r[i] for i in indices]
     density = [fsum(q[j]*shell_volume(r[j],r[j+1]) for j in range(i,i+stride))/
                shell_volume(r[i],r[i+stride]) for i in indices[:-1]]

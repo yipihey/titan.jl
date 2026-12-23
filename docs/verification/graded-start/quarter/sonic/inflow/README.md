@@ -42,6 +42,8 @@ among the 24 radii occurs at 0.8627 R☉ on each grid. Its magnitude rises
 0.555. Thus the shell between these faces drains even while the total
 mass interior to each face grows. See the [event-aligned comparison](../../../../collapse-clock/front/paired/retreat/aligned/README.md).
 Spatial convergence of the core remains unproven.
+The [inflow decomposition](terms/README.md) separates speed and density
+contributions and tests reconstruction at common spacing.
 
 [Samples](samples.csv) store enclosed mass and inward flux reconstructed
 with graded van Leer face density. Join to states by run and step.
