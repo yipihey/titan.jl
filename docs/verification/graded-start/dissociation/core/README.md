@@ -78,6 +78,51 @@ representation of state, not physical perturbations. They do not separate
 arithmetic error in the rate evaluation from actual sensitivity to T.
 Tightening the solve alone cannot establish a reliable sign.
 
+## Does higher precision recover the source?
+
+There are two separate effects. First, the arithmetic can change the
+sign. The [coarse](coarse/channels.csv) and [fine](fine/channels.csv)
+probes reproduce all six Float64 reaction channels and the net source
+exactly before promoting molecular calculations to 128 and 256 bits.
+They retain the saved state, incoming radiation, shielding column, metal
+electron contribution, rate tables, model constants and branch decisions
+at their available precision. This tests the molecular calculation only.
+The sum column recomputes just the final addition in wider arithmetic.
+Rates are in molecules cm⁻³ s⁻¹. The forward column is the forward
+neutral three-body rate before subtracting dissociation.
+
+At step 638, the neutral forward rate is 8.55e32. The net neutral
+channel contributes +4.49e27. HD exchange contributes −1.07e28 and
+nearly cancels the combined formation channels. Merely widening the
+final sum leaves the total at +1.86e19, while wider molecular
+arithmetic yields +2.60e19. The two wider runs agree when rounded to
+Float64 for all twelve sampled cells. At steps 573 and 636 in the
+first fine cell the wider calculation changes the sign. The adjacent
+temperature sign flips at the 10²² crossing disappear in wider arithmetic.
+
+Second, even a precisely evaluated source is very sensitive to the stored
+state. Vary only xH₂, allowing neutral H to follow hydrogen conservation.
+At fixed temperature, radiation and other abundances solve for zero
+net H₂ production, then for the mean source required by the observed
+step. The latter sets a scale, not a claim that the instantaneous
+endpoint rate should equal the mean. The scalar roots are offline
+diagnostics. They do not impose equilibrium or modify any state.
+
+| Grid and shell | Distance to zero source (Float64 spacings) | From zero to required source (spacings) |
+|---|---:|---:|
+| [101, shell 1](coarse/roots.csv) | +83.420 | 0.000818 |
+| [137, shell 1](fine/roots.csv) | +55.172 | 0.001244 |
+| [137, shell 2](fine/roots.csv) | −4.032 | 0.001225 |
+
+Each pair of solutions rounds to the same Float64 abundance. Both
+precision settings and a separate centered slope check agree. The
+root calculation uses a local slope and four correction passes, with
+a final residual check against one Float64 relative spacing of the
+initial source. Earlier crossings use zero as the only target. The
+result motivates testing an independently represented reaction increment
+in the coupled equations. Reconstructing rates from saved fractions
+alone cannot distinguish these two solutions.
+
 ## Reproduction
 
 Use the original projects, inputs and single-thread settings from the
@@ -97,5 +142,17 @@ julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/gr
 python3 -B scripts/graded_dissociation.py core "$OUT/coarse" "$OUT/fine" > "$OUT/budget.csv"
 julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_ulp.jl "$LIT" "$F" "$OUT/coarse/ulp.csv" 545 570 599 638
 julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_ulp.jl "$LIT" "$J" "$OUT/fine/ulp.csv" 547 573 601 636
+julia --project="$SRCF" --startup-file=no --compiled-modules=existing scripts/graded_precision.jl "$LIT" "$F" "$OUT/coarse/channels.csv" 545 570 599 638,-1.9987567761831436e19
+julia --project="$SRCJ" --startup-file=no --compiled-modules=existing scripts/graded_precision.jl "$LIT" "$J" "$OUT/fine/channels.csv" 547 573 601 636,-3.9512880451006275e18,-2.711170572815826e19
+for grid in coarse fine; do
+  mv "$OUT/$grid/channels.csv.balance" "$OUT/$grid/roots.csv"
+done
 python3 -B test/test_graded_dissociation.py
 ```
+
+The comma-separated arguments after each last step are per-cell tracer
+sources in g/s. The test derives them independently from the original
+step in front.csv by subtracting the integrated inflow and mixing from
+the change of m xH₂ and dividing by duration. Conversion to molecular
+units uses the endpoint hydrogen number density divided by twice the
+endpoint mass.

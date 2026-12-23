@@ -13,6 +13,39 @@ DATA = ROOT/"docs/verification/graded-start/dissociation"
 
 
 class Dissociation(unittest.TestCase):
+    def test_conditional_rate_resolution(self):
+        flips = []
+        for grid,count in (("coarse",1),("fine",2)):
+            folder = DATA/"core"/grid
+            with (folder/"channels.csv").open() as f:
+                rates = list(csv.DictReader(f))
+            with (folder/"roots.csv").open() as f:
+                roots = list(csv.DictReader(f))
+            with (folder/"ulp.csv").open() as f:
+                checkpoints = {(r["step"],r["k"]):r["sha"] for r in csv.DictReader(f)}
+            self.assertEqual(len(rates),12*count)
+            self.assertEqual(len(roots),8*count)
+            for a,b,c,p,q in zip(rates[::3],rates[1::3],rates[2::3],roots[::2],roots[1::2],strict=True):
+                self.assertEqual(a["sha"],checkpoints[a["step"],a["k"]])
+                self.assertEqual([r["bits"] for r in (a,b,c,p,q)],["53","128","256","128","256"])
+                self.assertEqual(b | {"bits":"256"},c)
+                self.assertEqual(p | {"bits":"256","remainder":q["remainder"]},q)
+                if float(a["net"])*float(c["net"])<0:
+                    flips.append((int(a["step"]),int(a["k"])))
+                if float(q["target"])==0:
+                    continue
+                row, = [r for r in read(folder/"front.csv") if r["step"]==int(q["step"])
+                        and r["k"]==int(q["k"]) and r["bins"]==1]
+                needed = fsum((row["final_g"]*row["final_x"],-row["initial_g"]*row["initial_x"],
+                               -row["adv_g"],-row["mix_g"]))/row["dt"]
+                target = needed*float(c["nH"])/(2*float(c["mass"]))
+                self.assertEqual(target,float(q["target"]))
+                slope = (float(q["right"])-float(q["left"]))/2
+                self.assertAlmostEqual(target/slope,float(q["difference_ulps"]),delta=1e-16)
+                self.assertEqual(q["same_float"],"true")
+                self.assertGreater(float(q["lower_T"])*float(q["upper_T"]),0)
+        self.assertEqual(flips,[(573,1),(636,1)])
+
     def test_rate_precision(self):
         folder = DATA/"core"
         for name,nz,count in (("coarse",101,1),("fine",137,2)):
