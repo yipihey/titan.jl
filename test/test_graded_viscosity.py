@@ -6,12 +6,39 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
-from graded_viscosity import R_SUN, Snapshot, compare, core_density, heat, moments, records
+from graded_viscosity import R_SUN, Snapshot, compare, core_density, heat, moments, project, records
 
 DATA = ROOT/"docs/verification/graded-start/quarter/sonic/dense/jump/layer/refinement"
 
 
 class Viscosity(unittest.TestCase):
+    def test_mass_projection(self):
+        # Integral of q(m)=m on unequal shells. Only the middle shell has two neighbours.
+        for linear in (False,True):
+            result = project([0,1,3,4],[0.5,4,3.5],[0,1,2,3,4],linear)
+            self.assertEqual(result,[0.5,1.5,2.5,3.5] if linear else [0.5,2,2,3.5])
+            self.assertEqual(project([0,1,3,4],[0,-4,0],[1,2,3],linear),[-2,-2])
+            with self.assertRaises(ValueError):
+                project([0,1],[1],[0,2],linear)
+
+    def test_mass_windows(self):
+        data = records(DATA/"mass.csv")
+        self.assertEqual(len(data),24)
+        for linear in ("0","1"):
+            def window(n):
+                rows = [r for r in data if r["linear"]==linear and r["nz"]==n
+                        and float(r["lo_Msun"])>=0.0018]
+                self.assertEqual(len(rows),2)
+                self.assertEqual(rows[0]["hi_Msun"],rows[1]["lo_Msun"])
+                heat = sum(float(r["viscous"]) for r in rows)
+                self.assertLess(abs(sum(float(r["stride2_viscous"]) for r in rows)/heat-1),0.001)
+                return rows
+            medium,fine = window("137"),window("209")
+            self.assertLess(float(fine[0]["viscous"]),float(medium[0]["viscous"]))
+            self.assertGreater(float(fine[1]["viscous"]),float(medium[1]["viscous"]))
+            self.assertGreater(sum(float(r["source"]) for r in fine),
+                               sum(float(r["source"]) for r in medium))
+
     def test_central_volume(self):
         self.assertEqual(core_density([dict(r=1,rho=9),dict(r=2,rho=1)]),2)
         with self.assertRaises(ValueError):

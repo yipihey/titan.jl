@@ -57,6 +57,45 @@ crossings. At 22.6, source plus transport minus stored is 0.157%,
 time interpolation and quadrature errors. Only the [stage audit](../README.md)
 uses the actual TR-BDF2 weights for step 689.
 
+## Following enclosed gas mass
+
+The [mass comparison](mass.csv) uses the same central sphere and time
+interval as common.csv. Across 0.0018–0.0029 M☉ the fine grid deposits
+13.9% less artificial heat than the medium grid, while the integral
+of **all local sources rises by 4.3%**. The gravity correction changes
+from −5.35 to −1.39 in units of 10⁴¹ erg. This difference exceeds the
+drop in viscous heating. The dissipation is also redistributed toward
+larger enclosed mass. A displacement in radius alone cannot explain
+the differences.
+
+| Enclosed gas mass (10⁻³ M☉) | Zones | Viscous | Pressure | Gravity correction | Local sources | Stored change |
+|---|---:|---:|---:|---:|---:|---:|
+| 1.8–2.4 | 137 | 3.17 | 30.20 | −2.76 | 30.71 | 30.15 |
+| 1.8–2.4 | 209 | 2.09 | 28.17 | −0.59 | 29.77 | 29.72 |
+| 2.4–2.9 | 137 | 3.35 | 9.61 | −2.59 | 10.74 | 11.30 |
+| 2.4–2.9 | 209 | 3.52 | 10.55 | −0.79 | 13.46 | 13.53 |
+
+Values are energies in 10⁴¹ erg. The table assumes uniform specific
+rates and energy per cell. For each saved state intersect the cells
+with fixed enclosed-mass intervals and integrate the overlap. Check
+the difference of exported faces against the native shell mass,
+allowing four rounding units per face for unit conversion and
+subtraction. The selected range stays inside the radial sample on
+all three meshes. The 0.0006 M☉ spacing is comparable to a broad
+coarse shell near the layer. The outermost band stops at 0.0029 M☉
+to retain coverage at the earliest snapshots.
+
+For linear=1, reconstruct each specific quantity about the cell's
+mass midpoint with the smaller adjacent slope when both agree in
+sign and zero otherwise, including at the sampled edges. This
+preserves whole-cell integrals. The combined viscous difference
+is then 14.0%. Both projections use Eulerian averages. Neither
+tracks individual molecules. Numerical mixing, unresolved gradients,
+motion of band boundaries through cells and time quadrature can
+all contribute to differences between source and stored. On the
+coarsest grid the outer band's stored change shifts from 13.21 to
+10.75 under reconstruction, so interpreting that band alone is risky.
+
 ## Measurement
 
 [Matched data](matched.csv) give the lower step, fraction to the next
@@ -90,5 +129,6 @@ julia --project="$srcJ" -t1 --startup-file=no --compiled-modules=existing script
 julia --project="$srcQ" -t1 --startup-file=no --compiled-modules=existing scripts/graded_wall_heat.jl "$LIT" "$Q" "$rates/209" 640 696 41 76
 python3 -B scripts/graded_viscosity.py "$profiles" "$rates" > matched.csv
 python3 -B scripts/graded_viscosity.py "$profiles" "$rates" --common > common.csv
+python3 -B scripts/graded_viscosity.py "$profiles" "$rates" --mass > mass.csv
 python3 -B -m unittest test.test_graded_viscosity test.test_graded_wall_heat test.test_graded_layer test.test_graded_jump test.test_graded_surface
 ```
