@@ -257,6 +257,10 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         trim_csv(joinpath(dir,name*".csv"),st.step)
     end
     stages = stage_history(joinpath(dir,"h2_stages.csv"))
+    solver_file = joinpath(dir,"solver.csv")
+    # Preserve the existing column count on restart of a legacy ledger.
+    record_memory = !isfile(solver_file) || filesize(solver_file)==0 ||
+        endswith(readline(solver_file),",step_allocated_bytes,step_gc_s,process_peak_rss_bytes")
     # A crash may leave frames and milestone records ahead of the durable step.
     milestone_dir = joinpath(dir,"milestones")
     if isdir(milestone_dir)
@@ -357,7 +361,11 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             row = (;row...,h2_transfers=lines.transfers-transfers,h2_reuses=lines.reuses-reuses)
         end
         row = (;row..., time_lo_s=st.time_lo)
-        append_row(joinpath(dir,"solver.csv"),row)
+        if record_memory
+            row = (;row..., step_allocated_bytes=timing.bytes, step_gc_s=timing.gctime,
+                   process_peak_rss_bytes=status["process_peak_rss_bytes"])
+        end
+        append_row(solver_file,row)
         for k in keys(row)
             status[string(k)] = row[k]
         end

@@ -104,6 +104,12 @@ end
         @test isequal(Experiment.restore(split_dir).st.r,grid)
         @test isequal(Experiment.restore(cont).st.r,grid)
         before=read(joinpath(split_dir,"ck","ck_000000001.h5"))
+        ledger = joinpath(split_dir,"solver.csv")
+        counters = ["step_allocated_bytes","step_gc_s","process_peak_rss_bytes"]
+        @test split(readline(ledger),',')[end-2:end]==counters
+        if balanced # also exercise the old schema during a real restart
+            write(ledger,join((join(split(r,',')[1:end-3],',') for r in readlines(ledger)),"\n")*"\n")
+        end
         open(joinpath(split_dir,"solver.csv"),"a") do io
             println(io,"9999,stale")
         end
@@ -132,6 +138,13 @@ end
         status = TOML.parsefile(joinpath(split_dir,"status.toml"))
         @test status["h2_cooling"] == "analytic" && !status["h2_ali_coupled"]
         @test status["step_allocated_bytes"] > 0 && status["process_peak_rss_bytes"] > 0
+        header,first_step,last_step = split.(readlines(ledger),',')
+        @test length(header)==length(first_step)==length(last_step)
+        if balanced
+            @test last(header)=="time_lo_s"
+        else
+            @test last_step[end-2:end]==[string(status[k]) for k in counters]
+        end
     end
 end
 end
