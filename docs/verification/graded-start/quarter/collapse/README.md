@@ -252,6 +252,57 @@ and the archived line and CIA tables (LIT). Exclude Run 107 step
 1153 from timing comparisons because the offline checks borrowed
 its CPU slot.
 
+### Temperature and heating in identical radial bands
+
+The [matched profiles](inner_heat.csv) average two Run 107 cells or
+four Run 108 cells into each of the first nine original shells. When
+the first shell reaches 10²² hydrogen nuclei/cm³, its temperature
+exceeds the ninth shell's by 1022 K and 1168 K respectively. At
+2e22 the gaps are 2289 K and 2594 K. Interpolating mass-weighted
+temperature directly instead of interpolating mass and mass times
+temperature separately changes the inter-run difference in these gaps
+by less than 1.2 K.
+
+The local comparison samples each shell when its own mean density
+crosses the target. At 1e22 the ninth shell is then **hotter** than
+the first by 341 K on Run 107 and 132 K on Run 108. These are
+different times and different gas parcels. A single temperature
+versus density relation does not reproduce the observed profiles.
+
+The [integrals](inner_integrals.csv) span the doubling of the first
+shell's density from 1e22 to 2e22. Run 107 takes 18897 s and Run 108
+takes 17695 s. Compression dominates the heating in both shells.
+Advection accounts for 69% of the change between runs in the
+**difference** in heating between those shells.
+
+| Integrated specific heating, first minus ninth (10¹⁰ erg/g) | Run 107 | Run 108 | Change |
+|---|---:|---:|---:|
+| Advection | 13.695 | 16.557 | +2.862 |
+| Compression | 5.258 | 6.094 | +0.836 |
+| Compatible gravity work | −0.591 | −0.155 | +0.436 |
+| All terms | 18.356 | 22.494 | +4.137 |
+
+Advection removes more specific energy from the ninth shell than
+from the first. The change can reflect both the evolved inflow and
+the numerical transport stencil. It cannot by itself establish a
+numerical error or explain a particular fraction of the temperature
+difference. Composition affects the conversion from energy to temperature.
+
+Use the [endpoint gas equation](heating/README.md) with positive rates
+into gas. Sum shell powers and divide by band mass at each checkpoint.
+Interpolate these specific rates in central density at the boundaries
+and integrate in time by trapezoids. Keeping every second interior
+sample changes the total contrast difference from 4.137 to 4.142
+in the table units. This tests sampling sensitivity only. The integral
+of mass-weighted local specific energy rates omits changes in the
+weighting itself. It is neither a conserved volume budget nor a
+TR-BDF2 stage integral.
+
+In the profiles, seconds start at the first extracted checkpoint,
+volume is in cm³, T and T_direct are in K, and powers per gram are
+in erg/g/s. Stride 1 uses every interior sample. Exclude Run 107
+step 1155 from performance comparisons because it yielded its core.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -296,6 +347,14 @@ julia --project="$srcQ" --startup-file=no -t1 scripts/graded_pressure_terms.jl "
 python3 -B scripts/graded_pressure_terms.py "$out.terms" > "$out.terms/pressure_delta.csv"
 cmp "$out.terms/pressure_terms.csv" docs/verification/graded-start/quarter/collapse/pressure_terms.csv
 cmp "$out.terms/pressure_delta.csv" docs/verification/graded-start/quarter/collapse/pressure_delta.csv
+mkdir "$out.heat"
+julia --project="$srcJ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_wall_heat.jl "$LIT" "$J" "$out.heat/J" 630 652 1 18
+julia --project="$srcQ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_wall_heat.jl "$LIT" "$Q" "$out.heat/Q" 638 668 1 36
+python3 -B scripts/graded_inner_heat.py "$out.heat" > "$out.heat/inner_heat.csv"
+python3 -B scripts/graded_inner_heat.py "$out.heat" --integrate > "$out.heat/inner_integrals.csv"
+cmp "$out.heat/inner_heat.csv" docs/verification/graded-start/quarter/collapse/inner_heat.csv
+cmp "$out.heat/inner_integrals.csv" docs/verification/graded-start/quarter/collapse/inner_integrals.csv
+python3 -B -m unittest test.test_graded_inner_heat
 python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```
