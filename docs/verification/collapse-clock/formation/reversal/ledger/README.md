@@ -1,5 +1,8 @@
 # Why does halving the timestep increase the energy residual?
 
+The [endpoint sensitivity test](rounding/README.md) checks the effect
+of representable EOS changes on the coupled residuals of these same steps.
+
 Most of the signed imbalance accumulates in the massive outer cloud.
 The ten outer shells contribute about 90% of the signed gas plus
 radiation residual over both intervals. There are more evaluations of

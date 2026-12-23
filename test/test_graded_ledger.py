@@ -5,11 +5,25 @@ from math import fsum, ulp
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from graded_ledger import audit,read,verify
+from graded_rounding import audit as audit_rounding
+from graded_timestep import read as records
 
 ROOT = Path(__file__).resolve().parents[1]/"docs/verification/collapse-clock/ledger"
 
 
 class LedgerTests(unittest.TestCase):
+    def test_representable_energy(self):
+        folder = ROOT.parent/"formation/reversal/ledger/rounding"
+        results = list(audit_rounding(folder))
+        self.assertEqual(len(results),6)
+        for r,s in zip(results,records(folder/"summary.csv"),strict=True):
+            self.assertEqual(r["mode"],s["mode"])
+            for field in r.keys()-{"mode"}:
+                self.assertEqual(r[field],float(s[field]))
+            self.assertLess(r["trial_gross"],r["gross"])
+            self.assertLess(r["response_error"]/r["predicted_abs"],4e-12)
+            self.assertLess(r["mass_scale"]/r["initial"],3e-12)
+
     def test_endpoint_storage(self):
         folder = ROOT.parent/"formation/reversal/ledger"
         data = read(folder/"storage.csv")
