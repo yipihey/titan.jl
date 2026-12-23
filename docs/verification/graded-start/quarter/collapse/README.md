@@ -166,6 +166,52 @@ the same dual mass convention as above. Interpolate linearly in nH
 for the comparisons at specified density. The step windows are
 632–660, 630–652 and 638–668 respectively.
 
+### Does pairing fine shells preserve gravity–pressure balance?
+
+No. The [paired-shell comparison](projection.csv) separates the effect
+of changing how pressure is sampled from a difference between two
+evolved runs. At 10²² hydrogen nuclei/cm³ on the first shared face,
+Run 108's pressure acceleration increases from 10.401 to 11.058 cm/s²
+when the fine shells are paired. Even if the fine-grid pressure force
+exactly balanced gravity, pairing would add 0.618 cm/s² here. The
+apparent increase of 0.657 cm/s² is mostly due to the projection.
+
+| Face | Actual pairing shift | Shift for balance | Run 108 paired excess | Run 107 native excess |
+|---|---:|---:|---:|---:|
+| 1 | +0.657 | +0.618 | +0.384 | +0.117 |
+| 8 | −0.470 | −0.455 | +2.048 | +0.890 |
+
+Values in cm/s² at 10²². Excess is the outward pressure acceleration
+above the balancing value on the same representation. At the first
+face, shell spacing changes from linear radius to logarithmic radius.
+The sign of the shift reverses on faces 2–8. Across all eight faces
+at 1, 1.4 and 2 times 10²², the balancing shift is 94.0–97.8% of
+the actual pairing shift for Run 108. That ratio does **not** measure
+the fraction of the difference between runs attributable to the grid.
+The paired excess exceeds Run 107's native excess in all 24 samples.
+This leaves a difference in evolved pressure support, which may itself
+reflect accumulated discretization effects.
+
+For each endpoint reconstruct the gas plus turbulent pressure drop
+from the saved pressure acceleration times dual mass divided by face
+area. To compare the volume means of two pairs, add to the shared
+drop the preceding drop weighted by the innermost shell's share of
+the inner volume and the following drop weighted by the outermost
+shell's share of the outer volume. Multiply by area and divide by the
+new dual mass. Repeat with minus the fine gravity acceleration as
+input to obtain paired_balance. This linear operation needs no absolute
+pressure reference. The null test uses the same fine masses and gravity.
+It tests only pressure against gravity, excluding all other forces.
+
+Unprefixed values come from the finer run indicated by nz. Coarse
+values use the independently evolved next coarser run. Transport
+includes the changing dual mass term. For paired_transport sum the
+fine masses, keep the shared velocities and reevaluate the original
+inflow stencil. Interpolate endpoint results in common central density.
+All radii are in cm. The comparison uses Float32 force diagnostics,
+without recomputing an EOS from averaged primitive variables or
+altering the simulation.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -200,6 +246,8 @@ python3 -B scripts/graded_force_rate.py "$F" "$J" "$Q" "$out.dense" > "$forces.d
 cmp "$forces.dense" docs/verification/graded-start/quarter/collapse/dense_forces.csv
 python3 -B scripts/graded_infall_peak.py "$F" "$J" "$Q" > "$out.infall"
 cmp "$out.infall" docs/verification/graded-start/quarter/collapse/infall.csv
+python3 -B scripts/graded_pressure_projection.py "$J" "$Q" "$out.infall" > "$out.projection"
+cmp "$out.projection" docs/verification/graded-start/quarter/collapse/projection.csv
 python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```

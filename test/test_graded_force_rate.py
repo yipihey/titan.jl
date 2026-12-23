@@ -7,11 +7,48 @@ import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 from graded_force_rate import flux, response, transport_response
+from graded_pressure_projection import paired_pressure, bracket
 
 DATA = Path(__file__).resolve().parents[1]/"docs/verification/graded-start/quarter/collapse"
 
 
 class ForceRate(unittest.TestCase):
+    def test_paired_pressure(self):
+        # Compare the three-jump reconstruction to averaging actual pressures.
+        r = [0.,0.5,1.,1.2,1.5]
+        v = [4*math.pi*(b**3-a**3)/3 for a,b in zip(r,r[1:])]
+        m = [rho*volume for rho,volume in zip([5,4,3,1],v)]
+        for p in ([3,3,3,3], [6,5,4,1], [1,3,6,2]):
+            acc = [8*math.pi*r[k]**2*(p[k-1]-p[k])/(m[k-1]+m[k]) for k in range(1,4)]
+            def mean(i):
+                return (v[i]*p[i]+v[i+1]*p[i+1])/(v[i]+v[i+1])
+            expected = 8*math.pi*r[2]**2*(mean(0)-mean(2))/sum(m)
+            self.assertAlmostEqual(paired_pressure(r,m,acc,2),expected,places=13)
+
+    def test_projection(self):
+        with (DATA/"infall.csv").open() as stream:
+            rows = [{k:float(v) for k,v in row.items()} for row in csv.DictReader(stream)]
+        with (DATA/"projection.csv").open() as stream:
+            projected = [{k:float(v) for k,v in row.items()} for row in csv.DictReader(stream)]
+        self.assertEqual([(r["nH"],r["nz"],r["face"]) for r in projected],
+                         [(n,z,f) for n in (1e22,1.4e22,2e22) for z in (137,209) for f in range(1,9)])
+        for r in projected:
+            for prefix,z in (("",r["nz"]),("coarse_",{209:137,137:101}[r["nz"]])):
+                series = [s for s in rows if s["nz"]==z and s["face"]==r["face"]]
+                a,b,w = bracket(series,r["nH"])
+                def value(k):
+                    return a[k]+w*(b[k]-a[k])
+                self.assertEqual(a["r_cm"],r["radius"])
+                for key in ("pressure","gravity"):
+                    self.assertEqual(value(key),r[prefix+key])
+                self.assertAlmostEqual(value("advection")+value("correction"),r[prefix+"transport"])
+            if r["nz"]==209:
+                shift = r["paired_pressure"]-r["pressure"]
+                self.assertEqual(shift>0,r["face"]==1)
+                self.assertGreater((r["paired_balance"]+r["gravity"])/shift,0.94)
+                self.assertGreater(r["paired_pressure"]-r["paired_balance"],
+                                   r["coarse_pressure"]+r["coarse_gravity"])
+
     def test_infall_turning_points(self):
         with (DATA/"infall.csv").open() as stream:
             samples = [{k:float(v) for k,v in r.items()} for r in csv.DictReader(stream)]
