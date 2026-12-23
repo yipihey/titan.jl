@@ -31,9 +31,13 @@ class ForceRate(unittest.TestCase):
             self.assertAlmostEqual(response(a,1.,b),3*(average(1.,b)-average(a,1.))/(b**3-a**3))
 
     def test_measured(self):
-        with (DATA/"forces.csv").open() as stream:
+        self.check_rates("forces.csv", "core.csv")
+        self.check_rates("dense_forces.csv", "dense.csv")
+
+    def check_rates(self, forces, states):
+        with (DATA/forces).open() as stream:
             rows = list(csv.DictReader(stream))
-        with (DATA/"core.csv").open() as stream:
+        with (DATA/states).open() as stream:
             core = list(csv.DictReader(stream))
         for row,ref in zip(rows,core,strict=True):
             for key in ("nz","log_nH","r_cm"):
@@ -42,8 +46,30 @@ class ForceRate(unittest.TestCase):
             self.assertAlmostEqual(r["velocity_rate"],r["net"]+r["correction"],places=15)
             self.assertAlmostEqual(r["matched_rate"],float(ref["net"])-float(ref["advection"])
                                    +r["matched_transport"],places=15)
-            # Rounded published maxima, specific to these 15 brackets.
+            if states == "dense.csv":
+                # Check the direction of the measured velocity change independently.
+                self.assertGreater(r["velocity_rate"] * r["du_dt"], 0)
+                self.assertGreater(r["matched_rate"] * r["du_dt"], 0)
+                continue
+            # Rounded published maxima, specific to the first 15 brackets.
             self.assertLess(abs(r["velocity_rate"]/r["du_dt"]-1),0.00081)
             self.assertLess(abs(r["mdot"]/r["dm_dt"]-1),0.00119)
             self.assertLess(abs(r["matched_transport"]/r["homologous"]/r["transport_response"]-1),
                             0.000475)
+
+    def test_clock_separation(self):
+        bounds = {}
+        for states, forces in (("core.csv","forces.csv"), ("dense.csv","dense_forces.csv")):
+            with (DATA/states).open() as a, (DATA/forces).open() as b:
+                for x,y in zip(csv.DictReader(a), csv.DictReader(b), strict=True):
+                    dt = float(y["dt"])
+                    self.assertGreater(dt, 0)
+                    left = float(x["delay_s"]) - float(x["weight"]) * dt
+                    bounds[int(x["log_nH"]), int(x["nz"])] = left, left + dt
+        for n in (12,15,17,18,19,20,21,22):
+            lo,hi = bounds[n,209]
+            a,b = bounds[n,137]
+            if n >= 18:
+                self.assertLess(hi,a)
+            else:
+                self.assertLessEqual(max(lo,a), min(hi,b))

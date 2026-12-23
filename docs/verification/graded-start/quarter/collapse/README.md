@@ -95,6 +95,41 @@ weights. The unprefixed forces, mass, mdot, u, correction and
 velocity_rate are arithmetic endpoint means. du_dt and dm_dt are
 secants. All dimensional quantities use cgs units.
 
+## When does the fine grid pull ahead?
+
+The first nonoverlapping crossing intervals among the sampled levels
+on the two finer grids occur at 10¹⁸ hydrogen nuclei/cm³. Positive
+values below mean Run 108 arrives earlier than Run 107. The last
+three levels use the [dense checkpoints](dense.csv) and their
+[fixed-face rates](dense_forces.csv).
+
+| log₁₀ n_H | Interpolated lead (s) | Range from checkpoint brackets (s) |
+|---:|---:|---:|
+| 17 | 26158 | −334226 to 64191 |
+| 18 | 72319 | 27279 to 158441 |
+| 19 | 94885 | 59201 to 103497 |
+| 20 | 105646 | 101151 to 118263 |
+| 21 | 111395 | 107598 to 113025 |
+| 22 | 117553 | 116660 to 119194 |
+
+For each grid take the crossing delay relative to F and subtract
+weight × dt to recover the left endpoint. Add dt for the right.
+Subtract opposite endpoints across grids. The ranges allow any
+crossing within each recorded interval. They exclude integration
+and mesh errors. The 118306 s lead at the [sampled peak](../../../graded-transfer/options/cloud209/branch/README.md#first-hot-central-maximum)
+falls inside the final range. Nearly all of that lead is already
+present before the Run 110 solver switch at step 681.
+
+At 10²² cm⁻³ all three shared faces still have inward gas velocities.
+Only Q shows slowing infall. Its pressure minus gravity magnitude
+is +0.345 cm/s² compared with +0.117 on J. Including transport and
+the changing dual mass gives +0.058 versus −0.117 cm/s². Independent
+velocity secants give +0.046 versus −0.114. The secants average
+different time intervals. The sign disagreement between grids
+precludes claiming a converged acceleration from similar temperatures.
+The [hot chemistry warning](../../dissociation/core/README.md) applies
+to the instantaneous molecular source columns.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -123,6 +158,10 @@ python3 -B scripts/graded_core_convergence.py "$F" "$J" "$Q" "$out" 12 15 17 18 
 cmp "$out" docs/verification/graded-start/quarter/collapse/core.csv
 python3 -B scripts/graded_force_rate.py "$F" "$J" "$Q" "$out" > "$forces"
 cmp "$forces" docs/verification/graded-start/quarter/collapse/forces.csv
+python3 -B scripts/graded_core_convergence.py "$F" "$J" "$Q" "$out.dense" 20 21 22
+cmp "$out.dense" docs/verification/graded-start/quarter/collapse/dense.csv
+python3 -B scripts/graded_force_rate.py "$F" "$J" "$Q" "$out.dense" > "$forces.dense"
+cmp "$forces.dense" docs/verification/graded-start/quarter/collapse/dense_forces.csv
 python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```
