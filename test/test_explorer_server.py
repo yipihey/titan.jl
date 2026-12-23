@@ -27,6 +27,27 @@ info = runpy.run_path(str(ROOT / "bin/titan"))["info"]
 
 
 class Explorer(unittest.TestCase):
+    def test_step_memory(self):
+        read = viewer["step_memory"]
+        with tempfile.TemporaryDirectory() as tmp:
+            solver, history = Path(tmp)/"solver.csv", Path(tmp)/"samples.csv"
+            header = "step,time_s,time_lo_s,dt_s,wall_s,newton,gmres"
+            row = "3,7,0,4,1.23,5,9"
+            solver.write_text(header+"\n"+row+"\n")
+            self.assertEqual(read(solver,None,"abc"),{})
+            header += ","+",".join(viewer["MEMORY"])
+            row += ",12345,0.02,98765"
+            history.write_text(header+",provenance\n"+row+",abc\n4,")
+            measured = read(solver,history,"abc")
+            self.assertEqual(measured[3]["step_gc_s"],.02)
+            with self.assertRaises(ValueError):
+                read(solver,history,"wrong")
+            solver.write_text(header+"\n"+row+"\n")
+            self.assertEqual(read(solver,None,"abc"),measured)
+            solver.write_text(header+"\n"+row.replace("1.23","1.24")+"\n")
+            with self.assertRaises(ValueError):
+                read(solver,history,"abc")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

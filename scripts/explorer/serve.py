@@ -364,6 +364,40 @@ def join_steps(meta, path, names):
     return modes
 
 
+MEMORY = ("step_allocated_bytes","step_gc_s","process_peak_rss_bytes")
+
+
+def step_memory(solver,history,provenance):
+    """Join only measured steps and never expose the raw sidecar."""
+    def complete(stream):
+        return csv.DictReader(line for line in stream if line.endswith("\n"))
+    with solver.open() as stream:
+        rows = complete(stream)
+        if history is None and not set(MEMORY).issubset(rows.fieldnames or ()):
+            return {}
+        accepted = {int(r["step"]):r for r in rows}
+    if history is None:
+        samples = accepted.values()
+    else:
+        with history.open() as stream:
+            samples = list(complete(stream))
+    result = {}
+    for r in samples:
+        step = int(r["step"])
+        if history is not None and r["provenance"]!=provenance:
+            raise ValueError("Wrong memory history")
+        if step not in accepted:
+            continue
+        if step in result or any(r[k]!=accepted[step][k] for k in
+                                ("time_s","time_lo_s","dt_s","wall_s","newton","gmres")):
+            raise ValueError("Memory sample and accepted step disagree")
+        values = {k:float(r[k]) for k in (*MEMORY,"time_s","time_lo_s","dt_s","wall_s")}
+        if not all(math.isfinite(v) for v in values.values()) or any(values[k]<0 for k in MEMORY):
+            raise ValueError("Invalid memory counters")
+        result[step] = values
+    return result
+
+
 def join_ledgers(meta,files):
     """Populate per-step columns and cumulative budgets on one ordered timeline."""
     modes = {}
@@ -825,6 +859,11 @@ class Run:
             meta.pop("ir_replay_id",None)
             meta.pop("depth_replay_id",None)
             modes = join_ledgers(meta,self.files)
+            if self.managed and self.files["solver.csv"].is_file():
+                memory = step_memory(self.files["solver.csv"],self.files.get("memory"),
+                                     tracer.file_digest(self.root/"provenance.json"))
+                if memory:
+                    meta["step_memory"] = memory
             central = self.files["central_h2.csv"]
             if self.tracer or central.is_file():
                 if self.tracer and tracer.file_digest(self.root/"provenance.json")!=self.tracer["provenance"]:
@@ -934,7 +973,7 @@ def chemistry_page(root,*,extended=False):
     return page.replace(b"__TITAN_CSV__",content.encode())
 
 
-def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
+def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(), memory_logs=(),
            reversal_sha256=None, paired_sha256=None, clock_bundle=None, mesh_bundle=None,
            front_bundle=None, cloud_chemistry=False, **attachments):
     # Only explicitly pinned HTML files. No access to their parent
@@ -981,6 +1020,12 @@ def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(),
         pages[f"/{page}.html"]=raw
         features[flag]=True
     runs = prepare_runs(paths, info, **attachments)
+    for root,path in memory_logs:
+        run, = (r for r in runs if r.managed and r.root==root.resolve(strict=True))
+        if not path.is_file() or path.is_symlink() or "memory" in run.files:
+            raise ValueError("Expected a unique memory log")
+        step_memory(run.files["solver.csv"],path,tracer.file_digest(root/"provenance.json"))
+        run.files["memory"] = path
     standalone=None
     if not runs and (profiles_by_path or cloud_chemistry):
         # There is no catalog to link back to in standalone replay.
