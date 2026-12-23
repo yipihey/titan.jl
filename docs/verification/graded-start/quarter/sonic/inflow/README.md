@@ -44,6 +44,8 @@ mass interior to each face grows. See the [event-aligned comparison](../../../..
 Spatial convergence of the core remains unproven.
 The [inflow decomposition](terms/README.md) separates speed and density
 contributions and tests reconstruction at common spacing.
+The [steady-flow benchmark](steady/README.md) checks flux errors against
+analytic profiles and compares the first 7000 seconds on each mesh.
 
 [Samples](samples.csv) store enclosed mass and inward flux reconstructed
 with graded van Leer face density. Join to states by run and step.
