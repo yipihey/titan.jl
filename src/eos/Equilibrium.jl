@@ -771,7 +771,7 @@ function _MetalTypedSlot{S}() where {S}
     )
 end
 
-const _METAL_PRIMAL_CACHE_N = 256   # power of 2: holds all 100+ zones simultaneously without eviction
+const _METAL_PRIMAL_CACHE_N = 2048  # power of two for the hash mask, measured on dense cloud steps
 const _METAL_WARM_BUCKETS   = 64
 
 mutable struct _MetalPrimalSlot

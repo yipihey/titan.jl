@@ -51,16 +51,20 @@ const _W_SERIES = (1/2,-1/6,1/24,-1/120,1/720,-1/5040,1/40320,-1/362880,1/362880
 # the signed depth in every source and in the excess calculation.
 const _UNIT_ROUNDING = eps(Float64)/4
 
+@inline function _thin_weights(t)
+    # w = (1-q)/t, q = (1-exp(-t))/t. Evaluate the small-depth
+    # series once and recover both other weights without division.
+    w = evalpoly(t,_W_SERIES)
+    q = muladd(-t,w,1.0)
+    return muladd(-t,q,1.0),q,w
+end
+
 # q = mean transmission, w = path-mean response to integrated emissivity.
 # Both exist for zero extinction, including a finite spontaneous source.
 @inline function _weights(t)
     t isa Float64 && abs(t) <= _UNIT_ROUNDING && return (1.0,1.0,0.5)
     if abs(t) < _THIN_DEPTH
-        # w = (1-q)/t, q = (1-exp(-t))/t. Evaluate the small-depth
-        # series once and recover both other weights without division.
-        w = evalpoly(t,_W_SERIES)
-        q = muladd(-t,w,1.0)
-        return muladd(-t,q,1.0),q,w
+        return _thin_weights(t)
     end
     q = -expm1(-t)/t
     exp(-t),q,(1-q)/t
