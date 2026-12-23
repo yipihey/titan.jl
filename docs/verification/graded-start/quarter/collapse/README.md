@@ -303,6 +303,48 @@ volume is in cm³, T and T_direct are in K, and powers per gram are
 in erg/g/s. Stride 1 uses every interior sample. Exclude Run 107
 step 1155 from performance comparisons because it yielded its core.
 
+### What drives the advection difference?
+
+The [fixed-profile replay](advection.csv) follows the same density
+doubling. Changing only the evaluation grid and averaging Run 108's
+inputs onto Run 107's shells changes its integrated advection contrast
+by 0.30%. Exchanging specific internal energy profiles between runs
+nearly exchanges the contrasts.
+
+| Flow and clock | Energy profile | Grid | First minus ninth (10¹⁰ erg/g) |
+|---|---|---:|---:|
+| 107 | 107 | 137 | 13.695 |
+| 108 | 108 | 209 | 16.557 |
+| 108 | 108 | 137 | 16.607 |
+| 107 | 108 | 137 | 16.565 |
+| 108 | 107 | 137 | 13.728 |
+
+On the common grid the effect of exchanging energy profiles is
+2.870 or 2.878 in these units, depending on which flow is held
+fixed. With the same energy profile the two flows and clocks differ
+by at most 0.042. Different durations can compensate for different
+infall speeds. This experiment isolates the instantaneous transport
+operator integrated over saved states. Earlier numerical transport
+can still have shaped the energy profiles. Replacing an input to a
+flux calculation does not produce a self-consistent evolution.
+
+The native replay reconstructs the signed mass flux and specific
+internal energy at both faces using the graded limiter. Subtract the
+cell's specific energy from each face value before multiplying by the
+mass flux. Take inner minus outer, sum over each band and divide by
+band mass. All 1404 native shell powers agree with the original
+residual diagnostic within 1e−14 relative error. The CSV records
+the count and largest relative error per band.
+
+Pair fine shells by summing their volumes, mass and internal energy,
+retaining velocities at the common faces. In the swapped columns
+retain density, velocity and clock from nz. Interpolate the other
+run's specific energy linearly in common central density before
+reconstructing the face values. The conservative column interpolates
+shell energy and mass separately before dividing. This changes the
+two swapped contrasts by less than 0.007 in the table units. The
+CSV integrals are in erg/g and elapsed time is in seconds.
+
 ## Measurement
 
 Match mean hydrogen nuclei density X M/(m_H V) with X = 0.75 and
@@ -355,6 +397,12 @@ python3 -B scripts/graded_inner_heat.py "$out.heat" --integrate > "$out.heat/inn
 cmp "$out.heat/inner_heat.csv" docs/verification/graded-start/quarter/collapse/inner_heat.csv
 cmp "$out.heat/inner_integrals.csv" docs/verification/graded-start/quarter/collapse/inner_integrals.csv
 python3 -B -m unittest test.test_graded_inner_heat
+mkdir "$out.profiles"
+julia --project="$srcJ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_surface.jl "$LIT" "$J" "$out.profiles/137" 633 662 --flux
+julia --project="$srcQ" --startup-file=no --compiled-modules=existing -t1 scripts/graded_surface.jl "$LIT" "$Q" "$out.profiles/209" 640 696 --flux
+python3 -B scripts/graded_inner_advection.py "$out.profiles" "$out.heat" > "$out.advection"
+cmp "$out.advection" docs/verification/graded-start/quarter/collapse/advection.csv
+python3 -B -m unittest test.test_graded_inner_advection
 python3 -B -m unittest discover -s test -p test_graded_force_rate.py
 python3 -B -m unittest discover -s test -p test_graded_core.py
 ```
