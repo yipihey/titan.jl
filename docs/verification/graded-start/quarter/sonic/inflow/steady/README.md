@@ -77,6 +77,50 @@ The candidate has no production role. A physically evolving test would
 also need consistent energy and species fluxes. The analytic errors are
 not corrections to apply to a simulation.
 
+## Pressure support and gravitational work
+
+The [sphere tests](gravity.csv) compare the native upwind face,
+linear interpolation between radial midpoints, the bounded quadratic
+and the exact face value. Use a gas-only sphere with ρ = r^(−p) and
+m = 4π r^(3−p)/(3−p). At r = 1, write g = G m(1). Up to a constant,
+P = −g r^(2−2p)/(2−2p) solves dP/dr = −ρ G m(r)/r². Use exact
+volume averages of pressure and density in each shell. Singular
+profiles have finite enclosed mass and are sampled away from zero.
+These are spatial operator tests. They do not evolve an EOS state.
+
+For dual mass M, face area A and binding derivative jump D, report
+
+```text
+support     = A (P_left − P_right)/(M g) − 1
+flux_error  = reconstructed face density − 1
+correction  = A (reconstructed face density) D/(M g) − 1
+```
+
+Support measures the pressure force excess relative to gravity.
+Correction is the [signed gas correction](../../dense/jump/layer/refinement/README.md)
+divided by signed gravitational momentum work for an infinitesimal
+velocity of either sign. Both powers vanish at rest. No velocity
+perturbation enters the pressure calculation.
+
+At Run 108 spacing (n = 4), inward results are percentages.
+
+| p | Support | Native flux error | Centered flux error | Quadratic flux error | Correction with exact density |
+|---|---:|---:|---:|---:|---:|
+| 0 | −0.277 | 0 | 0 | 0 | +0.693 |
+| 1.5 | −0.226 | −0.234 | +0.156 | +0.028 | +0.069 |
+| 2 | −0.139 | −0.347 | +0.278 | +0.051 | 0 |
+
+For p = 2 the nodal potential is constant and D = G M/r. Consequently
+the correction equals the mass flux error for any of the four methods.
+For p = 0 all methods give exact flux and a nonzero work mismatch.
+The sign reversal seen with centered interpolation in the cloud can
+therefore occur on a smooth profile. A smaller correction alone cannot
+rank flux accuracy. At fixed shell states the same pressure deficit
+remains with all methods. Under refinement the pressure error tends
+to second order for all three spheres. The nonconstant profiles give
+second-order flux accuracy for native and centered, third for quadratic,
+in both directions. Production transport remains unchanged.
+
 ## Reproduction
 
 Use Julia 1.12.6, the project Manifest and the [parent archive](../README.md).
@@ -84,11 +128,13 @@ Use a new output directory. The script checks checkpoint hashes and all
 180 native rates against independent Python reconstruction. Exclude
 Run 107 steps 1028–1030 from timing comparisons as a precaution because
 the checks briefly borrowed that CPU slot.
+The gravity checks also borrowed time during steps 1080 and 1081.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
 julia --project=. --startup-file=no --compiled-modules=existing -t1 test/test_spherical_inflow.jl
 julia --project=. --startup-file=no --compiled-modules=existing -t1 scripts/spherical_inflow.jl > analytic.csv
+julia --project=. --startup-file=no --compiled-modules=existing -t1 scripts/spherical_inflow.jl gravity > gravity.csv
 data=docs/verification/graded-start/quarter/sonic/inflow
 python3 -B scripts/spherical_replay.py julia "$F" "$J" "$Q" "$data" "$out"
 python3 -B -m unittest test.test_spherical_replay test.test_graded_inflow_terms

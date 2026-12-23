@@ -147,6 +147,8 @@ column is the signed work −M u g, with mass_ marking the mass interval.
 The centered calculation changes the sign on all grids. It holds the
 trajectory fixed and does not test stability or accuracy of replacing
 the limited upwind flux. No production equations or inputs changed.
+The [analytic spheres](../../../../inflow/steady/README.md) isolate
+the roles of face density and pressure support on smooth profiles.
 
 ## Measurement
 
