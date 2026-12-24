@@ -86,6 +86,10 @@ corresponds to 1.72e34 erg. The derivatives indicate sensitivity to
 tiny state changes. They neither establish their origin nor provide
 a correction to the ledger.
 
+The [compensated tracer experiment](tracers/README.md) removes the
+observed outer abundance drift on both paths. The two-half-step
+energy imbalance still grows, so this only explains part of the effect.
+
 ## Reproduce
 
 Use the pinned [Run 110 inputs](../README.md), solver checkout

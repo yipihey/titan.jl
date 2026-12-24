@@ -19,6 +19,24 @@ def read(name):
 
 
 class Front(unittest.TestCase):
+    def test_tracer_replay(self):
+        from math import fsum
+        from refinement_cost import stamp
+        control = read("substeps.csv")
+        trial = read("tracers/substeps.csv")
+        self.assertEqual([(r["bins"],r["bin"]) for r in trial],[("1","1"),("2","1"),("2","2")])
+        for a,b in zip(control[:3],trial,strict=True):
+            for key in ("from","time"):
+                self.assertEqual(stamp(a,key),stamp(b,key))
+            for key in ("dt_used","niters","mode","rejected_newton","rejected_error"):
+                self.assertEqual(a[key],b[key])
+        for row,counts in zip(read("tracers/resolution.csv"),read("tracers/changes.csv"),strict=True):
+            steps = [s for s in trial if s["bins"]==row["bins"]]
+            self.assertEqual(row["bins"],counts["bins"])
+            self.assertEqual(int(counts["changed_trial"]),0)
+            self.assertGreater(int(counts["changed_control"]),0)
+            self.assertEqual(float(row["imbalance_erg"]),fsum(float(s["imbalance"]) for s in steps))
+
     def test_storage(self):
         from math import fsum
         from graded_front_storage import TERMS, bands
