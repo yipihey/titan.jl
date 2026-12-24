@@ -34,7 +34,8 @@ of shell 55), about 8% of the local Run 110 inflow. This is inside
 the hydrostatic boundary at face 60. The maximum absolute H₂
 abundance difference is 7.38e−5 in shell 69. The integrated escaping
 H₂ energies agree to 1e−13 relative, which does not establish local
-convergence. A tighter replay is needed to judge the velocity difference.
+convergence. See the [tighter replay](tight/README.md) for a third resolution
+and an independent test of the infrared flux.
 
 [Profiles](profiles.csv) give shell density (high word, g/cm³),
 temperature (K), H₂ abundance, outer radius (cm) and outer face

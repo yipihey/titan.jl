@@ -10,10 +10,10 @@ from graded_crossing import write
 from refinement_cost import remaining, stamp
 
 
-def main(parent, branch, log110, log111, out):
+def compare_pair(fine_run, coarse_run, out):
     states, work, diagnostics = [], [], []
     out.mkdir()
-    for run, root, log, last in [(110, parent, log110, 1092), (111, branch, log111, 1026)]:
+    for run, root, log, last in (fine_run, coarse_run):
         stream = io.StringIO(log.read_text())
         validate_history(root, stream, file_digest(root/"provenance.json"))
         rows = window(read(log), 955, last)
@@ -39,13 +39,22 @@ def main(parent, branch, log110, log111, out):
     profiles = []
     for i, r in enumerate(a["r"][1:]):
         row = dict(shell=i+1, r_out=r)
-        for run, s in [(110, a), (111, b)]:
+        for run, s in [(fine_run[0], a), (coarse_run[0], b)]:
             for key in ("rho", "T", "x_chem_2"):
                 row[f"{key}_{run}"] = s[key][i]
             row[f"w_outer_{run}"] = s["w"][i+1]
             row[f"u_outer_{run}"] = s["u"][i+1]
         profiles.append(row)
     write(out/"profiles.csv", profiles)
+
+
+def main(parent, branch, log110, log111, out, tight=None, tight_log=None):
+    if (tight is None) != (tight_log is None):
+        raise ValueError("Specify both the tight run and its allocation history")
+    reference = (110, parent, log110, 1092)
+    compare_pair(reference, (111, branch, log111, 1026), out)
+    if tight is not None:
+        compare_pair(("tight", tight, tight_log, 1224), reference, out/"tight")
 
 
 if __name__ == "__main__":
