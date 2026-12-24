@@ -3,9 +3,9 @@ include("graded_line_options.jl")
 using Titan.StellarDiagnostics: sound_speed
 using Titan.Constants: M_SUN, R_SUN
 
-function passage_sample(st,cfg,out,label,n)
+function passage_sample(st,cfg,out,label,n,faces)
     # Each measurement uses the shell immediately outside its common face.
-    for face in (15,16)
+    for face in faces
         k = face*n
         m(i) = st.m[i+1]/M_SUN
         mass = [m(i)-m(i-1) for i in k+1:k+n]
@@ -18,13 +18,13 @@ function passage_sample(st,cfg,out,label,n)
     end
 end
 
-function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0,observe=nothing)
+function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0,faces=(15,16),observe=nothing)
     st,stage = copy(start),copy(start)
     L = Experiment.check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
     lines = H2Coupling(tables,st.nz)
     check_h2_mode(st,cfg,lines)
-    split>0 && passage_sample(st,cfg,out,label,split)
+    split>0 && passage_sample(st,cfg,out,label,split,faces)
     while refinement_clock(st)<(target,0.)
         before = copy(st)
         gm,nt,nr = nk.gmres_total,lines.transfers,lines.reuses
@@ -56,7 +56,7 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0
                   end_relative=lines.endpoint.relative,end_thermal=lines.endpoint.thermal)
         Experiment.append_row(joinpath(out,"detail.csv"),detail)
         isnothing(observe) || observe(row,tm.bytes)
-        split>0 && passage_sample(st,cfg,out,label,split)
+        split>0 && passage_sample(st,cfg,out,label,split,faces)
         println(row)
         flush(stdout)
         if label in ("both","fixed")
@@ -70,7 +70,7 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0
     st
 end
 
-function curvature_interval(tables,cfg,bc,start,target,out,refs,control;split=0)
+function curvature_interval(tables,cfg,bc,start,target,out,refs,control;split=0,faces=(15,16))
     # A fourfold curvature tolerance change would double a step on a smooth
     # quadratic trajectory. Keep the actual controller and all closure tests.
     trials = split>0 ? (("loose",4.),) : (("loose",4.),("tight",0.25))
@@ -79,7 +79,7 @@ function curvature_interval(tables,cfg,bc,start,target,out,refs,control;split=0)
         d["solver"]["dterr_rtol"] *= factor
         trial = Titan.Config.config_from_dict(d)
         Titan.Config.config_to_dict(trial)==d || error("Unrelated config change")
-        st = evolve_interval(tables,trial,bc,start,target,out,label,refs;split)
+        st = evolve_interval(tables,trial,bc,start,target,out,label,refs;split,faces)
         st.r==control.r || error("Different grids")
         for k in 1:st.nz
             row = (;label,rtol=trial.solver.dterr_rtol,k,r_cm=st.r[k+1],
@@ -96,15 +96,20 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";
                        backend=nothing,original_iteration=false)
     isnothing(backend) || mode=="adaptive" || error("Backend comparison requires adaptive steps")
     original_iteration && isnothing(backend) && error("Need a backend to compare")
-    mode in ("adaptive","fixed","curvature","passage") || error("Unknown interval mode")
+    mode in ("adaptive","fixed","curvature","passage","depletion") || error("Unknown interval mode")
     first = parse(Int,first_step)
     n = parse(Int,count)
     n>=3 || error("Need a restart point before the two final control steps")
     steps = first:first+n
     tables = replay_tables(lit,root)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
-    first>=0 && latest.step>=last(steps) && cfg.solver.h2_iteration===:secant && !cfg.solver.h2_local_start ||
-        error("Expected secant control")
+    first>=0 && latest.step>=last(steps) || error("Unavailable interval")
+    if mode=="depletion"
+        latest.nz==209 && cfg.solver.h2_iteration===:midpoint_secant && cfg.solver.h2_local_start ||
+            error("Expected the Run 110 iteration settings")
+    else
+        cfg.solver.h2_iteration===:secant && !cfg.solver.h2_local_start || error("Expected secant control")
+    end
     mkdir(out)
     paths = [joinpath(root,"ck",@sprintf("ck_%09d.h5",i)) for i in steps]
     hashes = Experiment.digest.(paths)
@@ -128,16 +133,17 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";
         end
         return
     end
-    if mode=="passage"
+    if mode in ("passage","depletion")
         # Reuse the archived prefix, verify the last complete step exactly
         # and integrate only the scheduled half step beyond that checkpoint.
-        split = Dict(101=>1,137=>2,209=>4)[latest.nz]
+        # Depletion uses the narrower common volumes of Runs 107 and 110.
+        split,faces = mode=="depletion" ? (2,(29,30)) : (Dict(101=>1,137=>2,209=>4)[latest.nz],(15,16))
         for i in first:last(steps)-2
-            passage_sample(refs[i],cfg,out,"archive",split)
+            passage_sample(refs[i],cfg,out,"archive",split,faces)
         end
-        control = evolve_interval(tables,cfg,bc,refs[last(steps)-2],target,out,"control",refs;split)
+        control = evolve_interval(tables,cfg,bc,refs[last(steps)-2],target,out,"control",refs;split,faces)
         control.step==last(steps) || error("Control missed the archived prefix")
-        curvature_interval(tables,cfg,bc,refs[first],target,out,refs,control;split)
+        curvature_interval(tables,cfg,bc,refs[first],target,out,refs,control;split,faces)
         hashes==Experiment.digest.(paths) || error("Changed inputs")
         return
     end

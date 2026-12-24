@@ -17,6 +17,48 @@ DEPLETION = ROOT/"docs/verification/graded-transfer/options/cloud209/branch/fron
 
 
 class Passage(unittest.TestCase):
+    def test_depletion_replay(self):
+        from allocation_windows import summarize as window
+        from graded_passage import stamp
+        folder = DEPLETION/"replay"
+        prefix = read(folder/"prefix.csv")
+        control,trial = summarize(folder,prefix=prefix)
+        for actual,saved in zip((control,trial),read(folder/"summary.csv"),strict=True):
+            self.assertEqual(actual["label"],saved["label"])
+            for key in actual.keys()-{"label"}:
+                self.assertEqual(actual[key],float(saved[key]))
+        self.assertEqual((control["steps"],trial["steps"]),(131,69))
+        times = crossings(folder,depletion=True)
+        self.assertEqual(len(times),8)
+        for t,s in zip(times,read(folder/"crossings.csv"),strict=True):
+            for key in t:
+                self.assertEqual(t[key],s[key] if key in ("grid","field") else float(s[key]))
+        for a,b in zip(times[::2],times[1::2]):
+            self.assertLess(max(a["lower"],b["lower"]),min(a["upper"],b["upper"]))
+        samples = {r["step"]:r for r in read(DEPLETION/"samples.csv") if r["run"]=="110"}
+        for r in read(folder/"inputs.csv"):
+            if r["step"] in samples:
+                self.assertEqual(r["hash"],samples[r["step"]]["sha256"])
+        for r in read(folder/"markers.csv"):
+            if r["label"]=="archive" and r["step"] in samples:
+                x = samples[r["step"]]["x"+str(int(r["face"])+1)]
+                self.assertAlmostEqual(float(r["x"]),float(x),places=13)
+        rows = read(folder/"steps.csv")
+        detail = read(folder/"detail.csv")
+        for r,s in zip(rows,detail,strict=True):
+            self.assertEqual((r["label"],r["step"]),(s["label"],s["step"]))
+            self.assertEqual(int(s["reject_newton"]),0)
+        worker = read(folder/"worker.csv")
+        for r,s in zip(worker,prefix+rows[:1],strict=True):
+            self.assertEqual(r["step"],s["step"])
+            self.assertEqual((float(r["time_s"]),float(r["time_lo_s"])),stamp(s))
+        totals = window(worker,711,840)
+        self.assertEqual(totals["h2_transfers"]+int(rows[1]["transfers"]),control["transfers"]-1)
+        self.assertAlmostEqual(totals["wall_s"]+float(rows[1]["wall"]),9132.966913462)
+        self.assertAlmostEqual(fsum(float(r["wall"]) for r in rows[2:]),5205.541639666)
+        self.assertEqual(sum(int(r["reject_error"]) for r in detail[2:]),6)
+        self.assertEqual(sum(int(r["bytes"]) for r in detail[2:]),63372977472)
+
     def test_common_volume_depletion(self):
         from graded_depletion import abundance,compare as depletion
         from compare_cloud_forces import R_SUN

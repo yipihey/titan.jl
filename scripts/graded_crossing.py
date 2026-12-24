@@ -49,15 +49,16 @@ def crossing(series,key,level):
     return a,b,a["elapsed"]+dt*(a[key]-level)/(a[key]-b[key])
 
 
-def compare(coarse,fine,labels=("coarse","fine")):
-    for face in (15,16):
+def compare(coarse,fine,labels=("coarse","fine"),*,first_face=15,levels=(.3,.2,.1)):
+    faces = first_face,first_face+1
+    for face in faces:
         radii = {(r["r"],r["outer"]) for grid in (coarse,fine) for r in grid if r["face"]==face}
         if len(radii)!=1 or not all(0<r<R<float("inf") for r,R in radii):
             raise ValueError("Expected common fixed radii")
-    for key,level in (("sonic",0.),("x",.3),("x",.2),("x",.1)):
+    for key,level in [("sonic",0.)]+[("x",x) for x in levels]:
         for grid,rows in zip(labels,(coarse,fine),strict=True):
             (a,b,t),(c,d,u) = [crossing([r for r in rows if r["face"]==j],key,level)
-                                for j in (15,16)]
+                                for j in faces]
             yield dict(grid=grid,field=key,level=level,first=b["step"],last=d["step"],
                        lower=c["elapsed"]-b["elapsed"],seconds=u-t,upper=d["elapsed"]-a["elapsed"])
 
