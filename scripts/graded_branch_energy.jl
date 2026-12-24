@@ -30,6 +30,23 @@ function shell_energies(st,cfg,halo)
     end
 end
 
+function storage_increment(a,b,step,k,T)
+    # Exact product difference with end mass and start specific energy.
+    thermal = b.mass*(BigFloat(b.e)-a.e)
+    mass_term = (b.mass-a.mass)*a.e
+    change(key) = Float64(getproperty(b,key)-getproperty(a,key))
+    row = (;step,k,T,e=b.e,mass=Float64(b.mass),
+           spacing=Float64(b.mass*eps(b.e)),thermal=Float64(thermal),
+           ordinary=Float64(b.mass*(BigFloat(b.u)-a.u)),
+           shifted=Float64(b.mass*(BigFloat(b.v)-a.v)),
+           offset=Float64(b.mass*(b.offset-a.offset)),
+           shift_spacing=Float64(b.mass*eps(b.v)),
+           mass_term=Float64(mass_term),kinetic=change(:kinetic),
+           turbulent=change(:turbulent),gravity=change(:gravity),radiation=change(:radiation))
+    all(isfinite,values(row)) || error("Nonfinite storage increment")
+    row
+end
+
 function storage_audit(lit,root,out,first,last)
     replay_tables(lit,root)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
@@ -47,19 +64,7 @@ function storage_audit(lit,root,out,first,last)
         Experiment.append_row(joinpath(out,"checkpoints.csv"),(;step,sha))
         if previous!==nothing
             for (k,(a,b)) in enumerate(zip(previous,current))
-                # Exact product difference with end mass and start specific energy.
-                thermal = b.mass*(BigFloat(b.e)-a.e)
-                mass_term = (b.mass-a.mass)*a.e
-                change(key) = Float64(getproperty(b,key)-getproperty(a,key))
-                row = (;step,k,T=st.T[k],e=b.e,mass=Float64(b.mass),
-                       spacing=Float64(b.mass*eps(b.e)),thermal=Float64(thermal),
-                       ordinary=Float64(b.mass*(BigFloat(b.u)-a.u)),
-                       shifted=Float64(b.mass*(BigFloat(b.v)-a.v)),
-                       offset=Float64(b.mass*(b.offset-a.offset)),
-                       shift_spacing=Float64(b.mass*eps(b.v)),
-                       mass_term=Float64(mass_term),kinetic=change(:kinetic),
-                       turbulent=change(:turbulent),gravity=change(:gravity),radiation=change(:radiation))
-                all(isfinite,values(row)) || error("Nonfinite storage increment")
+                row = storage_increment(a,b,step,k,st.T[k])
                 Experiment.append_row(joinpath(out,"shells.csv"),row)
             end
         end

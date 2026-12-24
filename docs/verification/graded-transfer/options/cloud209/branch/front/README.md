@@ -49,16 +49,49 @@ on both halvings. It shrinks by a factor of 2.83. The controller
 score shrinks faster. It describes curvature and does not directly
 measure endpoint error. The signed energy imbalance changes sign
 and grows in magnitude. Its absolute ratio to integrated flux work
-rises from 1.10e−4 to 4.73e−4. The [earlier storage audit](../README.md)
-concerns other steps. The cause here has not been established.
+rises from 1.10e−4 to 4.73e−4.
 This local check does not justify loosening tolerances or predict
 accumulated trajectory error.
+
+## Where does the energy difference arise?
+
+The outer ten shells account for 96% and 102% of the **signed change**
+in imbalance. Large contributions inside shell 200 largely cancel,
+including those at the H₂ front. The change in integrated flux work
+is at most 5.41e27 erg. These comparisons isolate differences between
+paths and cannot identify an error common to all three.
+
+| Finer minus coarser | Imbalance (erg) | Storage in 200–209 (erg) | Temperature tangent (erg) | Nuclear composition tangent (erg) |
+|---|---:|---:|---:|---:|
+| 2 − 1 | −8.119e34 | −7.793e34 | −7.406e34 | −2.022e34 |
+| 4 − 2 | +2.035e35 | +2.076e35 | +1.640e35 | +4.064e34 |
+
+[Storage](storage.csv) uses the [same shell accounting](../README.md)
+with 256-bit differences of the solver's binary64 energies. The gas
+terms are finer mass times change in specific energy (`thermal`, including
+composition) and coarser specific energy times change in mass. The sum
+over all shells and terms agrees with the change in the substep energy
+ledger to within 3.3e22 erg.
+
+[Outer shell derivatives](outer.csv) apply the gas EOS differential to
+the saved state differences at the coarser and finer (`end_`) endpoints.
+`dT` is in K. Each energy contribution includes the finer shell mass.
+`nuclear` measures sensitivity to the stored nuclear abundances.
+It gives no evidence of burning. All remaining inputs together contribute
+less than 2.5e30 erg in magnitude after summation. The two endpoint
+derivatives agree closely, yet the summed linear prediction differs
+from the directly differenced gas term by 1.65e34 and 3.05e33 erg.
+For scale, one binary64 spacing in shell 209's specific energy alone
+corresponds to 1.72e34 erg. The derivatives indicate sensitivity to
+tiny state changes. They neither establish their origin nor provide
+a correction to the ledger.
 
 ## Reproduce
 
 Use the pinned [Run 110 inputs](../README.md), solver checkout
 f441d875, Julia 1.12.6 and a fresh output directory. Run 107 lent
-its core during step 1173. Exclude that step from worker timings.
+its core for the replay and storage checks. Exclude steps 1173–1176
+from worker timings as a precaution.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 JULIA_NUM_THREADS=1
@@ -69,5 +102,8 @@ julia --project="$qt" --startup-file=no --compiled-modules=existing -t1 scripts/
 h5diff -q "$B/ck/ck_000000769.h5" "$out/bins-1.h5"
 python3 -B scripts/refinement_cost.py "$B" "$out"
 python3 -B scripts/graded_front_error.py "$B" "$out" | cmp - "$d/changes.csv"
+julia --project="$qt" --startup-file=no --compiled-modules=existing -t1 scripts/graded_front_storage.jl "$LIT" "$B" "$out" "$out/terms"
+python3 -B scripts/graded_front_storage.py "$out/terms/increments.csv" | cmp - "$d/storage.csv"
+cmp "$out/terms/outer.csv" "$d/outer.csv"
 python3 -B -m unittest test.test_graded_front_error
 ```
