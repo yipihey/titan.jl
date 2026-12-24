@@ -693,6 +693,23 @@ the verification command. This requires coverage through the specified
 step and still checks all later data in the archived record.
 The default requires an exact match to the requested length.
 
+For a v2.4 branch created with `bin/titan branch --rtol`, pass the
+expected new tolerance explicitly. Use absolute step numbers and a
+separate record for each branch. For example, to check a branch
+starting at 954 with its first two accepted steps, use
+
+```sh
+python3 -B scripts/cloud_prefix.py "$CHILD" 956 "$RECORD" --parent "$RUN" --trial-rtol 0.00125 --extend
+python3 -B scripts/cloud_prefix.py "$CHILD" 956 "$RECORD" --parent "$RUN" --trial-rtol 0.00125
+```
+
+This requires h5diff with `--exclude-attribute`. It checks the
+starting state, controller and metadata against the parent, verifies
+both archived source trees and requires the same recorded runtime.
+Only `solver.dterr_rtol` may change in the configuration. A tolerance
+trial remains a separate experiment. Without `--trial-rtol` the
+parent check still requires identical configurations.
+
 Extending the record compares it with the managed run.
 This checks the checkpoint step, elapsed seconds and Δt against the
 histories, checks stage order for each integrator and compares all
