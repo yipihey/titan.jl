@@ -63,8 +63,17 @@ closure was below 1.24e−13. Reloading trial step 3 reproduced both
 subsequent states exactly. The standalone checks cover mixed lines,
 continuum gain, emission and forced premature convergence.
 
-No production change follows from this result. Later collapse needs a
-different optimization because the expensive rays cross opaque gas.
+Keep all 231 lines in production. At checkpoint 399 the measured
+difference was only 5 ms in 6.6 s. By checkpoint 600 even the
+population-dependent screen identified just 3.43% of active bins
+at the same depth cut. The early timing pair alone cannot establish
+a sustained speedup.
+
+The offline column driver selects the `column` comparison in
+`graded_line_interval.jl`. Both sides retain the archived secant
+iteration so the only intervention is the first sweep. The ordinary
+`adaptive` comparison changes iteration settings and answers a
+different question.
 
 ## Reproduction
 

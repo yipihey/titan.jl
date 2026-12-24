@@ -92,11 +92,11 @@ function curvature_interval(tables,cfg,bc,start,target,out,refs,control;split=0,
     end
 end
 
-function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";
-                       backend=nothing,original_iteration=false)
-    isnothing(backend) || mode=="adaptive" || error("Backend comparison requires adaptive steps")
-    original_iteration && isnothing(backend) && error("Need a backend to compare")
-    mode in ("adaptive","fixed","curvature","passage","depletion") || error("Unknown interval mode")
+function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";backend=nothing)
+    mode in ("adaptive","fixed","curvature","passage","depletion","column","metal") ||
+        error("Unknown interval mode")
+    (mode in ("column","metal")) == !isnothing(backend) ||
+        error("Only column and metal comparisons require a backend")
     first = parse(Int,first_step)
     n = parse(Int,count)
     n>=3 || error("Need a restart point before the two final control steps")
@@ -147,20 +147,20 @@ function line_interval(lit,root,out,first_step="309",mode="adaptive",count="4";
         hashes==Experiment.digest.(paths) || error("Changed inputs")
         return
     end
-    trial = original_iteration ? cfg : mode=="adaptive" ? line_config(cfg,true,true) : nothing
-    if isnothing(backend)
-        control = evolve_interval(tables,cfg,bc,refs[first],target,out,"control",refs)
-    else
-        label = original_iteration ? "control" : "cpu"
-        control = evolve_interval(tables,trial,bc,refs[first],target,out,label,refs;
-                                  observe=backend(false,out))
-    end
+    # Column screening keeps archived secant settings on both sides.
+    # The historical Metal comparison uses local starts on both sides.
+    # Only the archived control can be checked step by step against refs.
+    baseline = mode=="metal" ? line_config(cfg,true,true) : cfg
+    label = mode=="metal" ? "cpu" : "control"
+    observe = isnothing(backend) ? nothing : backend(false,out)
+    control = evolve_interval(tables,baseline,bc,refs[first],target,out,label,refs;observe)
     control.step==last(steps) || error("Control missed the archived prefix")
     if mode=="curvature"
         curvature_interval(tables,cfg,bc,refs[first],target,out,refs,control)
         hashes==Experiment.digest.(paths) || error("Changed inputs")
         return
     end
+    trial = mode=="adaptive" ? line_config(cfg,true,true) : baseline
     observe = isnothing(backend) ? nothing : backend(true,out)
     both = evolve_interval(tables,trial,bc,refs[first],target,out,"both",refs;observe)
     start,c = load_checkpoint(joinpath(out,"step-$(both.step-2).h5"))

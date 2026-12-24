@@ -45,5 +45,5 @@ end
 if abspath(PROGRAM_FILE)==(@__FILE__)
     lit,root,out,start,count = ARGS
     Threads.nthreads()==1 && Experiment.BLAS.get_num_threads()==1 || error("One thread required")
-    line_interval(lit,root,out,start,"adaptive",count;backend=monitor_column,original_iteration=true)
+    line_interval(lit,root,out,start,"column",count;backend=monitor_column)
 end
