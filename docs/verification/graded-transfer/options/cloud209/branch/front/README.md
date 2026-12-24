@@ -89,6 +89,9 @@ a correction to the ledger.
 The [compensated tracer experiment](tracers/README.md) removes the
 observed outer abundance drift on both paths. The two-half-step
 energy imbalance still grows, so this only explains part of the effect.
+The separate [coupled binding-energy replay](binding/README.md)
+improves the full step but gives mixed results for the half-steps
+when both paths use the same accounting.
 
 ## Reproduce
 

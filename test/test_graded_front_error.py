@@ -19,6 +19,36 @@ def read(name):
 
 
 class Front(unittest.TestCase):
+    def test_binding_energy_ledgers(self):
+        from math import fsum, ulp
+        from refinement_cost import stamp
+        rows = read("binding/crosscheck.csv")
+        self.assertEqual([(r["label"],int(r["bins"])) for r in rows],
+                         [(label,n) for label in ("control","trial") for n in (1,2)])
+        ref = read("substeps.csv")
+        trial = read("binding/substeps.csv")
+        self.assertEqual(len(trial),3)
+        for a,b in zip(ref[:3],trial,strict=True):
+            for field in ("bins","bin","mode","dt_used","niters"):
+                self.assertEqual(a[field],b[field])
+            for field in ("from","time"):
+                self.assertEqual(stamp(a,field),stamp(b,field))
+        for r in rows:
+            control = r["label"]=="control"
+            steps = [s for s in (ref if control else trial) if s["bins"]==r["bins"]]
+            def total(key):
+                return fsum(float(s[key]) for s in steps)
+            ordinary,restored,correction = (float(r[k]) for k in ("ordinary","restored","correction"))
+            # Independent 256-bit shell sum vs two-word solver totals.
+            # Each substep and both CSV endpoints round to binary64.
+            rounding = (len(steps)+2)*ulp(ordinary)
+            self.assertLessEqual(abs(fsum([restored,-ordinary,-correction])),rounding)
+            self.assertLessEqual(abs(total("dE_tot")-(ordinary if control else restored)),rounding)
+            for energy,delta in ((ordinary,0.),(restored,correction)):
+                direct = fsum([energy,total("flux_work"),-total("src_net")])
+                reported = total("imbalance")+delta-(0. if control else correction)
+                self.assertLessEqual(abs(direct-reported),rounding)
+
     def test_tracer_replay(self):
         from math import fsum
         from refinement_cost import stamp
