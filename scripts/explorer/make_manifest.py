@@ -86,9 +86,19 @@ def scan_run(root, name, log, label, running_age, now, want_perf):
     last = dict(zip(sc, fr[-1]["s"])) if fr else {}
     files = [os.path.join(d, x) for x in ("frames.f32", "frames.json", "track.csv", "perf.csv")]
     files = [x for x in files if os.path.exists(x)]
+    f32_path = os.path.join(d, "frames.f32")
+    f32_stat = os.stat(f32_path) if os.path.exists(f32_path) else None
+    f32_bytes = f32_stat.st_size if f32_stat else 0
+    stats = [os.stat(x) for x in files]
+    total_bytes = sum(s.st_size for s in stats)
+    max_mtime_ns = max((s.st_mtime_ns for s in stats), default=0)
     e = dict(name=name, label=None, status="stopped", step=None, t_yr=finite(last.get("t_yr")), log_step=None, log_t_s=None,
-             wall_s=None, frames=len(fr), nz=None, ng=None, bytes=sum(os.path.getsize(x) for x in files),
-             mtime=int(max(os.path.getmtime(x) for x in files)), data_time=None, perf=False, commit=None, banner=None)
+             wall_s=None, frames=len(fr), nz=None, ng=None, bytes=total_bytes,
+             mtime=int(max((s.st_mtime for s in stats), default=0)),
+             version=f"{max_mtime_ns}:{total_bytes}:{len(fr)}",
+             binary_version=f"{f32_stat.st_size}:{f32_stat.st_mtime_ns}" if f32_stat else None,
+             sparse_profiles=bool(len(fr) > 96 or f32_bytes > 12_000_000),
+             data_time=None, perf=False, commit=None, banner=None)
     if last.get("step") is not None:
         e["step"] = int(last["step"])
     if last.get("nz") is not None:
