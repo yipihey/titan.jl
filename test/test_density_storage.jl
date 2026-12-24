@@ -3,6 +3,31 @@ using Test, ForwardDiff, HDF5
 include("../scripts/background_balance.jl")
 using Titan.Trbdf2: B_BDF, combine_bdf2_old
 using Titan.Residuals: _mass_storage, _internal_storage, _density_update
+using Titan.Residuals: _tracer_transport
+using Titan.Trbdf2: _fraction_history
+
+@testset "Compensated tracer transport" begin
+    for q in (0.75996, 1.92e-5, 0.06, 1e-30)
+        mn, mg = 8.806895628838776e36, 8.8068956288398e36
+        ms = mg + B_BDF*(mg-mn)
+        @test _fraction_history(q,q,mg,mn,ms,true) == q
+        # A sub-spacing mass change must still carry the same fraction.
+        dm = eps(mg)/4
+        @test _tracer_transport(q,q,mg,mg,1.,0.,0.,q,q,dm,true) == q*dm
+        @test iszero(_tracer_transport(q,q,mg,mn,1.,mg-mn,0.,q,q,0.,true))
+        @test _fraction_history(q,q,mg,mn,ms,false) ==
+              (mg*q + B_BDF*(mg*q-mn*q))/ms
+    end
+    # Compare the full conservative expression including its Jacobian.
+    function transport(x,compensated)
+        m,q,fl,fr,ql,qr = x
+        _tracer_transport(q,0.25,m,8.,2.,fl,fr,ql,qr,(m-8.)/2+fr-fl,compensated)
+    end
+    x = [9.,0.125,-2.,-3.,0.5,0.375]
+    @test transport(x,true) == transport(x,false)
+    @test ForwardDiff.gradient(z->transport(z,true),x) ==
+          ForwardDiff.gradient(z->transport(z,false),x)
+end
 
 @testset "Fixed-grid density increments" begin
     (;st,cfg,bc) = bath_state(5,0.1,0.,true)

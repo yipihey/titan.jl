@@ -1,3 +1,10 @@
+# Split conserved tracer transport around the old fraction. Its constant
+# part follows the same compensated mass equation, including both faces.
+@inline function _tracer_transport(q, q0, m, m0, dt, fl, fr, ql, qr, mass_row, compensated)
+    compensated || return (m*q - m0*q0)/dt + (fr*qr - fl*ql)
+    q0*mass_row + m*(q-q0)/dt + (fr*(qr-q0) - fl*(ql-q0))
+end
+
 # In LTE, rounding cκE and then subtracting the emissivity can leave
 # a spurious heat source of order one gas tolerance per shell. Recover
 # the low part of the stage average for the explicit product only.
@@ -1355,8 +1362,9 @@ end
             fm_row[nb] = zero(T)
             @inbounds for k in 1:nz
                 off = (k - 1) * neqn
-                R[off + ix] = (dmn[k] * xn[s, k] - old.dm[k] * old.x_chem[s, k]) / dt +
-                              (dmdt[k + 1] * xf_row[k + 1] - dmdt[k] * xf_row[k]) +
+                R[off + ix] = _tracer_transport(xn[s,k], old.x_chem[s,k], dmn[k], old.dm[k], dt,
+                              dmdt[k], dmdt[k+1], xf_row[k], xf_row[k+1],
+                              R[off+L.id], cfg.hydro.compensated_density) +
                               (fm_row[k + 1] - fm_row[k]) -
                               dmθ[k] * dx_dt[s, k]
             end
@@ -1394,8 +1402,9 @@ end
             fm_row[nb] = zero(T)
             @inbounds for k in 1:nz
                 off = (k - 1) * neqn
-                R[off + iy] = (dmn[k] * Yn[i, k] - old.dm[k] * old.Y_nuc[i, k]) / dt +
-                              (dmdt[k + 1] * Yf_row[k + 1] - dmdt[k] * Yf_row[k]) +
+                R[off + iy] = _tracer_transport(Yn[i,k], old.Y_nuc[i,k], dmn[k], old.dm[k], dt,
+                              dmdt[k], dmdt[k+1], Yf_row[k], Yf_row[k+1],
+                              R[off+L.id], cfg.hydro.compensated_density) +
                               (fm_row[k + 1] - fm_row[k]) -
                               dmθ[k] * Ydot_z[i, k]
             end

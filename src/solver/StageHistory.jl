@@ -1,3 +1,11 @@
+# Rearrange (m*q)* / m* around the TR stage so constant fractions are
+# exact even when the two stage masses differ. Keep legacy arithmetic
+# for runs without compensated mass storage.
+@inline function _fraction_history(qg, qn, mg, mn, ms, compensated)
+    compensated || return _cb(mg*qg, mn*qn) / ms
+    qg + B_BDF * (mn * (qg - qn)) / ms
+end
+
 """
 Build the combined BDF2 "old" state `y* = y_γ + B (y_γ - y_n)` on conserved quantities
 (mass, gas internal energy, radiation energy, momentum, coupled chemical species `x_chem`,
@@ -101,8 +109,8 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
     x_s = Matrix{Float64}(undef, ns, nz)
     for k in 1:nz
         for s in 1:ns
-            mx = _cb(dm_g[k] * st_g.x_chem[s, k], dm_n[k] * st_n.x_chem[s, k])
-            x_s[s, k] = mx / dm_s[k]
+            x_s[s, k] = _fraction_history(st_g.x_chem[s,k], st_n.x_chem[s,k],
+                dm_g[k], dm_n[k], dm_s[k], cfg.hydro.compensated_density)
         end
         if inflow_out && k == nz
             # Only nonlinear use of old composition at θ = 1: EOS at the inflow boundary (Residuals.jl:1355-1359)
@@ -121,8 +129,8 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
 
     Y_s = Matrix{Float64}(undef, ny, nz)
     for k in 1:nz, i in 1:ny
-        mY = _cb(dm_g[k] * st_g.Y_nuc[i, k], dm_n[k] * st_n.Y_nuc[i, k])
-        Y_s[i, k] = mY / dm_s[k]
+        Y_s[i, k] = _fraction_history(st_g.Y_nuc[i,k], st_n.Y_nuc[i,k],
+            dm_g[k], dm_n[k], dm_s[k], cfg.hydro.compensated_density)
         (inflow_out && k == nz && Y_s[i, k] < 0.0) && return nothing   # EOS at inflow boundary only
     end
 
