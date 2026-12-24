@@ -13,9 +13,42 @@ from graded_interval import summarize
 from graded_passage import crossings
 
 DATA = ROOT/"docs/verification/collapse-clock/front/paired"
+DEPLETION = ROOT/"docs/verification/graded-transfer/options/cloud209/branch/front/passage"
 
 
 class Passage(unittest.TestCase):
+    def test_common_volume_depletion(self):
+        from graded_depletion import abundance,compare as depletion
+        from compare_cloud_forces import R_SUN
+        from math import isclose
+        state = dict(r=[0.,1.,2.],rho=[7.,1.],Y_nuc_1=[.75,.5],
+                     Y_nuc_2=[0.,.125],x_chem_2=[.1,.5])
+        self.assertAlmostEqual(abundance(state,1,2),.3)
+        state["rho"][1] = 0
+        with self.assertRaises(ValueError):
+            abundance(state,1,2)
+        groups = []
+        for run,n,first,last in ((107,1,680,750),(110,2,719,872)):
+            rows = [dict(r,step=int(r["step"]),k=int(r["k"]),shock_face=int(r["shock_face"]),
+                         **{k:float(r[k]) for k in ("elapsed","dt","r0","r1","r2","mass","x30","x31")})
+                    for r in read(DEPLETION/"samples.csv") if int(r["run"])==run]
+            self.assertEqual([r["step"] for r in rows],list(range(first,last+1)))
+            for i,r in enumerate(rows):
+                self.assertTrue(isclose(r["elapsed"],fsum(s["dt"] for s in rows[1:i+1]),rel_tol=1e-14))
+                self.assertRegex(r["sha256"],"^[a-f0-9]{64}$")
+                for j in range(3):
+                    if r["shock_face"]==(29+j)*n+1:
+                        self.assertEqual(float(r["shock"]),r[f"r{j}"]/R_SUN)
+            groups.append(rows)
+        for result,stored in zip(depletion(groups),numeric(DEPLETION/"passage.csv"),strict=True):
+            self.assertEqual({k:float(v) for k,v in result.items()},stored)
+            self.assertLess(result["lower"],result["seconds"])
+            self.assertLess(result["seconds"],result["upper"])
+            self.assertEqual(result["h2"],result["adjacent"])
+        groups[0][0]["r1"] *= 2
+        with self.assertRaises(ValueError):
+            list(depletion(groups))
+
     def test_fine_passage(self):
         folder = DATA/"fine-passage"
         summary = list(summarize(folder,prefix=read(folder/"prefix.csv")))

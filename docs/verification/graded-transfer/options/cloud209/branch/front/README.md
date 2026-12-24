@@ -17,6 +17,10 @@ Shell 60 H₂ controlled all 22 accepted [estimates](peaks.csv) in the
 last window and one rejected attempt at 755. There were 93 transfers
 in that window and no Newton failures.
 
+The [comparison with Run 107](passage/README.md) tracks the
+controlling shell relative to the shock and compares the cost
+of depleting H₂ in identical radial bands.
+
 ## How much does the controller resolve?
 
 At step 769 the controller measured 0.704 against a limit of 1.2.
