@@ -915,7 +915,7 @@ const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from
 const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. It cannot measure relaxation time or bound integration error. The initial frame and zero H₂ abundance have no ratio. " + chemicalPrecision;
 const hChangeNote = "H₂ fraction change per step is (x_end − x_start) / x_start in the same zone, including chemistry and transport. Negative values mean depletion. At the density peak both samples use the current peak zone. Requires consecutive profiles with unchanged stored radii and positive initial abundance. Float32 rounding can hide small changes.";
 function consecutiveGrid(previous,s,f) {
-  return previous && previous.s.step+1 === s.step && previous.n === f.logr_o.length &&
+  return previous && previous.f?.logr_o && previous.s.step+1 === s.step && previous.n === f.logr_o.length &&
     f.logr_o.every((r,i)=>finite(r) && r === previous.f.logr_o[i]);
 }
 const travelNote = "Estimated travel at a fixed face since this run’s first saved frame. Integrate 2|w|/ℓ using consecutive endpoint rates and the accepted timestep. One means half a mixing length. This estimate samples local speeds without following individual eddies. Missing steps, invalid clocks or a change in stored radii end the estimate. Float32 radii can hide small grid changes.";
@@ -2145,6 +2145,147 @@ for (let g = 1; g <= NGMAX; g++) { SLAB["r_ph_" + g] = ["Photosphere radius of g
 // Loading: <base>/runs.json, then per run frames.json + frames.f32 (binary) + perf.csv.  Plain cross-origin fetch.
 // ---------------------------------------------------------------------------------------------------------------------
 const DELTA_LAYOUT = "frame-delta-v1";
+const EMPTY_F = Object.freeze(Object.create(null));
+const SPARSE_LRU_MAX = 220;
+
+function fnv1a32Hex(u8) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < u8.length; i++) h = Math.imul(h ^ u8[i], 0x01000193) >>> 0;
+  return h.toString(16).padStart(8, "0");
+}
+
+function packFrameSpec(indices) {
+  const sorted = [...new Set(indices)].sort((a, b) => a - b);
+  const parts = [];
+  for (let i = 0; i < sorted.length; ) {
+    let j = i;
+    while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) j++;
+    parts.push(j > i ? sorted[i] + "-" + sorted[j] : String(sorted[i]));
+    i = j + 1;
+  }
+  return parts.join(",");
+}
+
+async function fetchSparseSlices(runName, version, indices) {
+  if (!indices.length) return new Map();
+  const spec = packFrameSpec(indices);
+  const q = url(runName + "/frames.f32", version);
+  const sep = q.includes("?") ? "&" : "?";
+  const r = await fetch(q + sep + "frames=" + spec, { cache: "no-store" });
+  if (!r.ok) throw Object.assign(Error(runName + "/frames.f32: HTTP " + r.status), { status: r.status });
+  const sliceMode = r.headers.get("X-Titan-Slice");
+  if (!sliceMode) return null; // Server does not support ?frames= slicing; caller will fall back
+  const frameHdr = r.headers.get("X-Titan-Frames") || "";
+  const lenHdr = r.headers.get("X-Titan-Lengths") || "0";
+  const retIndices = frameHdr ? frameHdr.split(",").map(Number) : [];
+  const src = new Uint8Array(await r.arrayBuffer());
+  if (!retIndices.length || src.length % 4 !== 0) return new Map();
+  const n = src.length / 4, raw = new Uint8Array(src.length);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    raw[j] = src[i]; raw[j + 1] = src[i + n]; raw[j + 2] = src[i + 2 * n]; raw[j + 3] = src[i + 3 * n];
+  }
+  const lenParts = lenHdr.split(",").map(Number);
+  const lengths = lenParts.length === 1 ? retIndices.map(() => lenParts[0]) : lenParts;
+  if (sliceMode === "u32delta-byteplanes-v1" && retIndices.length > 1 && lenParts.length === 1) {
+    const nwords = lenParts[0] / 4;
+    const u32 = new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
+    for (let k = 1; k < retIndices.length; k++) {
+      const base = k * nwords, prev = (k - 1) * nwords;
+      for (let w = 0; w < nwords; w++) u32[base + w] = (u32[base + w] + u32[prev + w]) >>> 0;
+    }
+  }
+  const out = new Map();
+  let pos = 0;
+  for (let k = 0; k < retIndices.length; k++) {
+    const blen = lengths[k];
+    if (pos + blen > raw.byteLength) break;
+    const fbuf = raw.buffer.slice(pos, pos + blen);
+    out.set(retIndices[k], new Float32Array(fbuf));
+    pos += blen;
+  }
+  return out;
+}
+
+function nearestLoadedFrame(R, idx) {
+  if (!R?.frames?.length) return null;
+  if (R.frames[idx]?._loaded) return R.frames[idx];
+  for (let d = 1; d < R.frames.length; d++) {
+    if (idx - d >= 0 && R.frames[idx - d]._loaded) return R.frames[idx - d];
+    if (idx + d < R.frames.length && R.frames[idx + d]._loaded) return R.frames[idx + d];
+  }
+  return R.frames[0];
+}
+
+function touchSparseLRU(R, idx) {
+  if (!R?.sparse) return;
+  const pos = R.lru.indexOf(idx);
+  if (pos >= 0) R.lru.splice(pos, 1);
+  R.lru.push(idx);
+  while (R.lru.length > SPARSE_LRU_MAX) {
+    const ev = R.lru.findIndex(i => {
+      const fr = R.frames[i];
+      return fr && !fr._backbone && i !== ST.i && fr.s.step !== ST.pin;
+    });
+    if (ev < 0) break;
+    const dropIdx = R.lru.splice(ev, 1)[0];
+    const dfr = R.frames[dropIdx];
+    if (dfr) { dfr.f = EMPTY_F; dfr._loaded = false; }
+  }
+}
+
+async function ensureSparseFrames(R, indices) {
+  if (!R?.sparse) return;
+  const want = indices.filter(i => i >= 0 && i < R.frames.length && !R.frames[i]._loaded && !R.inflight.has(i));
+  if (!want.length) return;
+  want.forEach(i => R.inflight.add(i));
+  try {
+    const got = await fetchSparseSlices(R.key, R.v, want);
+    if (!got || RUNS[R.key] !== R) return;
+    let added = false;
+    for (const [idx, arr] of got.entries()) {
+      if (idx >= 0 && idx < R.frames.length && !R.frames[idx]._loaded) {
+        R.hydrateAt(idx, arr);
+        touchSparseLRU(R, idx);
+        added = true;
+      }
+    }
+    if (added) R.ranges = {};
+  } finally {
+    want.forEach(i => R.inflight.delete(i));
+  }
+}
+
+function requestSparseWindow(R, idx) {
+  if (!R?.sparse || idx < 0 || idx >= R.frames.length) return;
+  const lo = ST.playing ? idx : Math.max(0, idx - 2);
+  const hi = Math.min(R.frames.length - 1, idx + (ST.playing ? 11 : 5));
+  const win = [];
+  for (let i = lo; i <= hi; i++) if (!R.frames[i]._loaded && !R.inflight.has(i)) win.push(i);
+  if (!win.length) return;
+  clearTimeout(R._reqTimer);
+  R._pendingWin = [...new Set([...(R._pendingWin || []), ...win])];
+  R._reqTimer = setTimeout(async () => {
+    const batch = (R._pendingWin || []).splice(0, 32);
+    if (!batch.length) return;
+    try {
+      await ensureSparseFrames(R, batch);
+      if (RUNS[R.key] === R && onTrack(R.key)) drawAll();
+    } catch (e) { console.warn("sparse frame fetch:", e); }
+  }, ST.playing ? 0 : 18);
+}
+
+function profileFrame(R, idx) {
+  if (!R?.frames?.length) return null;
+  const clamped = Math.max(0, Math.min(R.frames.length - 1, idx));
+  const fr = R.frames[clamped];
+  if (!R.sparse || fr._loaded) {
+    if (R.sparse) touchSparseLRU(R, clamped);
+    return fr;
+  }
+  requestSparseWindow(R, clamped);
+  return nearestLoadedFrame(R, clamped);
+}
+
 async function runFile(path, version, optional=false, headers={}) {
   // Full, versioned profiles may be revalidated on reopening the page.
   // Never cache a suffix, which only makes sense alongside its exact prefix.
@@ -2160,7 +2301,7 @@ async function runBytes(e, v, file, prev, optional=false) {
     return {buf:prev.buf, prefix:prev.buf.byteLength};
   const headers = {}, layout = binary ?
     (e.profile_layout === DELTA_LAYOUT ? DELTA_LAYOUT : "byteplanes-v1") : "text-v1";
-  let prior;
+  let prior, tailPrior;
   if ((binary ? e.profile_layout : e.text_layout) === layout) {
     headers["X-Titan-Layout"] = layout;
     // Hash the original bytes, never re-serialize parsed numbers or
@@ -2172,9 +2313,24 @@ async function runBytes(e, v, file, prev, optional=false) {
       headers["X-Titan-Prefix"] = prior.byteLength + ":" +
         Array.from(digest, b => b.toString(16).padStart(2,"0")).join("");
     }
+  } else if (!binary && !e.provenance_id && prev?.tailBytes?.[file]?.byteLength) {
+    tailPrior = prev.tailBytes[file];
+    headers["X-Titan-Tail"] = tailPrior.byteLength + ":" + fnv1a32Hex(tailPrior);
   }
   const response = await runFile(e.name + "/" + file, v, optional, headers);
   if (!response.ok) return null;
+  const tailOffsetHdr = response.headers.get("X-Titan-Tail-Offset");
+  if (!binary && tailOffsetHdr !== null) {
+    const tOff = Number(tailOffsetHdr);
+    const src = new Uint8Array(await response.arrayBuffer());
+    if (tOff === 0) return {buf:src.buffer,prefix:0};
+    if (tailPrior && tOff === tailPrior.byteLength) {
+      const out = new Uint8Array(tOff + src.length);
+      out.set(tailPrior);
+      out.set(src, tOff);
+      return {buf:out.buffer,prefix:tOff};
+    }
+  }
   const encoding = response.headers.get("X-Titan-Layout");
   if (!encoding) return {buf:await response.arrayBuffer(),prefix:0};
   const offset = Number(response.headers.get("X-Titan-Offset") ?? NaN);
@@ -2262,22 +2418,27 @@ async function loadRun(e, retry=true) {
   }
   if (prev && prev.v === v && prev.frames.length && !prev.err) return;
   try {
-    const [index, {buf,prefix}, perfFile] = await Promise.all([
+    const trySparse = e.sparse_profiles === true && !e.provenance_id;
+    const [index, fullProfile, perfFile] = await Promise.all([
       runBytes(e, v, "frames.json", prev),
-      runBytes(e, v, "frames.f32", prev),
+      trySparse ? Promise.resolve(null) : runBytes(e, v, "frames.f32", prev),
       e.perf === false ? null : runBytes(e, v, "perf.csv", prev, !e.perf)
     ]);
     const decoder = new TextDecoder();
     const meta = JSON.parse(decoder.decode(index.buf));
     if ("lineage" in meta) validateLineage(meta);
     const perfText = perfFile ? decoder.decode(perfFile.buf) : null;
-    const textBytes = {};
-    if (e.text_layout === "text-v1") {
-      // When frames is the last property, an append replaces the closing ]}.
-      // Other layouts are safe too: a digest mismatch forces a full response.
+    const textBytes = {}, tailBytes = {};
+    {
       const a = new Uint8Array(index.buf);
-      if (a.at(-2) === 93 && a.at(-1) === 125) textBytes["frames.json"] = a.subarray(0,-2);
-      if (perfFile) textBytes["perf.csv"] = new Uint8Array(perfFile.buf);
+      if (a.at(-2) === 93 && a.at(-1) === 125) {
+        if (e.text_layout === "text-v1") textBytes["frames.json"] = a.subarray(0,-2);
+        if (!e.provenance_id) tailBytes["frames.json"] = a.subarray(0,-2);
+      }
+      if (perfFile) {
+        if (e.text_layout === "text-v1") textBytes["perf.csv"] = new Uint8Array(perfFile.buf);
+        if (!e.provenance_id) tailBytes["perf.csv"] = new Uint8Array(perfFile.buf);
+      }
     }
     const coolingCount = coolingTracks.filter(([k])=>meta.scalars.includes(k)).length;
     const hdCount = hdFields.filter(k=>meta.scalars.includes(k)).length;
@@ -2467,31 +2628,19 @@ async function loadRun(e, retry=true) {
     if (!nf || !names.includes("logr") || !names.includes("logm") ||
         new Set(names).size !== nf || new Set(meta.scalars).size !== meta.scalars.length ||
         meta.frames.length !== e.frames) throw Error("inconsistent schema or frame count");
-    const reusable=matchingHistory(prev,e,meta,prefix);
-    for (const fr of meta.frames) {
-      const step = fr.s[stepIndex];
-      if (fr.off !== offset || !Number.isSafeInteger(fr.n) || fr.n <= 0 ||
-          fr.s.length !== meta.scalars.length || !Number.isSafeInteger(step) || step <= last)
-        throw Error("invalid frame offset, step or dimensions");
-      last = step;
-      offset += 4 * fr.n * nf;
-      if (offset > buf.byteLength) throw Error("incomplete binary frame");
-      // Evaluate the first frame to register all derived field descriptions.
-      if (frames.length && frames.length < reusable) {
-        frames.push(reuseFrame(prev.frames[frames.length],prev.buf,buf));
-        continue;
-      }
-      const a = new Float32Array(buf, fr.off, fr.n * nf), f = Object.create(null), s = Object.create(null);
-      names.forEach((k, j) => f[k] = a.subarray(j * fr.n, (j + 1) * fr.n));
+
+    const fin = new Set();
+    function populateFrame(f32Arr, frMeta, prevFrame, s) {
+      const f = Object.create(null);
+      names.forEach((k, j) => f[k] = f32Arr.subarray(j * frMeta.n, (j + 1) * frMeta.n));
       if (estimateSpeed) Object.assign(f,faceSpeeds(f.u));
       for (const k of rateKeys) {
         const exponent = f["exp2_"+k];
         f[k] = mapZones(f["frac_"+k],(m,j)=>m * 2 ** exponent[j]);
         delete f["frac_"+k]; delete f["exp2_"+k];
       }
-      meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
       if (stepAccel) {
-        Object.assign(f,stepAcceleration(frames.at(-1),s,f));
+        Object.assign(f,stepAcceleration(prevFrame,s,f));
         s.centre_step_accel=f.step_accel[0];
       }
       if (checkRates) s.centre_h2_sum_ratio = channelRatio(f,0);
@@ -2537,8 +2686,8 @@ async function loadRun(e, retry=true) {
           s[key]=candidates.count;
         }
       }
-      const fastest = deriveLogs ? logChanges(frames.at(-1),s,f) : NaN;
-      if (deriveChange) f.h2_step_change = molecularChange(frames.at(-1),s,f);
+      const fastest = deriveLogs ? logChanges(prevFrame,s,f) : NaN;
+      if (deriveChange) f.h2_step_change = molecularChange(prevFrame,s,f);
       if (deriveWidths) {
         f.dr_cm = shellWidths(f.logr_o);
         f.width_ratio = mapZones(f.dr_cm,(x,i)=>i ? positiveRatio(x,f.dr_cm[i-1]) : NaN);
@@ -2561,7 +2710,7 @@ async function loadRun(e, retry=true) {
       if (deriveParcels) Object.assign(f,parcelScales(f));
       if (deriveBuoyancy) Object.assign(f,buoyancyCriteria(f));
       if (deriveResponse) Object.assign(f,parcelResponse(f));
-      if (deriveTravel) f.parcel_crossings = turbulentTravel(frames.at(-1),s,f);
+      if (deriveTravel) f.parcel_crossings = turbulentTravel(prevFrame,s,f);
       if (deriveAccel) Object.assign(f,parcelAccelerations(f));
       if (deriveBinding) f.h2_binding = mapZones(f.h2_rate_neutral,(rate,j)=>specificPower(rate*D0_H2,f.logrho[j]));
       if (deriveRatio) f.binding_over_lines = mapZones(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
@@ -2577,7 +2726,7 @@ async function loadRun(e, retry=true) {
       if (molecular) Object.assign(s,molecularCore(f));
       const peak = f.logrho ? densityPeak(f, s) : null;
       for (const k of derived) s[k] = peak?.[k] ?? NaN;
-      if (acoustics) Object.assign(s, acousticSample(frames.at(-1),s,f,deriveLineHeat ? f.line_heating[0] : NaN));
+      if (acoustics) Object.assign(s, acousticSample(prevFrame,s,f,deriveLineHeat ? f.line_heating[0] : NaN));
       const maxMach = f.radial_mach ? extremeZone(f.radial_mach,true) : NaN;
       const maxVelocity = desc.u === shellVelocity ? extremeZone(f.u,true) : NaN;
       const maxHm = f.hm_over_e ? extremeZone(f.hm_over_e,true) : NaN;
@@ -2607,7 +2756,7 @@ async function loadRun(e, retry=true) {
         s.central_criterion = centralCriterion(f.logrho?.[0], f.xH2?.[0]);
       if (f.mom_pressure && f.mom_gravity && f.mom_radiation) {
         desc.static_imbalance = staticNote;
-        coreBalance(f,s,frames.at(-1));
+        coreBalance(f,s,prevFrame);
       }
       // Preserve cancellation in the solver's instantaneous momentum row.
       // Re-summing the individually rounded forces can swamp this signal.
@@ -2618,8 +2767,103 @@ async function loadRun(e, retry=true) {
           return finite(net) && finite(g) && g !== 0 ? Math.abs(net/g) : NaN;
         });
       }
-      f.zone = Float32Array.from({ length: fr.n }, (_, k) => k + 1); f.zone_o = Float32Array.from({ length: fr.n }, (_, k) => k + 1.5);
-      frames.push({ f, s, n: fr.n });
+      f.zone = Float32Array.from({ length: frMeta.n }, (_, k) => k + 1); f.zone_o = Float32Array.from({ length: frMeta.n }, (_, k) => k + 1.5);
+      for (const k of Object.keys(desc)) {
+        if (fin.has(k)) continue;
+        const arr = f[k];
+        if (!arr) continue;
+        for (let j = 0; j < arr.length; j++) if (finite(arr[j])) { fin.add(k); break; }
+      }
+      return f;
+    }
+
+    let isSparse = trySparse && meta.frames.length > 96 && !("lineage" in meta);
+    let buf = fullProfile?.buf ?? null, prefix = fullProfile?.prefix ?? 0;
+    let sparseSlices = null, backboneSet = null, lru = [];
+
+    if (isSparse) {
+      const N = meta.frames.length;
+      const canReusePrev = prev?.sparse && JSON.stringify(prev.meta?.fields) === JSON.stringify(meta.fields) &&
+        JSON.stringify(prev.meta?.scalars) === JSON.stringify(meta.scalars);
+      backboneSet = new Set([0]);
+      const nBack = 21;
+      for (let b = 1; b <= nBack; b++) backboneSet.add(Math.round((b * Math.max(0, N - 7)) / nBack));
+      const wantSet = new Set(backboneSet);
+      for (let t = Math.max(0, N - 6); t < N; t++) wantSet.add(t);
+      if (ST.run === key && ST.i >= 0 && ST.i < N) wantSet.add(ST.i);
+      if (ST.pin != null) {
+        const pi = meta.frames.findIndex(fr => fr.s[stepIndex] === ST.pin);
+        if (pi >= 0) wantSet.add(pi);
+      }
+      const needFetch = [...wantSet].filter(idx => {
+        if (!canReusePrev) return true;
+        const oldFr = prev.frames[idx], curMeta = meta.frames[idx];
+        return !(oldFr?._loaded && oldFr.n === curMeta.n && oldFr._off === curMeta.off &&
+                 oldFr.s.step === curMeta.s[stepIndex]);
+      });
+      sparseSlices = await fetchSparseSlices(e.name, v, needFetch);
+      if (sparseSlices === null) {
+        // Fallback if server does not implement ?frames=
+        isSparse = false;
+        const full = await runBytes(e, v, "frames.f32", prev);
+        buf = full.buf; prefix = full.prefix;
+      } else {
+        for (let idx = 0; idx < N; idx++) {
+          const fr = meta.frames[idx];
+          const step = fr.s[stepIndex];
+          if (fr.off !== offset || !Number.isSafeInteger(fr.n) || fr.n <= 0 ||
+              fr.s.length !== meta.scalars.length || !Number.isSafeInteger(step) || step <= last)
+            throw Error("invalid frame offset, step or dimensions");
+          last = step;
+          offset += 4 * fr.n * nf;
+          const s = Object.create(null);
+          meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+          const isBack = backboneSet.has(idx);
+          if (canReusePrev && prev.frames[idx]?._loaded && prev.frames[idx].n === fr.n &&
+              prev.frames[idx]._off === fr.off && prev.frames[idx].s.step === step) {
+            const oldFr = prev.frames[idx];
+            Object.assign(s, oldFr.s);
+            meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+            for (const k of Object.keys(desc)) {
+              if (!fin.has(k) && oldFr.f[k]?.some(finite)) fin.add(k);
+            }
+            frames.push({ f: oldFr.f, s, n: fr.n, _off: fr.off, _idx: idx, _loaded: true, _backbone: isBack });
+            lru.push(idx);
+          } else if (sparseSlices.has(idx)) {
+            const f = populateFrame(sparseSlices.get(idx), fr, frames.at(-1), s);
+            frames.push({ f, s, n: fr.n, _off: fr.off, _idx: idx, _loaded: true, _backbone: isBack });
+            lru.push(idx);
+          } else {
+            frames.push({ f: EMPTY_F, s, n: fr.n, _off: fr.off, _idx: idx, _loaded: false, _backbone: isBack });
+          }
+        }
+      }
+    }
+
+    if (!isSparse) {
+      if (!buf) {
+        const full = await runBytes(e, v, "frames.f32", prev);
+        buf = full.buf; prefix = full.prefix;
+      }
+      const reusable=matchingHistory(prev,e,meta,prefix);
+      for (const fr of meta.frames) {
+        const step = fr.s[stepIndex];
+        if (fr.off !== offset || !Number.isSafeInteger(fr.n) || fr.n <= 0 ||
+            fr.s.length !== meta.scalars.length || !Number.isSafeInteger(step) || step <= last)
+          throw Error("invalid frame offset, step or dimensions");
+        last = step;
+        offset += 4 * fr.n * nf;
+        if (offset > buf.byteLength) throw Error("incomplete binary frame");
+        // Evaluate the first frame to register all derived field descriptions.
+        if (frames.length && frames.length < reusable) {
+          frames.push(reuseFrame(prev.frames[frames.length],prev.buf,buf));
+          continue;
+        }
+        const a = new Float32Array(buf, fr.off, fr.n * nf), s = Object.create(null);
+        meta.scalars.forEach((k, j) => s[k] = fr.s[j] === null ? NaN : fr.s[j]);
+        const f = populateFrame(a, fr, frames.at(-1), s);
+        frames.push({ f, s, n: fr.n, _loaded: true });
+      }
     }
     if (e.regular_sphere === true && names.includes("logr_o") && meta.scalars.includes("logn_c") &&
         !meta.scalars.includes("centre_dt_over_ff") && !meta.scalars.includes("centre_growth_ff")) {
@@ -2704,7 +2948,9 @@ async function loadRun(e, retry=true) {
     const first = frames[0].s;
     for (const {s} of frames) s.t = finite(s.time_s) && finite(first.time_s)
       ? clockDifference(s,first) / 31557600 : s.t_yr - first.t_yr;
-    const fin = new Set(); for (const k of Object.keys(desc)) { outer: for (const fr of frames) { const a = fr.f[k]; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
+    if (!isSparse) {
+      for (const k of Object.keys(desc)) { if (fin.has(k)) continue; outer: for (const fr of frames) { const a = fr.f[k]; if (!a) continue; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
+    }
     const perf = perfText === null ? [] : parsePerf(perfText,frames,meta.step_errors);
     recentOffsets(frames,perf);
     let source = e;
@@ -2716,7 +2962,17 @@ async function loadRun(e, retry=true) {
     const formation = cloud && samples.includes("centre_neutral_over_net") && samples.includes("centre_neutral_over_hm");
     const available = samples.filter(k => !/(?:_xHD|_hd_fractionation|_h2_binding|_binding_over_lines)$/.test(k) ||
       frames.some(fr => finite(fr.s[k])));
-    RUNS[key] = { frames, buf, meta, textBytes, replay, heat, desc, fin, formation, scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source, xp:e.x_primordial };
+    const hydrateAt = (idx, f32Arr) => {
+      const frObj = frames[idx], frMeta = meta.frames[idx];
+      const prevFr = idx > 0 && frames[idx - 1]._loaded ? frames[idx - 1] : null;
+      frObj.f = populateFrame(f32Arr, frMeta, prevFr, frObj.s);
+      frObj.s.t = finite(frObj.s.time_s) && finite(first.time_s)
+        ? clockDifference(frObj.s, first) / 31557600 : frObj.s.t_yr - first.t_yr;
+      frObj._loaded = true;
+    };
+    RUNS[key] = { key, frames, buf, meta, textBytes, tailBytes, replay, heat, desc, fin, formation,
+      scalars: [...meta.scalars,...derived,...available,"recent_s"], ranges: {}, perf, v, source, xp:e.x_primordial,
+      sparse: isSparse, hydrateAt: isSparse ? hydrateAt : null, lru, inflight: new Set() };
   } catch (err) {
     // A new step can land between requests. Restart the whole read once,
     // only for an identified run whose inputs and attached replays still match.
@@ -3017,16 +3273,18 @@ const entPresent = (R, e) => R.fin.has(e[0]);
 function rangesFor(key, xk, win) {
   const R = RUNS[key], ck = win ? xk + "|" + win[0] + "|" + win[1] : xk; if (R.ranges[ck]) return R.ranges[ck];
   if (win) { const old = Object.keys(R.ranges).filter(k => k.includes("|")); if (old.length > 40) old.forEach(k => delete R.ranges[k]) }
-  const xs = [], step = Math.max(1, Math.floor(R.frames.length / 120));
+  const pool = R.sparse ? R.frames.filter(f => f._loaded) : R.frames;
+  if (!pool.length) return { x: win || [0, 1], y: PANELS.map(P => P.fix || (P.log ? [-3, 0] : [0, 1])) };
+  const xs = [], step = Math.max(1, Math.floor(pool.length / 120));
   if (!win) {
-    for (let i = 0; i < R.frames.length; i += step) for (const k of [xk, xk + "_o"]) if (R.frames[i].f[k]) for (const v of R.frames[i].f[k]) if (finite(v)) xs.push(v);
-    const last = R.frames[R.frames.length - 1].f[xk + "_o"]; if (last) xs.push(last[last.length - 1]);
+    for (let i = 0; i < pool.length; i += step) for (const k of [xk, xk + "_o"]) if (pool[i].f[k]) for (const v of pool[i].f[k]) if (finite(v)) xs.push(v);
+    const last = pool[pool.length - 1].f[xk + "_o"]; if (last) xs.push(last[last.length - 1]);
   }
   const out = { x: win || mm(xs), y: [] };
   for (const P of PANELS) {
     if (P.fix) { out.y.push(P.fix); continue }
     const vs = [];
-    for (let i = 0; i < R.frames.length; i += step) { const fr = R.frames[i], xc = fr.f[xk];
+    for (let i = 0; i < pool.length; i += step) { const fr = pool[i], xc = fr.f[xk]; if (!xc) continue;
       for (const e of P.c) for (const neg of P.abs ? [false, true] : [false]) { const a = tcol(fr, P, e, neg); if (!a) continue;
         for (let j = 0; j < a.length; j++) if (finite(a[j]) && (!win || (xc[j] >= win[0] && xc[j] <= win[1]))) vs.push(a[j]) } }
     if (!vs.length) { out.y.push(P.log ? [-3, 0] : [0, 1]); continue }
@@ -3217,7 +3475,7 @@ function frameAutoX(key, xk, fr) {
   return auto;
 }
 function syncX() {
-  const xk = $("xax").value, R = RUNS[ST.run], fr = R && R.frames.length ? R.frames[ST.i] : null, auto = fr ? frameAutoX(ST.run, xk, fr) : null;
+  const xk = $("xax").value, R = RUNS[ST.run], fr = R && R.frames.length ? profileFrame(R, ST.i) : null, auto = fr ? frameAutoX(ST.run, xk, fr) : null;
   $("xlab").textContent = XINP[xk] + " from";
   [["xmin", 0], ["xmax", 1]].forEach(([id, j]) => { const v = ST.xlim[xk][j]; $(id).value = v === null ? "" : v; $(id).placeholder = auto && finite(auto[j]) ? auto[j].toFixed(2) : "" });
 }
@@ -3286,7 +3544,7 @@ function buildProfiles() {
       return a.lo + (e.clientX - cv.getBoundingClientRect().left - a.left) * a.scale;
     };
     cv.addEventListener("click", ev => {
-      const fr = RUNS[ST.run]?.frames[ST.i];
+      const fr = profileFrame(RUNS[ST.run], ST.i);
       if (!fr || !cv._profile) return;
       const zone = zoneAt(fr, $("xax").value, coordinate(ev));
       if (zone >= 0) { $("zone").value = zone + 1; selectZone(); }
@@ -3364,7 +3622,7 @@ function drawProfiles() {
     for (const cv of document.querySelectorAll(".prof canvas")) { const g = cv.getContext("2d"); g.clearRect(0, 0, cv.width, cv.height) }
     return;
   }
-  const xk = $("xax").value, fr = R.frames[ST.i];
+  const xk = $("xax").value, reqFr = R.frames[ST.i], fr = profileFrame(R, ST.i);
   const later = ST.abnNext && R.meta.abn02?.next;
   const figure = later || (fr.s.step===0 ? R.meta.abn02 : null);
   const ref = xk==="logm" ? figure : null;
@@ -3407,7 +3665,12 @@ function drawProfiles() {
   const xl = xwin(xk, auto), zoom = xl !== auto;
   const rg = zoom ? rangesFor(ST.run, xk, xl) : rangesFor(ST.run, xk);
   const inx = (F, j, axis) => !zoom || (F.f[axis][j] >= xl[0] && F.f[axis][j] <= xl[1]);
-  const OV = overlayList(fr.s), ofrs = OV.filter(o => o.fr), multi = CMP.size > 0, ca = col(ST.run);
+  const OV = overlayList(fr.s), ofrs = OV.filter(o => o.fr).map(o => {
+    const oR = RUNS[o.k];
+    if (!oR?.sparse || o.fr._loaded) return o;
+    const oIdx = o.fr._idx ?? oR.frames.indexOf(o.fr);
+    return { ...o, fr: profileFrame(oR, oIdx) };
+  }), multi = CMP.size > 0, ca = col(ST.run);
   const bands = ofrs.filter(o => sameBands(R,RUNS[o.k]));
   PANELS.forEach((P, k) => {
     const card = $("pcard" + k), vis = present(R, P);
@@ -3487,7 +3750,7 @@ function drawProfiles() {
   if (bands.length !== ofrs.length) $("mgkey").append("Group overlays omitted where energy limits differ or are unavailable.");
   $("matchPeakNote").hidden = $("mtch").value !== "peak_rho" || !OV.some(o => o.k !== ST.run);
   drawCrossings([ST.run,...OV.map(o=>o.k).filter(k=>k!==ST.run)]);
-  $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${fr.s.step})</span>` +
+  $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${reqFr.s.step}${fr !== reqFr ? " · loading profile, showing step " + fr.s.step + "…" : ""})</span>` +
     OV.map(o => {
       const mode = $("mtch").value;
       if (!o.fr) return `<span>${esc(o.k)}: ${mode === "nH" ? esc(o.label) : mode === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`;
@@ -3506,7 +3769,7 @@ function outsideH2Tables(logT) {
 // Pointer motion changes only the linked guides and text. Reuse the
 // transform of the last draw, including each chart's secondary axis.
 function updateProfileCursor() {
-  const R = RUNS[ST.run], fr = R?.frames[ST.i], xk = $("xax").value;
+  const R = RUNS[ST.run], fr = profileFrame(R, ST.i), xk = $("xax").value;
   if (!fr) return;
   // On touch screens keep the probe on the chosen shell across redraws.
   // Face quantities live at the outer interface of that same shell.
@@ -3532,13 +3795,13 @@ function updateProfileCursor() {
 }
 
 function chips() {
-  const s = RUNS[ST.run].frames[ST.i].s, c = [];
+  const R = RUNS[ST.run], s = R.frames[ST.i].s, pfr = profileFrame(R, ST.i), c = [];
   const add = (lab, v) => c.push(`<div class="chip"><span>${lab}</span><b>${v}</b></div>`);
   add("step", s.step); add("t", finite(s.t_yr) ? s.t_yr.toExponential(6) + " yr" : "–"); add("Δt", fmt(s.dt_s) + " s"); add("log₁₀(ρ_c/m_H) in cm⁻³", finite(s.logn_c) ? s.logn_c.toFixed(2) : "–");
   add("T_c", fmt(s.T_c) + " K");
   if (finite(s.has_protostar)) add("Protostar criterion", s.has_protostar ? "met" : "unmet");
   if (finite(s.lw_outside_zones)) {
-    const uncertain = RUNS[ST.run].frames[ST.i].f.lw_outside_fit?.some(Number.isNaN);
+    const uncertain = pfr?.f.lw_outside_fit?.some(Number.isNaN);
     add("Outside LW fit · 10–10,000 K", (uncertain ? "≥" : "") + s.lw_outside_zones + (s.lw_outside_zones===1 ? " shell" : " shells"));
   }
   if (finite(s.M_star)) add("Mach 0.1 core mass", fmt(s.M_star) + " M☉"); if (finite(s.R_star)) add("Core radius", fmt(s.R_star) + " R☉");
@@ -3547,17 +3810,17 @@ function chips() {
   if (finite(s.Mdot_1e4)) add("Ṁ(10⁴ R☉)", fmt(s.Mdot_1e4) + " M☉/yr");
   if (finite(s.u_min)) add("u_min", fmt(s.u_min) + " km/s");
   add("zones", s.nz);
-  $("h2rates").hidden = !RUNS[ST.run].fin.has("h2_rate_net");
+  $("h2rates").hidden = !R.fin.has("h2_rate_net");
   drawLineBudget(s);
   if (finite(s.h2_escape)) {
-    const coupled = !!RUNS[ST.run].frames[ST.i].f.h2_absorbed;
+    const coupled = !!pfr?.f.h2_absorbed;
     $("h2heading").textContent = "H₂ line transfer · " + (coupled ? "coupled evolution" : "fixed gas profile");
     $("h2coupled").hidden = !coupled;
-    const absorption = RUNS[ST.run].desc.h2_absorbed || "";
+    const absorption = R.desc.h2_absorbed || "";
     $("h2continuum").textContent = absorption.includes("own radiation group")
       ? "Continuum properties use the radiation group containing each line."
       : "The original cloud calculations use the infrared Planck mean.";
-    const cia = RUNS[ST.run].source?.h2_cia;
+    const cia = R.source?.h2_cia;
     if (cia === true) {
       $("h2continuum").textContent = "H₂ collision-induced absorption uses frequencies at the line centres and separate group means for the continuum. Other continuum processes use each line’s own group. The H₂–H table starts at 1,000 K. Colder gas uses its first temperature.";
     } else if (cia === false) {
@@ -3568,7 +3831,7 @@ function chips() {
     $("h2fixed").hidden = coupled;
     add("H₂ escape", fmt(s.h2_escape) + " erg/s");
     add("H₂ closure", fmt(s.h2_closure));
-    const T = RUNS[ST.run].frames[ST.i].f.logT;
+    const T = pfr?.f.logT || [];
     const outside = outsideH2Tables(T);
     $("h2range").hidden = outside === 0;
     $("h2range").textContent = outside + " of " + s.nz + " shells lie outside the common 100–6,000 K range at profile precision. Each collider holds its endpoint coefficient beyond its own table. Reverse rates use the gas temperature.";
@@ -3728,7 +3991,7 @@ function drawEnergyAudit(yk) {
     ["step_imbalance_per_h2","imbalance","radiation_signed_erg"].includes(yk));
   $("energyAudit").hidden = !show;
   if (!show) return;
-  const {s,f} = run.frames[ST.i];
+  const {s} = run.frames[ST.i], {f} = profileFrame(run, ST.i) || {f: EMPTY_F};
   $("energyStep").textContent = s.step;
   for (const el of $("energyTerms").querySelectorAll("output")) {
     const x = s[el.dataset.term];
@@ -4312,7 +4575,7 @@ function showWarnings() {
   $("warning").textContent = warnings.join(" ");
 }
 function probe() {
-  const R = RUNS[ST.run], fr = R?.frames[ST.i];
+  const R = RUNS[ST.run], fr = profileFrame(R, ST.i);
   if (!fr) return;
   const field = $("field"), zone = $("zone");
   const keys = Object.keys(R.desc);
@@ -4347,8 +4610,10 @@ function probe() {
     e.provenance_id ? "provenance SHA-256 " + e.provenance_id : "",
     e.checkpoint ? "last checkpoint at refresh " + e.checkpoint : ""].filter(Boolean).join(" · ");
 }
-function exportCSV(profile) {
-  const R = RUNS[ST.run], fr = R.frames[ST.i];
+async function exportCSV(profile) {
+  const R = RUNS[ST.run];
+  if (profile && R?.sparse && !R.frames[ST.i]?._loaded) await ensureSparseFrames(R, [ST.i]);
+  const fr = profile ? profileFrame(R, ST.i) : R.frames[ST.i];
   const keys = profile ? Object.keys(R.desc) : R.scalars;
   const fixed = profile ? ["step", "t_yr", "zone"] : [];
   const header = ["run", "source_sha256", "provenance_sha256", ...fixed, ...keys];
@@ -4480,9 +4745,9 @@ function selectZone() {
 $("zone").addEventListener("input", selectZone);
 $("field").addEventListener("change", probe);
 function probeMass() {
-  const R=RUNS[ST.run], input=$("massTarget");
+  const R=RUNS[ST.run], input=$("massTarget"), fr=profileFrame(R, ST.i);
   if (!hasMass(R) || input.validity.badInput) return NaN;
-  const mass=input.value==="" ? 10**R.frames[ST.i].f.logm?.[$("zone").valueAsNumber-1] : input.valueAsNumber;
+  const mass=input.value==="" ? 10**fr?.f.logm?.[$("zone").valueAsNumber-1] : input.valueAsNumber;
   return finite(mass) && mass>0 ? mass : NaN;
 }
 $("massTarget").addEventListener("input",()=>{ $("trackMass").disabled=!(probeMass()>0); });
@@ -4877,7 +5142,7 @@ function applyManifest(man) {
   const row = r => `<tr class="row" data-k="${esc(r.name)}" tabindex="0"><td class="cmp"><input type="checkbox" class="cmpcb" aria-label="Compare ${esc(r.name)}"${CMP.has(r.name) ? " checked" : ""}></td>` +
     `<td><i class="sw" style="background:${col(r.name)}"></i>${esc(r.name)}<span class="pill ${isLive(r) ? "run" : ""}">${esc(r.status)}</span></td>` +
     `<td class="mono">${r.step ?? "–"}${r.log_step && r.log_step !== r.step ? ` <span style="color:var(--faint)">(log ${r.log_step})</span>` : ""}</td><td class="mono">${r.t_yr != null ? r.t_yr.toExponential(4) : "–"}</td><td>${r.frames}</td><td>${r.nz ?? "–"}</td><td>${r.ng ?? "–"}</td>` +
-    `<td>${mb(r.bytes)}</td><td>${r.data_time ? ago(r.data_time) + " ago" : "–"}</td><td class="mono">${esc((r.commit || "–").slice(0, 8))}</td><td class="lab">${esc(r.label || "")}</td></tr>`;
+    `<td>${mb(r.bytes)}${r.sparse_profiles ? `<span class="pill" title="Compressed on-demand frame streaming (~2–3 MB initial download)">stream</span>` : ""}</td><td>${r.data_time ? ago(r.data_time) + " ago" : "–"}</td><td class="mono">${esc((r.commit || "–").slice(0, 8))}</td><td class="lab">${esc(r.label || "")}</td></tr>`;
   const live = man.runs.filter(hasWorker), dead = man.runs.filter(r => !hasWorker(r));
   $("livetab").parentElement.hidden = !live.length;
   $("livetab").innerHTML = head + live.map(row).join("");
@@ -6044,7 +6309,7 @@ for (const b of document.querySelectorAll("#taud button")) {
 
 let LAST_SPEC = null;
 function drawSpecTab() {
-  const R = RUNS[ST.run], fr = R?.frames[ST.i];
+  const R = RUNS[ST.run], fr = profileFrame(R, ST.i);
   if (!R || !fr) return;
   const fuvScale = Number($("specfuv")?.value ?? 1);
   const zRed = Math.max(0, Number($("specz")?.value ?? 19) || 0);
