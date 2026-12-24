@@ -246,6 +246,44 @@ limit in the accepted gas equations. It does not establish that a
 different energy representation would reduce the bias after evolving
 the coupled system. No state, energy zero or tolerance was changed.
 
+### Can a nearby temperature close the gas equation?
+
+Hold the two accepted stages' fluxes, work, sources and all other
+state variables fixed. Vary only the temperature used in final gas
+storage. The weighted intermediate storage cancels in the sum of
+the two stages. Use the integrated gas row after removing any
+duplicated radiation rows. This isolates a scalar numerical limit
+and omits the physical feedback from changing temperature.
+
+| Run | Step | Archived | Restored at archived T | Best original | Best restored |
+|---|---:|---:|---:|---:|---:|
+| [108](resumed/parent_roots.csv) | 698 | 8.41e34 | 8.13e34 | 2.07e34 | 2.00e32 |
+| 108 | 699 | 3.58e34 | 6.48e34 | 1.67e34 | 2.48e32 |
+| [110](resumed/trial_roots.csv) | 698 | 4.70e34 | 4.74e34 | 2.07e34 | 2.34e32 |
+| 110 | 699 | 6.39e34 | 9.29e34 | 1.67e34 | 3.36e32 |
+
+Values are sums of absolute gas residuals over shells 200–209 in erg.
+For the restored calculation add the final minus initial change in
+m (e_neutral + offset − e_original) to the archived row. Evaluate
+this correction with 256-bit arithmetic after the binary64 EOS.
+At each tested T add final mass times the change in the corresponding
+specific energy relative to its value at the accepted temperature.
+The offset is constant during this search but can differ between
+the two endpoints. The CSV columns gas and rebased are signed
+residuals at the archived T in K. The steps columns count signed
+binary64 temperature spacings from that T.
+
+Double the displacement until the sign changes, then bisect down to
+adjacent temperatures. Keep the smallest absolute residual sampled.
+The original search reaches the nearest integer energy spacing in
+all 40 cases. The restored search beats that limit in every case
+with relative temperature displacements below 5.11e−14. It need not
+find a global minimum on the rounded EOS. The restored sums after
+search are 50–104 times smaller than the original minima. Changing
+only the accounting at archived T makes three sums larger. Test the
+representation inside a coupled solve before considering adoption.
+Run 107 lent its core during step 1181.
+
 ### Reproduce the comparison
 
 Use the child environment above, a fresh output directory and the
@@ -277,6 +315,8 @@ for label in parent trial; do
     julia --project="$project" --startup-file=no --compiled-modules=existing -t1 scripts/ledger_capture.jl "$tables" "$run" "$captures/$label" 698 699
     julia --project="$project" --startup-file=no --compiled-modules=existing -t1 scripts/graded_ledger.jl "$tables" "$run" "$captures/$label" "$captures/$label-terms" 698 699
     python3 -B scripts/graded_ledger.py "$captures/$label-terms" 698 699 --nz 209 --control-only | cmp - "$data/resumed/${label}_summary.csv"
+    julia --project="$project" --startup-file=no --compiled-modules=existing -t1 scripts/graded_storage_root.jl "$tables" "$run" "$captures/$label-terms" "$captures/$label-roots.csv"
+    cmp "$captures/$label-roots.csv" "$data/resumed/${label}_roots.csv"
 done
 python3 -B scripts/graded_branch_energy.py --stages "$captures" "$storage" "$data/resumed" | cmp - "$data/resumed/paired.csv"
 python3 -B -m unittest test.test_graded_branch_history test.test_graded_lines

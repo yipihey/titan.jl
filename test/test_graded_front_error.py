@@ -38,28 +38,34 @@ class Front(unittest.TestCase):
             self.assertEqual(float(row["imbalance_erg"]),fsum(float(s["imbalance"]) for s in steps))
 
     def test_storage(self):
+        self.check_storage("",(2,4))
+        self.check_storage("tracers/",(2,))
+
+    def check_storage(self,prefix,refinements):
         from math import fsum
         from graded_front_storage import TERMS, bands
         rows = [dict(step=769,bins=n,k=k,**dict.fromkeys(TERMS,k))
-                for n in (2,4) for k in range(1,210)]
-        expected = list(bands(rows))
+                for n in refinements for k in range(1,210)]
+        expected = list(bands(rows,trial=bool(prefix)))
         with self.assertRaises(ValueError):
-            list(bands(rows[:-1]))
-        stored = read("storage.csv")
+            list(bands(rows[:-1],trial=bool(prefix)))
+        stored = read(prefix+"storage.csv")
         for ref,r in zip(expected,stored,strict=True):
             for key in ("bins","first","last"):
                 self.assertEqual(ref[key],int(r[key]))
             self.assertEqual(float(r["total"]),fsum(float(r[key]) for key in TERMS))
-        for n in (2,4):
+        for n in refinements:
             def delta(key):
                 return fsum(float(r[key])*(1 if int(r["bins"])==n else -1)
-                            for r in read("substeps.csv") if int(r["bins"]) in (n//2,n))
+                            for r in read(prefix+"substeps.csv") if int(r["bins"]) in (n//2,n))
             total = fsum(float(r["total"]) for r in stored if int(r["bins"])==n)
             # Independent ledger rounds each substep before differencing.
             self.assertTrue(isclose(total,delta("dE_tot"),rel_tol=1e-12))
             self.assertTrue(isclose(total+delta("flux_work")-delta("src_net"),
                                     delta("imbalance"),rel_tol=1e-12))
-            outer = [r for r in read("outer.csv") if int(r["bins"])==n]
+            outer = [r for r in read(prefix+"outer.csv") if int(r["bins"])==n]
+            if prefix:
+                self.assertTrue(all(float(r["nuclear"])==0 for r in outer))
             self.assertEqual([int(r["k"]) for r in outer],list(range(200,210)))
             for r in outer:
                 for key in ("temperature","nuclear","other"):

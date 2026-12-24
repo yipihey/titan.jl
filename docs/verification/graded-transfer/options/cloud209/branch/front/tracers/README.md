@@ -41,6 +41,20 @@ The [integrated ledger](resolution.csv) still worsens by 17% in absolute
 magnitude for two half-steps. Exact endpoint agreement of these tracers
 cannot by itself establish energy convergence or long-term accuracy.
 
+### Remaining temperature sensitivity
+
+Two half-steps minus one full step change the signed imbalance by
+−4.917e34 erg. [Storage in shells 200–209](storage.csv) changes by
+−4.964e34 erg. Of the −4.946e34 erg gas specific-energy contribution
+in these shells, the [temperature differential](outer.csv) predicts
+−4.528e34 erg (92%). Nuclear composition contributes zero and the
+other EOS inputs together predict +2.593e30 erg. Shell 208 alone
+contributes −3.653e34 erg to the temperature differential for a
+−5.662e−11 K change. The tangent is a local estimate. See the
+[separate frozen equation test](../../README.md#can-a-nearby-temperature-close-the-gas-equation)
+for the effect of finite energy spacing at earlier steps.
+Exclude Run 107 steps 1180 and 1182 from timings for these checks.
+
 ## Reproduce
 
 Use the [control replay](../README.md) in `$out`, its pinned inputs
@@ -55,6 +69,9 @@ export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1 J
 julia --project="$tr" --startup-file=no -t1 scripts/graded_tracers.jl "$LIT" "$B" "$trial"
 h5diff -q "$trial/trial.h5" "$trial/769/bins-1.h5"
 python3 -B scripts/graded_tracers.py "$B" "$out" "$trial/769" | cmp - "$d/tracers/changes.csv"
+julia --project="$tr" --startup-file=no --compiled-modules=existing -t1 scripts/graded_front_storage.jl "$LIT" "$B" "$trial/769" "$trial/terms" "$trial/trial.h5"
+python3 -B scripts/graded_front_storage.py --trial "$trial/terms/increments.csv" | cmp - "$d/tracers/storage.csv"
+cmp "$trial/terms/outer.csv" "$d/tracers/outer.csv"
 python3 -B -m unittest test.test_graded_front_error
 ```
 

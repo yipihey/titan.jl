@@ -19,7 +19,7 @@ function gas_tangent(st,cols,a,b,k,cfg)
     FD.partials(u)
 end
 
-function front_storage(lit,root,replay,out)
+function front_storage(lit,root,replay,out,trial=nothing)
     replay_tables(lit,root)
     _,cfg,bc = Experiment.restore(root;exact_runtime=true)
     cfg.mesh.mode==:eulerian && cfg.convection.enabled && cfg.hydro.gravity==:newtonian ||
@@ -29,6 +29,16 @@ function front_storage(lit,root,replay,out)
     step = parse(Int,split(rows[2],',')[1])
     ref,c = load_checkpoint(joinpath(root,"ck",@sprintf("ck_%09d.h5",step)))
     c==cfg && ref.step==step && ref.r[1]==0 || error("Invalid reference")
+    control = ref
+    if !isnothing(trial)
+        # Bind the independent trial to the same archived start and clock.
+        initial = joinpath(root,"ck",@sprintf("ck_%09d.h5",step-1))
+        hashes = only(readlines(joinpath(replay,"trial.csv"))[2:end])
+        hashes==join((step,Experiment.digest(initial),Experiment.digest(trial)),',') ||
+            error("Wrong trial or initial checkpoint")
+        control,cc = load_checkpoint(trial)
+        cc==cfg && control.step==step || error("Invalid trial reference")
+    end
     mkdir(out)
     previous = nothing
     for line in rows[2:end]
@@ -38,7 +48,7 @@ function front_storage(lit,root,replay,out)
         config==cfg && st.r==ref.r && refinement_clock(st)==refinement_clock(ref) &&
             st.step==step-1+parse(Int,record["accepted"]) || error("Incompatible endpoint")
         if previous===nothing
-            bins==1 && isequal(st,ref) || error("Control differs from archive")
+            bins==1 && isequal(st,control) || error("Control differs from reference")
         end
         current = (;st,cols=state_lyman_cols(st,cfg),shells=shell_energies(st,cfg,bc.ext_halo))
         if previous!==nothing

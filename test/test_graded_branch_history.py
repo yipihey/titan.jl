@@ -22,6 +22,19 @@ class BranchHistory(unittest.TestCase):
         def table(name):
             return [{k:float(v) for k,v in r.items()} for r in read("resumed/"+name)]
         paired = table("paired")
+        for p,t,r in zip(table("parent_roots"),table("trial_roots"),paired,strict=True):
+            for result in (p,t):
+                self.assertEqual((result["step"],result["k"]),(r["step"],r["k"]))
+                # At fixed mass the nearest possible binary64 energy is
+                # an integer number of spacings from the archived value.
+                units = result["gas"]/result["spacing"]
+                self.assertAlmostEqual(result["old_best"]/result["spacing"],
+                                       units-round(units),places=13)
+                jump = (result["new_best"]-result["rebased"])/result["shift_spacing"]
+                self.assertAlmostEqual(jump,round(jump),places=10)
+                self.assertLess(abs(result["new_best"]),abs(result["old_best"]))
+            self.assertAlmostEqual((t["gas"]-p["gas"]-r["mid"]-r["endpoint"])/r["spacing"],
+                                   0,places=13)
         self.assertEqual([(r["step"],r["k"]) for r in paired],
                          [(i,k) for i in (698,699) for k in range(200,210)])
         for r in paired:
