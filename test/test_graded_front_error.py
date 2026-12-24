@@ -1,0 +1,77 @@
+"""Independent checks on the moving front controller and sampled throughput."""
+import csv
+from math import isclose, log, sqrt
+from pathlib import Path
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT/"docs/verification/graded-transfer/options/cloud209/branch/front"
+sys.path.insert(0,str(ROOT/"scripts"))
+from allocation_windows import summarize
+from collapse_clock import curvature
+from graded_front_error import split
+
+
+def read(name):
+    with (DATA/name).open() as stream:
+        return list(csv.DictReader(stream))
+
+
+class Front(unittest.TestCase):
+    def test_curvature(self):
+        g = 2-sqrt(2)
+        row = dict(family="x",before=1,after=3,scale=0,weight=1,rtol=1)
+        linear = split(dict(row,mid=1+2*g))
+        self.assertLess(linear["linear"],0)
+        self.assertEqual(linear["departure"],0)
+        self.assertAlmostEqual(split(dict(row,mid=3**g))["signed"],0)
+        self.assertAlmostEqual(linear["signed"],(g*log(3)-log(1+2*g))/(3*g))
+
+    def test_peaks(self):
+        peaks = read("peaks.csv")
+        self.assertEqual(len(peaks),83)
+        for r in peaks:
+            score = float(r["value"])
+            self.assertTrue(isclose(curvature(r),score,abs_tol=1e-11,rel_tol=0))
+            self.assertTrue(isclose(abs(split(r)["signed"]),score,abs_tol=1e-11,rel_tol=0))
+            self.assertEqual(r["accepted"]=="true",score<=float(r["limit"]))
+        for p,w in zip((r for r in peaks if r["accepted"]=="true"),read("allocations.csv"),strict=True):
+            self.assertEqual(p["step"],w["step"])
+            self.assertEqual(p["dt_s"],w["dt_s"])
+            self.assertEqual(p["value"],w["error_estimate"])
+
+    def test_windows(self):
+        data = read("allocations.csv")
+        for row in read("windows.csv"):
+            summary = summarize(data,int(row["first"]),int(row["last"]))
+            self.assertEqual({k:float(v) for k,v in row.items()},summary)
+            self.assertEqual(summary["h2_transfers"],4*summary["steps"]+5*summary["rejected_error"])
+
+    def test_refinement(self):
+        from math import fsum
+        from refinement_cost import interval, stamp
+        substeps = read("substeps.csv")
+        resolutions = read("resolution.csv")
+        changes = read("changes.csv")
+        self.assertEqual([int(r["bins"]) for r in resolutions],[1,2,4])
+        peak, = [r for r in read("peaks.csv") if r["step"]=="769"]
+        control = substeps[0]
+        a,b = stamp(control,"from"),stamp(control,"time")
+        self.assertEqual(peak["dt_s"],control["dt_used"])
+        self.assertEqual(peak["value"],control["err_est"])
+        previous = float(peak["after"])
+        for row in resolutions:
+            n = int(row["bins"])
+            steps = [r for r in substeps if int(r["bins"])==n]
+            self.assertEqual(len(steps),int(row["accepted"]))
+            self.assertEqual(stamp(row,"time"),b)
+            interval(steps,a[0],b[0],n,tails=(a[1],b[1]),free_dt=float(peak["dt_s"]))
+            for key,column in (("escaped_erg","escaped_erg"),("imbalance","imbalance_erg")):
+                self.assertTrue(isclose(fsum(float(s[key]) for s in steps),float(row[column]),rel_tol=1e-14))
+            if n>1:
+                h2, = [r for r in changes if int(r["bins"])==n and r["field"]=="x_chem_2"]
+                self.assertEqual(h2["k"],peak["k"])
+                self.assertEqual(float(h2["at_peak"])-previous,float(h2["change"]))
+                self.assertEqual(abs(float(h2["worst_change"])),float(row["delta_xH2_max"]))
+                previous = float(h2["at_peak"])

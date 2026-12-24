@@ -1,5 +1,8 @@
 # Accelerated continuation from Run 108 checkpoint 681
 
+The [shell 60 replay](front/README.md) follows Run 110 through
+step 776 and checks temporal refinement at the dissociation front.
+
 The [second timing interval](#steps-694717) extends the comparison
 through the last saved step of Run 108, including a process restart.
 
