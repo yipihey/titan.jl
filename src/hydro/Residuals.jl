@@ -35,6 +35,7 @@ import ..TimeRays
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, flux_tie_weight,
                        electron_conduction_flux, inv_kappa_cond
 using ..FermiDirac: pval, electron_pe_derivs
+using ..FreeEnergyEOS: E0_H
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
                        thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR, eos_parameters,
                        HeavyIons, empty_heavy_ions,
@@ -251,6 +252,7 @@ const _ATOM_SOLVES_F64  = Threads.Atomic{Int}(0)
 const _ATOM_SOLVES_DUAL = Threads.Atomic{Int}(0)
 
 function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
+                      storage = Val(false),
                       Y_nuc::Union{Nothing,AbstractVector} = nothing,
                       x_chem::Union{Nothing,AbstractVector} = nothing,
                       lte_tab::Union{Nothing,LTETable} = nothing,
@@ -332,7 +334,8 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
             cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
             u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
                                    nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c, par,
-                                   cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub, hi = hi)
+                                   cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub, hi = hi,
+                                   neutral_reference = storage isa Val{true})
         else
             ne_c   = d.ne
             ne_pos = pval(ne_c) > 0.0 ? ne_c : zero(ne_c)
@@ -367,7 +370,12 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
             cr_P_ub  = cr_out.H.P_ub  + cr_out.He1.P_ub  + cr_out.He2.P_ub
             u, p = eos_nonlte_dens(rho, Tgas, d.nH2, d.nH, d.nHp, d.nHe, d.nHep, d.nHepp;
                                    nD = d.nD, nDp = d.nDp, nHD = d.nHD, n_n = nn_c, par,
-                                   cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub)
+                                   cr_E_exc = cr_E_exc, cr_P_ub = cr_P_ub,
+                                   neutral_reference = storage isa Val{true})
+        end
+        if storage isa Val{true}
+            # Return the original energy zero without rounding away thermal energy.
+            return _Wide(u) + (_Wide(d.nH_tot) + _Wide(d.nD_tot)) * E0_H / rho
         end
         cs = sqrt(max((5.0 / 3.0) * p / rho, zero(p / rho)))
         return (convert(S_out, p), convert(S_out, u), convert(S_out, cs), cr_out)
@@ -863,7 +871,7 @@ struct GasStorage
     mass::_Wide
     internal::_Wide
 end
-@inline function GasStorage(rho::Float64,V::Float64,e::Float64,lo::Float64=0.)
+@inline function GasStorage(rho::Float64,V::Float64,e::Union{Float64,_Wide},lo::Float64=0.)
     m = _Wide(rho,lo)*V
     GasStorage(m,m*e)
 end
@@ -875,8 +883,25 @@ end
 @inline function _mass_storage(rho,V,old::GasStorage,lo=0.)
     _storage_delta(rho*V,_Wide(value(rho),lo)*value(V)-old.mass)
 end
-@inline function _internal_storage(rho,V,e,old::GasStorage,lo=0.)
-    _storage_delta(rho*V*e,_Wide(value(rho),lo)*value(V)*value(e)-old.internal)
+@inline function _internal_storage(rho,V,e,old::GasStorage,lo=0.,stored=value(e))
+    _storage_delta(rho*V*e,_Wide(value(rho),lo)*value(V)*stored-old.internal)
+end
+
+# Isolated compensated-density trial. Keep the usual EOS for transport
+# and its derivatives. Evaluate the same physical energy separately for
+# the primal storage product so cache hits and Dual calls agree.
+@inline _split_gas(cfg) = cfg.hydro.compensated_density &&
+    cfg.microphysics.eos === :free_energy && cfg.microphysics.kinetics === :primordial_coupled
+
+function _stored_energy(rho,Tgas,cfg,Y,x,E,dr,H,He1,He2)
+    _eval_eos_cr(rho,Tgas,cfg;Y_nuc=Y,x_chem=x,E_g=E,dr,
+                 N_col_H=H,N_col_He1=He1,N_col_He2=He2,storage=Val(true))::_Wide
+end
+
+function _state_energy(st,k,cfg,e,H,He1,He2)
+    _split_gas(cfg) || return e
+    _stored_energy(st.rho[k],st.T[k],cfg,view(st.Y_nuc,:,k),view(st.x_chem,:,k),
+                   view(st.E,:,k),st.r[k+1]-st.r[k],H[k],He1[k],He2[k])
 end
 
 """Old-state conserved quantities passed into `residual!` (supports both BE/θ and TR-BDF2 BDF2 stage)."""
@@ -1047,7 +1072,8 @@ function build_old_stage(st::SimState, cfg::TitanConfig; kstar::Vector{Float64} 
         copy(st.r), copy(st.m), copy(st.u), copy(st.w),
         dV, dm, e_int, p_gas, P_turb, E_vol, copy(st.F),
         copy(st.rho), copy(st.T), copy(st.E), copy(st.x_chem), copy(st.Y_nuc),
-        copy(kstar), [GasStorage(st.rho[k],dV[k],e_int[k],density_tail(st,k)) for k in 1:nz], cfg.radiation.transient_ir ?
+        copy(kstar), [GasStorage(st.rho[k],dV[k],_state_energy(st,k,cfg,e_int[k],NcH_v,NcHe1_v,NcHe2_v),
+                                 density_tail(st,k)) for k in 1:nz], cfg.radiation.transient_ir ?
             TimeRays.Stage(TimeRays.geometry(st.r,cfg.radiation.ir_rings),copy(st.ir_history),ir_snapshot,copy(st.E_lo)) : nothing,
         h2_field === nothing ? nothing : H2Stage(h2_field,st.nz),
     )

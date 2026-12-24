@@ -4,6 +4,42 @@ include("../scripts/background_balance.jl")
 using Titan.Trbdf2: B_BDF, combine_bdf2_old
 using Titan.Residuals: _mass_storage, _internal_storage, _density_update
 
+@testset "Split binding energy in fixed-grid storage" begin
+    for include_D in (false,true)
+        cfg = TitanConfig(mesh=MeshConfig(geometry=:planar,mode=:eulerian,regular_centre=false),
+            hydro=HydroConfig(gravity=:none,compensated_density=true),
+            radiation=RadiationConfig(enabled=false),convection=ConvectionConfig(enabled=false),
+            microphysics=MicrophysicsConfig(eos=:free_energy,kinetics=:primordial_coupled,
+                include_deuterium=include_D,include_nucnet=include_D,include_neutrinos=false))
+        st = SimState(3,cfg)
+        st.r .= (0:3).*1e16
+        st.rho .= 1e-20
+        st.T .= [870.,1000.,12000.]
+        st.x_chem .= 1e-5
+        st.m .= [0.;cumsum(st.rho .* diff(st.r))]
+        old = build_old_stage(st,cfg)
+        cols = Titan.Residuals.state_lyman_cols(st,cfg)
+        for k in 1:3
+            u = Titan.Residuals._state_energy(st,k,cfg,old.e_int[k],cols...)
+            @test Float64(u) ≈ old.e_int[k] rtol=16eps()
+            storage(x) = _internal_storage(st.rho[k],old.dV[k],x,old.gas[k],0.,u)
+            @test storage(old.e_int[k]) == 0
+            @test ForwardDiff.derivative(storage,old.e_int[k]) == old.dm[k]
+        end
+        @test sum(g.internal for g in old.gas) ==
+              Titan.EnergyLedger._energy_components(st,cfg,nothing).E_int
+        stage = copy(st)
+        stage.T[1] = nextfloat(st.T[1],32)
+        if include_D
+            stage.Y_nuc[1,1] *= 0.99
+        end
+        rebuilt = combine_bdf2_old(st,stage,cfg)
+        cached = combine_bdf2_old(st,stage,cfg;old_n=old)
+        @test rebuilt.gas == cached.gas
+        @test rebuilt.gas[1].internal != old.gas[1].internal
+    end
+end
+
 @testset "Fixed-grid density increments" begin
     (;st,cfg,bc) = bath_state(5,0.1,0.,true)
     settings = Titan.Config.config_to_dict(cfg)

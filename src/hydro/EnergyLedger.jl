@@ -6,6 +6,7 @@ energy (`Σ M_j w_j²`), multigroup radiation energy, exact `gravface` gravitati
 energy, nuclear heating, thermal neutrino cooling, and boundary mechanical/radiative fluxes.
 """
 module EnergyLedger
+using ..Residuals: _state_energy
 
 using ..Constants: G_NEWTON, A_RAD
 using ..Config: TitanConfig
@@ -72,7 +73,7 @@ function _energy_components(st::SimState, cfg::TitanConfig, ext_halo)
                             N_col_H   = NcH   === nothing ? nothing : NcH[k],
                             N_col_He1 = NcHe1 === nothing ? nothing : NcHe1[k],
                             N_col_He2 = NcHe2 === nothing ? nothing : NcHe2[k])
-        E_int += dm * ek
+        E_int += dm * _state_energy(st,k,cfg,ek,NcH,NcHe1,NcHe2)
         for g in 1:ng
             E_rad += _Wide(st.E[g,k]) * volume
         end

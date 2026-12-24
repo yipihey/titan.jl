@@ -89,8 +89,10 @@ function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
                                  N_col_He2 = has_lym_g ? NcHe2g_v[k] : nothing)
         # Extrapolate both conserved products before dividing by the
         # pseudo-mass. Keep the original primitive history for other rows.
-        gas_n = old_n === nothing ? GasStorage(st_n.rho[k],dV_n[k],en_k,density_tail(st_n,k)) : old_n.gas[k]
-        gas[k] = _cb(GasStorage(st_g.rho[k],dV_g[k],eg_k,density_tail(st_g,k)),gas_n)
+        gas_n = old_n === nothing ? GasStorage(st_n.rho[k],dV_n[k],
+            _state_energy(st_n,k,cfg,en_k,NcHn_v,NcHe1n_v,NcHe2n_v),density_tail(st_n,k)) : old_n.gas[k]
+        stored = _state_energy(st_g,k,cfg,eg_k,NcHg_v,NcHe1g_v,NcHe2g_v)
+        gas[k] = _cb(GasStorage(st_g.rho[k],dV_g[k],stored,density_tail(st_g,k)),gas_n)
         me_s   = _cb(dm_g[k] * eg_k, dm_n[k] * en_k)
         e_s[k] = me_s / dm_s[k]
         p_s[k] = _cb(pg_k, pn_k)

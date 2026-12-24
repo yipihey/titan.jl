@@ -1176,7 +1176,14 @@ end
         cond_div = lcond ? (Aθ[k + 1] * F_cond[k + 1] - Aθ[k] * F_cond[k]) : zero(T)
         turb_xch = ltdc ? Q_gas[k] : zero(T)
 
-        R[off + L.it] = _internal_storage(dn[k],dVn[k],en[k],old.gas[k],rws.rho_lo[k]) / dt +
+        stored = if _split_gas(cfg)
+            _stored_energy(value(dn[k]),value(Tn[k]),cfg,value.(view(Yn,:,k)),
+                value.(view(xn,:,k)),value.(view(En,:,k)),value(rn[k+1]-rn[k]),
+                value(rws.N_col_H_n[k]),value(rws.N_col_He1_n[k]),value(rws.N_col_He2_n[k]))
+        else
+            value(en[k])
+        end
+        R[off + L.it] = _internal_storage(dn[k],dVn[k],en[k],old.gas[k],rws.rho_lo[k],stored) / dt +
                         (dmdt[k + 1] * e_face[k + 1] - dmdt[k] * e_face[k]) +
                         pθ[k] * (Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]) + av_heat[k] +
                         e_kin_t + e_kin_adv + old.kstar[k] / dt +
