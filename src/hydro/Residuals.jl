@@ -34,7 +34,7 @@ using ..Gravity: add_gravity_work!, binding_quadratic, grav_accel, ExternalHalo,
 using ..BezierVEF: bezier_eddfac!
 import ..TimeRays
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, smooth_ramp, flux_tie_weight,
-                       electron_conduction_flux, inv_kappa_cond
+                       electron_conduction_flux, inv_kappa_cond, m1_eddfac!
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
                        thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR, eos_parameters,
