@@ -13,7 +13,13 @@ def report(replay, out):
     records = read(out/"passage.csv")
     samples, summary, shocks = [], [], []
     advance = (replay/"origin.csv").exists()
-    labels = ("control", "trial", "tight") if advance else ("control", "trial")
+    labels = ("control", "trial")
+    if advance:
+        trial_start = int(read(replay/"origin.csv")[0]["step"])
+        if trial_start == 1053:
+            labels += ("tight",)
+        elif trial_start != 1186:
+            raise ValueError("Unknown continuation checkpoint")
     if {r["label"] for r in records} != set(labels):
         raise ValueError("Missing or unexpected trajectory")
     for label in labels:
@@ -32,6 +38,8 @@ def report(replay, out):
         elif (not advance and origin!=rows[0]) or end!=seconds:
             raise ValueError("Different initial samples or final clocks")
         if label=="trial":
+            if advance and start != trial_start:
+                raise ValueError("Trial starts at the wrong checkpoint")
             trial_stop = stop
         if advance:
             radii = [r["R_accretion_shock"] for r in rows]

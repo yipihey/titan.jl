@@ -1,13 +1,12 @@
 # Run with the solver project and unmodified checkpoint loader.
 include(abspath("scripts/graded_line_interval.jl"))
+include("intervals.jl")
 using Titan.StellarDiagnostics: surfaces
 
 function passage(lit,root,replay,out,interval="shell78",previous=nothing,tight=nothing)
-    start,stop,k = interval=="shell78" ? (1514,1554,78) :
-                   interval=="core" ? (954,1092,66) :
-                   interval=="advance" ? (1092,1287,70) : error("Unknown interval")
-    advance = interval=="advance"
-    advance==(!isnothing(previous))==(!isnothing(tight)) || error("Wrong comparison inputs")
+    start,stop,k,prior = interval_spec(interval)
+    isnothing(prior)==isnothing(previous) || error("Wrong previous replay")
+    (interval=="advance")==(!isnothing(tight)) || error("Wrong refinement inputs")
     replay_tables(lit,root)
     cfg = Titan.load_config(joinpath(root,"config.toml"))
     archived(i) = joinpath(root,"ck",@sprintf("ck_%09d.h5",i))
@@ -27,16 +26,16 @@ function passage(lit,root,replay,out,interval="shell78",previous=nothing,tight=n
         end
     end
     sample("control",start:stop,i->i==stop ? joinpath(replay,"control.h5") : archived(i),cfg)
-    initial = advance ? 1053 : start
-    origin = advance ? joinpath(previous,"step-1053.h5") : archived(start)
-    if advance
-        strip(readlines(joinpath(replay,"origin.csv"))[2])=="1053,"*Experiment.digest(origin) ||
+    initial = something(prior,start)
+    origin = isnothing(prior) ? archived(start) : joinpath(previous,"step-$prior.h5")
+    if !isnothing(prior)
+        strip(readlines(joinpath(replay,"origin.csv"))[2])=="$prior,"*Experiment.digest(origin) ||
             error("Changed trial origin")
     end
     last = maximum(parse(Int,m[1]) for f in readdir(replay)
         for m in eachmatch(r"^step-(\d+)\.h5$",f))
     sample("trial",initial:last,i->i==initial ? origin : joinpath(replay,"step-$i.h5"),cfg)
-    if advance
+    if !isnothing(tight)
         sample("tight",1224:1606,i->joinpath(tight,"ck",@sprintf("ck_%09d.h5",i)),
                Titan.load_config(joinpath(tight,"config.toml")))
     end

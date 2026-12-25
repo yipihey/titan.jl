@@ -6,6 +6,9 @@ was in shell 78, 18 from H₂ and two from H⁺. The median accepted step
 fell from 3407 s in the preceding 20 steps to 1409 s. The shock marker
 stayed at the same face even though shell velocities evolved.
 
+The [million-second continuation](million/README.md) follows the shock
+across nine more faces and measures the cumulative step reduction.
+
 ## Controlled change
 
 In an isolated process divide **only** the chemistry curvature score

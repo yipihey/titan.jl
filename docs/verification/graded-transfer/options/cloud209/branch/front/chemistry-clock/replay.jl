@@ -1,5 +1,6 @@
 # Offline only. The added method lives only in this replay process.
 include(abspath("scripts/graded_line_interval.jl"))
+include("intervals.jl")
 import Titan.Trbdf2: _peak
 const chemistry_factor = Ref(1.0)
 
@@ -11,10 +12,8 @@ function _peak(old, family::Symbol, k, component, value, weight, scale, before, 
 end
 
 function replay(lit,root,out,interval="shell78",previous=nothing)
-    start,stop = interval=="shell78" ? (1514,1554) :
-                 interval=="core" ? (954,1092) :
-                 interval=="advance" ? (1092,1287) : error("Unknown interval")
-    (interval=="advance")==(!isnothing(previous)) || error("Advance requires the core replay")
+    start,stop,_,prior = interval_spec(interval)
+    isnothing(prior)==isnothing(previous) || error("Wrong previous replay")
     Threads.nthreads()==1 && Experiment.BLAS.get_num_threads()==1 || error("Expected serial replay")
     tables = replay_tables(lit,root)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
@@ -26,7 +25,8 @@ function replay(lit,root,out,interval="shell78",previous=nothing)
     for (i,path,hash) in zip(start:stop,files,hashes)
         s,c = load_checkpoint(path)
         c==cfg && s.step==i || error("Changed input")
-        refs[i]=s
+        # Only the starting state and final control steps need to stay resident.
+        (i==start || i>=stop-2) && (refs[i]=s)
         Experiment.append_row(joinpath(out,"inputs.csv"),(;step=i,hash,s.time,s.time_lo))
     end
     # The core study already has a scheduled output. For the free-step
@@ -42,9 +42,9 @@ function replay(lit,root,out,interval="shell78",previous=nothing)
         # Follow the experimental trajectory, retaining its own controller history.
         base,c = load_checkpoint(joinpath(previous,"control.h5"))
         c==cfg && isequal(initial,base) || error("Different reference interval")
-        path = joinpath(previous,"step-1053.h5")
+        path = joinpath(previous,"step-$prior.h5")
         initial,c = load_checkpoint(path)
-        c==cfg && initial.step==1053 && refinement_clock(initial)==refinement_clock(base) ||
+        c==cfg && initial.step==prior && refinement_clock(initial)==refinement_clock(base) ||
             error("Wrong chemistry trial endpoint")
         Experiment.append_row(joinpath(out,"origin.csv"),(;step=initial.step,hash=Experiment.digest(path)))
     end
