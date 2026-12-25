@@ -10,6 +10,8 @@ The [million-second continuation](million/README.md) follows the shock
 across nine more faces and measures the cumulative step reduction.
 The [checkpointed controller](controller.md) reproduces the core replay
 under the normal branch and resume commands.
+The [radiation comparison](fluence/README.md) integrates flux differences
+across the same interval for the trial and the tighter run.
 
 ## Controlled change
 
