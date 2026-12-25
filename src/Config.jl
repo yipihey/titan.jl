@@ -33,6 +33,7 @@ end
 
 Base.@kwdef struct RadiationConfig
     enabled::Bool          = true
+    closure::Symbol        = :vef          # :vef (Bezier tangent-ray VEF) or :m1 (local Levermore M1 + Auer sphericality)
     ngroups::Int           = 6             # 1 = grey, 6 = default Pop III (IR|opt|LW|HI|HeI|HeII)
     edges_ev::Vector{Float64} = collect(DEFAULT_MG6_EDGES_EV)
     t_cmb::Float64         = 54.5          # outer incident blackbody temperature [K]
@@ -196,6 +197,10 @@ function validate_config(cfg::TitanConfig)
             r.outer_bc===:cmb || throw(ArgumentError("LW preconditioning requires GMRES on a fixed spherical MG6 cloud"))
     end
     cfg.radiation.ir_rings > 0 || throw(ArgumentError("IR ring count must be positive"))
+    cfg.radiation.closure in (:vef, :m1) || throw(ArgumentError("Invalid radiation.closure: $(cfg.radiation.closure)"))
+    if (cfg.radiation.transient_ir || cfg.solver.precond_lw) && cfg.radiation.closure !== :vef
+        throw(ArgumentError("Transient IR and LW preconditioning require radiation.closure == :vef"))
+    end
     cfg.radiation.ir_rings != 1 && !cfg.radiation.transient_ir &&
         throw(ArgumentError("IR angular subdivision requires transient IR"))
     cfg.radiation.reconstruct_ir && !cfg.radiation.transient_ir &&
@@ -240,6 +245,7 @@ function _struct_to_dict(s)
     d = Dict{String,Any}()
     for f in fieldnames(typeof(s))
         # Preserve the canonical bytes and hashes of historical inputs.
+        s isa RadiationConfig && f === :closure && s.closure === :vef && continue
         s isa RadiationConfig && f === :ir_rings && s.ir_rings == 1 && continue
         s isa HydroConfig && f in (:compensated_density,:balanced_isotope_flux) && !getfield(s,f) && continue
         s isa SolverConfig && f === :isotope_projection && s.isotope_projection === :extended && continue
@@ -326,7 +332,7 @@ function Base.:(==)(a::TitanConfig, b::TitanConfig)
            a.solver == b.solver && a.output == b.output
 end
 Base.:(==)(a::RadiationConfig, b::RadiationConfig) =
-    a.enabled == b.enabled && a.ngroups == b.ngroups && a.edges_ev == b.edges_ev &&
+    a.enabled == b.enabled && a.closure == b.closure && a.ngroups == b.ngroups && a.edges_ev == b.edges_ev &&
     a.transient_ir == b.transient_ir && a.ir_rings == b.ir_rings && a.reconstruct_ir == b.reconstruct_ir &&
     a.compensated_exchange == b.compensated_exchange &&
     a.matched_ir == b.matched_ir && a.t_cmb == b.t_cmb && a.outer_bc == b.outer_bc && a.slab_flux == b.slab_flux &&

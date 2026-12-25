@@ -900,7 +900,10 @@ end
             end
         end
 
-        if freeze_nonlocal
+        if cfg.radiation.closure === :m1
+            m1_eddfac!(f_edd, h_edd, g_out, Eθ, Fθ, rθ, Aθ, dVθ, E_cmb,
+                       sph, bc.rad_inner == :reflect || cfg.mesh.regular_centre, bc.rad_outer == :cmb)
+        elseif freeze_nonlocal
             r_f = Float64[value(rθ[j]) for j in 1:nb]
             chi_vf_m = Matrix{Float64}(undef, nz, ng)
             sf_gf_m  = Matrix{Float64}(undef, nz, ng)
@@ -1312,6 +1315,22 @@ end
             if diag_out !== nothing
                 pressure_erg_s += work_f[nb] - work_f[1]
             end
+            use_m1_cone = (cfg.radiation.closure === :m1) && sph
+            tau0_m1_f  = 0.0
+            rsrc2_m1_f = 0.0
+            tau0_m1    = zero(T)
+            rsrc2_m1   = zero(T)
+            if use_m1_cone
+                if freeze_nonlocal
+                    tau0_m1_f  = value(dθ[1]) * value(chi_m[g, 1]) * (value(rθ[2]) - value(rθ[1]))
+                    a1_f       = exp(-tau0_m1_f)
+                    rsrc2_m1_f = (1.0 - a1_f) * (value(rθ[2]) * value(rθ[2]))
+                else
+                    tau0_m1  = dθ[1] * chi_m[g, 1] * (rθ[2] - rθ[1])
+                    a1       = exp(-tau0_m1)
+                    rsrc2_m1 = (one(T) - a1) * (rθ[2] * rθ[2])
+                end
+            end
             @inbounds for j in 2:nz
                 off = (j - 1) * neqn
                 Mj_n = 0.5 * (dmn[j - 1] + dmn[j])
@@ -1327,7 +1346,19 @@ end
                             Aθ[j] * (right - left) +
                             Mj_θ * avchi[g, j] * Fθ[g, j] / C_LIGHT
 
-                wt = _face_tie(rws,g,j,cfg.radiation)
+                tau0_j  = use_m1_cone ? (freeze_nonlocal ? T(tau0_m1_f)  : tau0_m1)  : zero(T)
+                rsrc2_j = use_m1_cone ? (freeze_nonlocal ? T(rsrc2_m1_f) : rsrc2_m1) : zero(T)
+                wt = if cfg.radiation.closure === :m1
+                    if use_m1_cone && value(tau0_j) > 1.0e-6
+                        w_core = value(tau0_j) > 50.0 ? one(T) : -expm1(-tau0_j)
+                        w_dir  = _log_ratio_ramp(Eθ[g, j - 1], Eθ[g, j], 0.0, 0.15)
+                        _face_tie(rws, g, j, cfg.radiation) * w_core * w_dir
+                    else
+                        zero(T)
+                    end
+                else
+                    _face_tie(rws,g,j,cfg.radiation)
+                end
                 # A moving mesh can give advection and pressure work
                 # different donors. Reuse the face state when they agree.
                 Ew = _radiation_face_energy(Eg_row, rθ, rcθ, uθ[j], j, nz)
@@ -1347,6 +1378,16 @@ end
                         # The thin transient constraint is on lab power.
                         lab = Aθ[j]*(Fθ[g,j]+uθ[j]*edge)+E_adv_f[j]+work_f[j]
                         lab/C_LIGHT-ir_power[j]
+                    elseif cfg.radiation.closure === :m1
+                        rj2    = rθ[j] * rθ[j]
+                        ratio2 = value(rj2) > 0.0 ? (rsrc2_j / rj2) : one(T)
+                        arg_mu = one(T) - 0.999999 * ratio2
+                        mu_s   = value(arg_mu) > 1.0e-12 ? sqrt(arg_mu) : T(1.0e-6)
+                        h_cone = 0.5 * (one(T) + mu_s)
+                        Ash_m  = dVθ[j - 1] / (rθ[j] - rθ[j - 1])
+                        E_bg_g = bc.rad_outer === :cmb ? E_cmb[g] : 0.0
+                        target = h_cone * (Ash_m / Aθ[j]) * (Eθ[g, j - 1] - E_bg_g)
+                        Aθ[j] * ((Fθ[g, j] + uθ[j] * bath_dipole[g]) / C_LIGHT - target)
                     else
                         target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
                         Aθ[j] * ((Fθ[g,j] + uθ[j]*bath_dipole[g]) / C_LIGHT - target)
@@ -1354,6 +1395,19 @@ end
                     R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
                 else
                     R[off + iF] = R_mom_rad
+                end
+                if use_m1_cone
+                    if freeze_nonlocal
+                        dtau_jf    = value(dθ[j]) * value(chi_m[g, j]) * (value(rθ[j + 1]) - value(rθ[j]))
+                        aj_f       = exp(-dtau_jf)
+                        tau0_m1_f += dtau_jf
+                        rsrc2_m1_f = aj_f * rsrc2_m1_f + (1.0 - aj_f) * (value(rθ[j + 1]) * value(rθ[j + 1]))
+                    else
+                        dtau_j   = dθ[j] * chi_m[g, j] * (rθ[j + 1] - rθ[j])
+                        aj       = exp(-dtau_j)
+                        tau0_m1 += dtau_j
+                        rsrc2_m1 = aj * rsrc2_m1 + (one(T) - aj) * (rθ[j + 1] * rθ[j + 1])
+                    end
                 end
             end
 
@@ -1401,7 +1455,9 @@ end
             elseif bc.rad_outer == :marshak
                 R[off_b + iF] = Fn[g, nb] - 0.5 * C_LIGHT * (En[g, nz] - E_cmb[g])
             else
-                R[off_b + iF] = Fn[g, nb] + un[nb]*bath_dipole[g] - C_LIGHT * _outer_flux_over_c(g_out[g], En[g,nz], E_cmb[g])
+                out_flx = cfg.radiation.closure === :m1 ? (g_out[g] * (En[g,nz] - E_cmb[g])) :
+                                                          _outer_flux_over_c(g_out[g], En[g,nz], E_cmb[g])
+                R[off_b + iF] = Fn[g, nb] + un[nb]*bath_dipole[g] - C_LIGHT * out_flx
             end
         end
         if diag_out !== nothing

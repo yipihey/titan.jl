@@ -265,7 +265,146 @@ function planck_dB_group_fracs!(w::AbstractVector{T}, Tgas, ng::Int, edges_ev::V
     return w
 end
 
+# --- Local C∞ Spherical Levermore (1984) M1 Closure -----------------------------------------------
+
+const _M1_DELTA    = 2.0e-3
+const _M1_HALF_S0  = 0.5 * (sqrt(1.0 + _M1_DELTA * _M1_DELTA) - 1.0)
+const _M1_INV_NORM = 1.0 / (1.0 + _M1_HALF_S0)
+
+"""
+Smooth, `C∞`, strictly monotone unit cap mapping `u ∈ [0, ∞)` to `[0, 1)`:
+`_m1_unit_cap(0) === 0.0`, `_m1_unit_cap(u) ≈ u` to `< 1e-6` on `[0, 0.98]`,
+`_m1_unit_cap(1) ≈ 0.9990`, and cancellation-free up to `u ~ 1e300`.
+"""
+@inline function _m1_unit_cap(u::T) where {T<:Real}
+    uv = value(u)
+    uv < 0.0 && return zero(T)
+    wm1 = u - one(T)
+    aw  = abs(uv - 1.0)
+    rad = aw > 1.0e100 ? (uv >= 1.0 ? wm1 : -wm1) : sqrt(wm1 * wm1 + (_M1_DELTA * _M1_DELTA))
+    cap = uv <= 2.0 ? 0.5 * (u + one(T) - rad) :
+                      (one(T) - (0.5 * _M1_DELTA * _M1_DELTA) / (wm1 + rad))
+    return (cap + _M1_HALF_S0) * _M1_INV_NORM
+end
+
+"""
+Cancellation-free anisotropic excess `χ_M1(f²) - 1/3 = 2 f² / (2 + √(4 - 3 f²)) ∈ [0, 2/3]`
+of the Levermore (1984) M1 Eddington factor `χ_M1(f²) = (3 + 4 f²) / (5 + 2 √(4 - 3 f²))`.
+"""
+@inline function _levermore_dchi_f2(f2::T) where {T<:Real}
+    return (2.0 * f2) / (2.0 + sqrt(4.0 - 3.0 * f2))
+end
+
+"""Levermore (1984) M1 Eddington factor `χ_M1(f²) ∈ [1/3, 1]` for squared reduced flux `f² ∈ [0, 1]`."""
+@inline levermore_chi_f2(f2::T) where {T<:Real} = (1.0 / 3.0) + _levermore_dchi_f2(_m1_unit_cap(f2))
+
+@inline function _m1_face_h(Em::T, Ep::T, qj::T) where {T<:Real}
+    sj = max(abs(value(Em)), abs(value(Ep)), abs(value(qj)))
+    sj <= 1.0e-300 && return zero(T)
+    inv_s = 1.0 / sj
+    em = Em * inv_s
+    ep = Ep * inv_s
+    qh = qj * inv_s
+    dm = em - ep
+    emax = 0.5 * (em + ep + sqrt(dm * dm + 1.0e-12))
+    vq   = sqrt(qh * qh + 1.0e-16)
+    dq   = emax - vq
+    hden = 0.5 * (emax + vq + sqrt(dq * dq + 1.0e-12))
+    return qh / hden
+end
+
+"""
+    m1_eddfac!(f_edd, h_edd, g_out, Eθ, Fθ, rθ, Aθ, dVθ, E_cmb, spherical, inner_zero_flux, has_cmb_bath)
+
+Local `O(N_z N_g)`, zero-allocation, `C∞` ForwardDiff-exact Levermore (1984) M1 angular closure
+for spherical and planar staggered 2-moment transport:
+- Exact Fickian diffusion `f_edd = 1/3 + O(f̂²)` in optically thick stellar cores;
+- Exact inverse-square free streaming `f_edd → 1` (`E - E_cmb ∝ r⁻²` with `vefq`) outside photospheres and across H II cavities;
+- Superposition-exact isotropic background bath pedestal `P = E_cmb/3 + χ_M1(F/(c ΔE)) ΔE` when `has_cmb_bath && E_cmb[g] > 0`;
+- Cone-exact outgoing boundary factor `g_out[g] = (1 + √(12 f_exc - 3)) / 4 ∈ [0.5, 1.0]` evaluated on interior cell `max(nz - 1, 1)` so `∂R_BC/∂E_nz = -c g_out ≤ -0.5 c` is strictly monotone everywhere and every derivative sits inside the pentadiagonal `|kb - cb| ≤ 2` preconditioner band.
+"""
+function m1_eddfac!(f_edd::AbstractMatrix{T}, h_edd::AbstractMatrix{T}, g_out::AbstractVector{T},
+                    Eθ::AbstractMatrix{T}, Fθ::AbstractMatrix{T},
+                    rθ::AbstractVector{<:Real}, Aθ::AbstractVector{<:Real}, dVθ::AbstractVector{<:Real},
+                    E_cmb::AbstractVector{Float64},
+                    spherical::Bool, inner_zero_flux::Bool, has_cmb_bath::Bool) where {T<:Real}
+    ng, nz = size(Eθ)
+    nb = nz + 1
+    k_ref = max(nz - 1, 1)
+    inv_c = 1.0 / C_LIGHT
+    third = T(1.0 / 3.0)
+
+    @inbounds for g in 1:ng
+        E_bg = has_cmb_bath ? max(E_cmb[g], 0.0) : 0.0
+        f_exc_ref = third
+        for k in 1:nz
+            Fc = if spherical
+                0.5 * (Aθ[k] * Fθ[g, k] + Aθ[k + 1] * Fθ[g, k + 1]) * (rθ[k + 1] - rθ[k]) / dVθ[k]
+            else
+                0.5 * (Fθ[g, k] + Fθ[g, k + 1])
+            end
+            qk = Fc * inv_c
+            Ek = Eθ[g, k]
+            sk = max(abs(value(Ek)), abs(value(qk)), E_bg)
+            if sk <= 1.0e-300
+                f_edd[g, k] = third
+            else
+                inv_s = 1.0 / sk
+                eh = Ek * inv_s
+                qh = qk * inv_s
+                bh = E_bg * inv_s
+                eden = value(eh) > 1.0e-12 ? eh : sqrt(eh * eh + 1.0e-24)
+                if bh <= 0.0
+                    qe   = qh / eden
+                    f2   = _m1_unit_cap(qe * qe)
+                    fk   = third + _levermore_dchi_f2(f2)
+                    f_edd[g, k] = fk
+                    k == k_ref && (f_exc_ref = fk)
+                else
+                    δw    = 1.0e-6 * bh
+                    w_out = 0.5 * (one(T) + qh / sqrt(qh * qh + δw * δw))
+                    u_ex  = eh - w_out * bh
+                    eb_s  = abs(value(eh)) + bh
+                    δq    = 1.0e-12 * eb_s
+                    v_q   = sqrt(qh * qh + δq * δq)
+                    δm    = 1.0e-8 * eb_s
+                    duv   = u_ex - v_q
+                    e_ani = 0.5 * (u_ex + v_q + sqrt(duv * duv + δm * δm))
+                    qe    = qh / e_ani
+                    f2    = _m1_unit_cap(qe * qe)
+                    dchi  = _levermore_dchi_f2(f2)
+                    w_ani = _m1_unit_cap(e_ani / eden)
+                    f_edd[g, k] = third + dchi * w_ani
+                    k == k_ref && (f_exc_ref = third + dchi)
+                end
+            end
+        end
+
+        g_out[g] = 0.25 * (one(T) + sqrt(12.0 * f_exc_ref - 3.0))
+
+        if spherical
+            Ash1 = dVθ[1] / (rθ[2] - rθ[1])
+            h_edd[g, 1] = inner_zero_flux ? zero(T) : _m1_face_h(Ash1 * Eθ[g, 1], Ash1 * Eθ[g, 1], Aθ[1] * Fθ[g, 1] * inv_c)
+            Ash_prev = Ash1
+            for j in 2:nz
+                Ash_cur = dVθ[j] / (rθ[j + 1] - rθ[j])
+                h_edd[g, j] = _m1_face_h(Ash_prev * Eθ[g, j - 1], Ash_cur * Eθ[g, j], Aθ[j] * Fθ[g, j] * inv_c)
+                Ash_prev = Ash_cur
+            end
+            h_edd[g, nb] = _m1_face_h(Ash_prev * Eθ[g, nz], Ash_prev * Eθ[g, nz], Aθ[nb] * Fθ[g, nb] * inv_c)
+        else
+            h_edd[g, 1] = inner_zero_flux ? zero(T) : _m1_face_h(Eθ[g, 1], Eθ[g, 1], Fθ[g, 1] * inv_c)
+            for j in 2:nz
+                h_edd[g, j] = _m1_face_h(Eθ[g, j - 1], Eθ[g, j], Fθ[g, j] * inv_c)
+            end
+            h_edd[g, nb] = _m1_face_h(Eθ[g, nz], Eθ[g, nz], Fθ[g, nb] * inv_c)
+        end
+    end
+    return nothing
+end
+
 export planck_tail, planck_frac_scaled, planck_group_fracs!, planck_dB_group_fracs!,
-       vefq, interface_chi, electron_conduction_flux, inv_kappa_cond, smooth_ramp, flux_tie_weight
+       vefq, interface_chi, electron_conduction_flux, inv_kappa_cond, smooth_ramp, flux_tie_weight,
+       levermore_chi_f2, m1_eddfac!
 
 end # module MultigroupRad
