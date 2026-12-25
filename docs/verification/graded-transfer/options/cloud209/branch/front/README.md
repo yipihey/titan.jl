@@ -1,5 +1,8 @@
 # Run 110 at the shell 60 dissociation front
 
+The [60-zone study](mesh60/README.md) compares startup costs and tests
+mesh motion against the later shock and molecular column.
+
 [Worker counters](allocations.csv) include retries. In these [windows](windows.csv)
 the physical progress rate fell by a factor of 4.61 while wall time
 per step rose by 12%. Run 108 ended at step 717. The later windows
