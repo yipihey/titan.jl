@@ -8,6 +8,8 @@ stayed at the same face even though shell velocities evolved.
 
 The [million-second continuation](million/README.md) follows the shock
 across nine more faces and measures the cumulative step reduction.
+The [checkpointed controller](controller.md) reproduces the core replay
+under the normal branch and resume commands.
 
 ## Controlled change
 
