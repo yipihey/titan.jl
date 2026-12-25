@@ -47,3 +47,14 @@ julia --startup-file=no --project=. --compiled-modules=existing "$verify" "$mana
 The workflow, smoke, solver (12,778 checks) and production (518 checks)
 tiers passed, as did a two-step 12-zone Eulerian run. No production
 default changed.
+
+From the audit checkout, compare the managed ledger with the original
+run, using a fresh directory for out. The audit checks matched initial
+states and clocks, the factor-only config difference, and both H₂
+stage contributions to every accepted energy entry.
+
+```sh
+d=docs/verification/graded-transfer/options/cloud209/branch/front/chemistry-clock
+PYTHONPATH=scripts python3 -B "$d/later/audit.py" "$run110" "$managed" 954 1092 1053 "$out"
+cmp "$d/core/state.csv" "$out/state.csv"
+```
