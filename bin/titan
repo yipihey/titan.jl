@@ -180,6 +180,9 @@ def writer(directory):
 def launch(a):
     resume = a.command == "resume"
     branch = a.command == "branch"
+    chemistry_factor = getattr(a, "chemistry_rtol_factor", None)
+    if chemistry_factor is not None and not 0 < chemistry_factor < math.inf:
+        raise ValueError("--chemistry-rtol-factor must be finite and positive")
     out = (a.source if resume else a.out).resolve()
     source = str(a.source.resolve()) if branch else getattr(a, "problem", "-")
     if (
@@ -363,6 +366,7 @@ def launch(a):
                 str(a.reconstruct_ir).lower(),
                 a.h2_spectrum or "",
                 str(a.h2_local_start).lower(),
+                *([f"--chemistry-rtol-factor={chemistry_factor}"] if chemistry_factor is not None else []),
                 *([f"--ir-rings={a.ir_rings}"] if a.ir_rings > 1 else []),
                 *([f"--bisect-log={a.bisect_log}"] if a.bisect_log else []),
                 *([f"--refine-log={a.refine_log[0]},{a.refine_log[1]}"] if a.refine_log else []),
@@ -518,6 +522,8 @@ def main():
         if name != "resume":
             cmd.add_argument("--out", type=Path, required=True)
             cmd.add_argument("--rtol", type=float)
+            cmd.add_argument("--chemistry-rtol-factor", type=float,
+                             help="Experimental multiplier for the chemistry timestep tolerance only")
         cmd.add_argument("--steps", type=int, default=1, help="additional steps")
         cmd.add_argument(
             "--until",

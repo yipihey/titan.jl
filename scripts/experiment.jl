@@ -430,10 +430,12 @@ function main(args)
     ir_rings,has_rings = count_option("--ir-rings=",1)
     bisect_log,has_splits = count_option("--bisect-log=",0)
     refine_log,has_refine = option("--refine-log=",nothing,s->Tuple(parse.(Int,split(s,','))))
-    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits+has_refine ||
+    chemistry_factor,has_chemistry = option("--chemistry-rtol-factor=",nothing,s->parse(Float64,s))
+    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits+has_refine+has_chemistry ||
         error("Unknown or repeated experiment option")
     exchange |= atomic_lines
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
+    has_chemistry && action=="resume" && error("Change chemistry tolerance on a branch")
     has_splits && (action!="run" || bisect_log<1) &&
         error("Logarithmic subdivision requires a fresh run and a positive count")
     refine_log !== nothing && (action!="run" || has_splits || length(refine_log)!=2 ||
@@ -504,11 +506,12 @@ function main(args)
     fresh_only = !isempty(threshold) || parse(Bool,gravity) || !isempty(diffusion) ||
                  cia || precond_lw || correct_groups || balanced
     fresh_only && action != "run" && error("These physics and tolerance changes require a new cloud")
-    if fresh_only || change_iteration
-        action=="branch" && isempty(prob.cfg.microphysics.h2_tables_sha256) &&
+    if fresh_only || change_iteration || has_chemistry
+        action=="branch" && change_iteration && isempty(prob.cfg.microphysics.h2_tables_sha256) &&
             error("Cannot introduce coupled H₂ transfer on a branch")
         d = Titan.Config.config_to_dict(prob.cfg)
         precond_lw && (d["solver"]["precond_lw"] = true)
+        has_chemistry && (d["solver"]["chemistry_rtol_factor"] = chemistry_factor)
         local_start && (d["solver"]["h2_local_start"] = true)
         correct_groups && (d["solver"]["correct_thermal_groups"] = true)
         cia && (d["microphysics"]["cia_tables_sha256"] = CIAInputs.digest())

@@ -132,13 +132,15 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
             end
         end
         if ns > 0
+            # Include the factor in the reported weight so diagnostics use the global rtol.
+            wx = wc / cfg.solver.chemistry_rtol_factor
             for s in 1:ns
                 xflr = s <= 4 ? 5.0e-2 : 0.50
                 lx1 = log(st_1.x_chem[s, k] + xflr)
                 lxg = log(st_g.x_chem[s, k] + xflr)
                 lxn = log(st_n.x_chem[s, k] + xflr)
-                e_x = wc * fac * abs((lx1 - lxg) * inv_1g - (lxg - lxn) * inv_g) / rtol
-                peak = _peak(peak,:x,k,s,e_x,wc,xflr,st_n.x_chem[s,k],st_g.x_chem[s,k],st_1.x_chem[s,k])
+                e_x = wx * fac * abs((lx1 - lxg) * inv_1g - (lxg - lxn) * inv_g) / rtol
+                peak = _peak(peak,:x,k,s,e_x,wx,xflr,st_n.x_chem[s,k],st_g.x_chem[s,k],st_1.x_chem[s,k])
             end
         end
         if cfg.microphysics.include_nucnet && has_nuc

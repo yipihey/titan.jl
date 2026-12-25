@@ -94,6 +94,7 @@ Base.@kwdef struct SolverConfig
     h2_local_start::Bool   = false         # seed intermediate ALI solves with the held-field populations
     max_retries::Int       = 40            # step halvings before abort
     dterr_rtol::Float64    = 0.03          # TR-BDF2 embedded error tolerance
+    chemistry_rtol_factor::Float64 = 1.0   # multiplier for x_chem curvature only
     use_krylov::Bool       = true          # matrix-free GMRES with Ruiz-equilibrated band precond
     gmres_tol::Float64     = 1.0e-3
     gmres_max_iter::Int    = 40
@@ -223,6 +224,8 @@ function validate_config(cfg::TitanConfig)
     0 < cfg.solver.dt_min <= cfg.solver.dt_max < Inf || error("Invalid solver dt bounds")
     0 < cfg.solver.dt_init < Inf || error("Invalid solver.dt_init")
     0 < cfg.solver.dterr_rtol < Inf || error("Invalid solver.dterr_rtol")
+    0 < cfg.solver.dterr_rtol * cfg.solver.chemistry_rtol_factor < Inf ||
+        error("Invalid effective chemistry tolerance")
     cfg.solver.nchunks >= 1 || error("solver.nchunks must be ≥ 1")
     # viscous heating cqvis ρ qm dudr² ≥ 0 needs qm ≥ 0, i.e. all four AV coefficients ≥ 0 (Residuals.av_stress)
     for (nm, v) in (("av_zone", cfg.hydro.av_zone), ("cq1", cfg.hydro.cq1), ("cq2", cfg.hydro.cq2), ("cqvis", cfg.hydro.cqvis))
@@ -243,6 +246,7 @@ function _struct_to_dict(s)
         s isa RadiationConfig && f === :ir_rings && s.ir_rings == 1 && continue
         s isa HydroConfig && f in (:compensated_density,:balanced_isotope_flux) && !getfield(s,f) && continue
         s isa SolverConfig && f === :isotope_projection && s.isotope_projection === :extended && continue
+        s isa SolverConfig && f === :chemistry_rtol_factor && s.chemistry_rtol_factor == 1.0 && continue
         s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
         s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir, :compensated_exchange) && !getfield(s,f) && continue
         s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups,:compensated_atomic_lines,:h2_local_start) && !getfield(s,f) && continue

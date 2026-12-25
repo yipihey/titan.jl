@@ -1805,6 +1805,16 @@ the committed checkpoint. `dt_s` is the proposal in seconds. `accepted`
 records whether `value` met the controller's `limit` in units of
 `rtol`. The first maximum in solver traversal order wins a tie.
 
+On a new run or branch, experimental `--chemistry-rtol-factor 4`
+allows four times the global curvature tolerance for all six
+`x_chem` abundances. The reported `x` weight includes division by
+this factor. The default is one. Resume inherits the checkpoint setting.
+The nuclear network, thermal and radiation error terms, nonlinear
+convergence and H₂ transfer tolerances are unchanged. Larger steps
+can change all coupled fields. Compare shock crossings, abundances
+and radiative fluxes at matched physical times against a refined
+trajectory before using a relaxed factor in another regime.
+
 The entries `before`, `mid` and `after` are the actual stage values
 in solver units. With γ = 2 − √2, form the absolute difference of the
 two slopes over fractional step lengths γ and 1 − γ, then multiply

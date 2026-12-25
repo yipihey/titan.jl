@@ -128,6 +128,16 @@ using Titan.NewtonKrylov: NKWorkspace
 @testset "Locate timestep curvature at the original stage and component" begin
     st,cfg,_ = Titan.ABN02.production(:eulerian;nz=12)
     locate(mid) = Titan.Trbdf2.error_peak(st,mid,st,cfg)
+    data = Titan.Config.config_to_dict(cfg)
+    @test !haskey(data["solver"],"chemistry_rtol_factor")
+    @test Titan.Config.config_from_dict(data).solver.chemistry_rtol_factor == 1
+    for invalid in (0.,-1.,Inf,NaN)
+        data["solver"]["chemistry_rtol_factor"] = invalid
+        @test_throws ErrorException Titan.Config.config_from_dict(data)
+    end
+    data["solver"]["chemistry_rtol_factor"] = 4.
+    trial = Titan.Config.config_from_toml(Titan.Config.config_to_toml(Titan.Config.config_from_dict(data)))
+    @test trial.solver.chemistry_rtol_factor == 4
     uniform = locate(st)
     @test (uniform.family,uniform.k,uniform.value)==(:rho,1,0.)
     for (family,field,i,change) in ((:rho,:rho,0,st.rho[3]),(:T,:T,0,st.T[3]),
@@ -142,6 +152,15 @@ using Titan.NewtonKrylov: NKWorkspace
         @test peak.before==peak.after==getfield(st,field)[index...]
         @test peak.mid==array[index...]
         @test peak.value==Titan.Trbdf2.estimate_error(st,mid,st,cfg)>0
+        adjusted = Titan.Trbdf2.error_peak(st,mid,st,trial)
+        if family === :x
+            @test adjusted == merge(peak,(value=peak.value/4,weight=peak.weight/4))
+            mid.T[3] *= sqrt(array[index...]+peak.scale)/sqrt(peak.before+peak.scale)
+            @test locate(mid).family === :x
+            @test Titan.Trbdf2.error_peak(st,mid,st,trial).family === :T
+        else
+            @test adjusted == peak
+        end
     end
     broken = copy(st)
     broken.T[3] = NaN
