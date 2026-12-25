@@ -16,7 +16,7 @@ using ..TDC: tdc_pturb
 using ..NucNet: NS as NNUC_NS, eps_nuc
 using ..Neutrinos: eps_nu
 using ..Trbdf2: GAMMA, C2, B_BDF, _cb, combine_bdf2_old, _line_snapshot
-using ..Residuals: EqLayout, build_old_stage, _tdc_par, _lte_tab_for, eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress
+using ..Residuals: EqLayout, build_old_stage, _tdc_par, _lte_tab_for, eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress, _blend_simplex_pair_θ
 
 struct EnergySnapshot
     E_int::Float64
@@ -199,7 +199,22 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
         Yk = has_nuc ? [θ * st_new.Y_nuc[i, k] + (1.0 - θ) * st_old.Y_nuc[i, k] for i in 1:NNUC_NS] : nothing
         # sound speed at the θ-stage state with the SAME arguments as the residual's csθ (θ-weighted x, E_g, dr, N_col)
         mixv(a, b) = θ .* a .+ (1.0 - θ) .* b
-        xk = st_new.nspecies > 0 ? mixv(st_new.x_chem[:, k], st_old.x_chem[:, k]) : nothing
+        xk = if st_new.nspecies <= 0
+            nothing
+        elseif θ == 1.0 || st_new.nspecies < 2
+            mixv(st_new.x_chem[:, k], st_old.x_chem[:, k])
+        else
+            ns_k = st_new.nspecies
+            xv = mixv(st_new.x_chem[:, k], st_old.x_chem[:, k])
+            xv[1], xv[2] = _blend_simplex_pair_θ(st_new.x_chem[1, k], st_new.x_chem[2, k], st_old.x_chem[1, k], st_old.x_chem[2, k], θ)
+            if ns_k >= 4
+                xv[3], xv[4] = _blend_simplex_pair_θ(st_new.x_chem[3, k], st_new.x_chem[4, k], st_old.x_chem[3, k], st_old.x_chem[4, k], θ)
+            end
+            if cfg.microphysics.include_deuterium && ns_k >= 6
+                xv[5], xv[6] = _blend_simplex_pair_θ(st_new.x_chem[5, k], st_new.x_chem[6, k], st_old.x_chem[5, k], st_old.x_chem[6, k], θ)
+            end
+            xv
+        end
         Ek = ng > 0 ? mixv(st_new.E[:, k], st_old.E[:, k]) : nothing
         nc(a, b) = a === nothing ? nothing : θ * a[k] + (1.0 - θ) * b[k]
         _, _, csk = eval_eos(dk, Tk, cfg; Y_nuc = Yk, x_chem = xk, E_g = Ek, dr = rp - rk,

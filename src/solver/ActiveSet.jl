@@ -260,7 +260,8 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
                 e_dd = nk.E[3][eq, eq, k]
-                can_wake_y = isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && d > 50.0)
+                can_wake_y = isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 &&
+                             !(e_dd > 0.0 && d > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                 if (st.Y_nuc[i, k] <= q_thr && d < 0.0) ||
                    (has_ext && extended_isotopes && !can_wake_y && nk.R0[idx] > 0.0 && d < -2.0 && old.Y_nuc[i, k] <= 0.0 && wr <= res_tol * rm) ||
                    (has_ext && extended_isotopes && !can_wake_y && w_row[idx] <= 1.0e-4 && abs(d) > 50.0 && wr <= res_cap * rm)
@@ -416,7 +417,8 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                     rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                     wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
                     e_dd = nk.E[3][eq, eq, k]
-                    can_wake_y = isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && gd > 50.0)
+                    can_wake_y = isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 &&
+                                 !(e_dd > 0.0 && gd > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                     if (st.Y_nuc[i, k] <= q_thr && (d_neg || gd <= 0.0)) ||
                        (has_ext && extended_isotopes && !can_wake_y && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.Y_nuc[i, k] <= 0.0 && wr <= res_tol * rm) ||
                        (has_ext && extended_isotopes && !can_wake_y && w_row[idx] <= 1.0e-4 && (d_bad || abs(gd) > 50.0) && wr <= res_cap * rm)
@@ -457,7 +459,7 @@ function _lift_gs_depletion_rws!(st::SimState, old::OldStageData, cfg::TitanConf
             c_req = r_eq / (1.0 + r_eq)
             c_old = max(1.0 - old.x_chem[I_HP, k] - old.x_chem[I_H2, k], 0.0)
             c_cur = max(1.0 - st.x_chem[I_HP, k]  - st.x_chem[I_H2, k], 0.0)
-            c_new = (c_req - (1.0 - θ) * c_old) / θ
+            c_new = _invert_stage_simplex_weight(c_req, c_old, θ)
             if c_req > 1.0e-7 && c_new > c_cur && c_new < 0.5
                 st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - st.x_chem[I_H2, k] - c_new, st.x_chem[I_H2, k], ug)
                 if L.ns >= 6 && st.x_chem[I_DP, k] > 0.5
@@ -474,7 +476,7 @@ function _lift_gs_depletion_rws!(st::SimState, old::OldStageData, cfg::TitanConf
             c_req = r_eq * rws.xθ[I_HEP, k]
             c_old = max(1.0 - old.x_chem[I_HEP, k] - old.x_chem[I_HEPP, k], 0.0)
             c_cur = max(1.0 - st.x_chem[I_HEP, k]  - st.x_chem[I_HEPP, k], 0.0)
-            c_new = (c_req - (1.0 - θ) * c_old) / θ
+            c_new = _invert_stage_simplex_weight(c_req, c_old, θ)
             if c_req > 1.0e-7 && c_new > c_cur && c_new < 0.5 * st.x_chem[I_HEP, k]
                 fac = (1.0 - c_new) / max(1.0 - c_cur, 1.0e-30)
                 st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(st.x_chem[I_HEP, k] * fac, st.x_chem[I_HEPP, k] * fac, ug)
@@ -485,7 +487,7 @@ function _lift_gs_depletion_rws!(st::SimState, old::OldStageData, cfg::TitanConf
             r_eq = 1.05 * (cr.He2.α_eff_ne / cr.He2.S_eff)
             cHe_θ = max(1.0 - rws.xθ[I_HEP, k] - rws.xθ[I_HEPP, k], 0.0)
             xHep_req = (1.0 - cHe_θ) * r_eq / (1.0 + r_eq)
-            xHep_new = (xHep_req - (1.0 - θ) * old.x_chem[I_HEP, k]) / θ
+            xHep_new = _invert_stage_simplex_weight(xHep_req, old.x_chem[I_HEP, k], θ)
             if xHep_req > 1.0e-7 && xHep_new > st.x_chem[I_HEP, k] && xHep_new < 0.5
                 dx = xHep_new - st.x_chem[I_HEP, k]
                 st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(xHep_new, max(st.x_chem[I_HEPP, k] - dx, ug), ug)
@@ -517,7 +519,9 @@ function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWo
     has_nuc = L.ny == NNUC_NS && st.nnuc == NNUC_NS
     lifted = false
     @inbounds for k in 2:st.nz
-        (st.T[k] < 3.5e4 && st.rho[k] * (st.r[k + 1] - st.r[k]) < 0.5) || continue
+        h_ion_already = st.x_chem[I_HP, k - 1] > 0.99 && (1.0 - st.x_chem[I_HP, k] - st.x_chem[I_H2, k]) <= 1.0e-4
+        t_cap = h_ion_already ? 6.5e4 : 3.5e4
+        (st.T[k] < t_cap && st.rho[k] * (st.r[k + 1] - st.r[k]) < 0.5) || continue
         off     = (k - 1) * L.neqn
         eq_eh   = L.iE0 + 2 * g_hi  - 1
         eq_ehe  = L.iE0 + 2 * g_he1 - 1
@@ -551,9 +555,13 @@ function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWo
             (d_ehe > 1.0 && d_xhe > 0.15) ||
             (d_ehe < -1.5 && (d_xhe < -0.15 || d_xhe2 < -0.15) && st.E[g_he1, k - 1] > 25.0 * max(st.E[g_he1, k], 1.0e-300) && r_ehe < 0.0 && (r_xhe < 0.0 || r_xhe2 < 0.0))
         )
-        he2_cand = he2_in_ion && cHe2_cur > 1.0e-4 && g_he2 > g_he1 && st.E[g_he2, k - 1] > 10.0 * max(st.E[g_he2, k], 1.0e-300) && (
-            (d_ehe2 > 1.0 && d_xhe2 > 0.15) ||
-            (d_ehe2 < -1.5 && d_xhe2 < -0.15 && st.E[g_he2, k - 1] > 25.0 * max(st.E[g_he2, k], 1.0e-300) && r_ehe2 < 0.0 && r_xhe2 < 0.0)
+        he2_cand = he2_in_ion && cHe2_cur > 1.0e-4 && g_he2 > g_he1 && (
+            (st.E[g_he2, k - 1] > 10.0 * max(st.E[g_he2, k], 1.0e-300) && (
+                (d_ehe2 > 1.0 && d_xhe2 > 0.15) ||
+                (d_ehe2 < -1.5 && d_xhe2 < -0.15 && st.E[g_he2, k - 1] > 25.0 * max(st.E[g_he2, k], 1.0e-300) && r_ehe2 < 0.0 && r_xhe2 < 0.0)
+            )) ||
+            (cH_cur <= 1.0e-4 && cHe_cur <= 1.0e-4 && st.E[g_he2, k - 1] > 2.0 * max(st.E[g_he2, k], 1.0e-300) &&
+             d_ehe2 > 0.5 && (d_xhe - d_xhe2) < -2.0 && r_xhe > 0.0 && r_xhe2 < 0.0)
         )
         (h_cand || he_cand || he2_cand) || continue
 
@@ -624,13 +632,13 @@ function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWo
         rk  = st.r[k]
         rk1 = max(st.r[k + 1], 1.0e-30)
         dil = rk > 0.0 ? clamp((rk / rk1)^2, 0.1, 1.0) : 0.5
-        if do_h
+        if do_h && (h_bleach || cH_cur > 1.0e-4)
             for g in g_lw:min(g_he1 - 1, L.ng)
                 st.E[g, k] = max(st.E[g, k], dil * st.E[g, k - 1])
                 g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
             end
         end
-        if do_he1
+        if do_he1 && (he_bleach || cHe_cur > 1.0e-4)
             g_top1 = g_he2 > g_he1 ? (g_he2 - 1) : L.ng
             for g in g_he1:g_top1
                 st.E[g, k] = max(st.E[g, k], dil * st.E[g, k - 1])
@@ -675,10 +683,12 @@ function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWo
             end
         end
         if do_he2
-            cHe1_eq = (aB_bHe1 * ne_b) / max(Gam_He1, 1.0e-30)
-            cHe2_eq = (aB_bHe2 * ne_b) / max(Gam_He2, 1.0e-30)
-            xHep_up = clamp(cHe2_eq, 1.0e-11, 1.0e-3)
-            cHe_up  = clamp(cHe1_eq * xHep_up, 1.0e-14, 1.0e-5)
+            cHe1_eq  = (aB_bHe1 * ne_b) / max(Gam_He1, 1.0e-30)
+            cHe2_eq  = (aB_bHe2 * ne_b) / max(Gam_He2, 1.0e-30)
+            xHep_tar = _invert_stage_simplex_weight(cHe2_eq, old.x_chem[I_HEP, k], θ)
+            xHep_cap = min(1.0e-3, 0.25 * max(st.x_chem[I_HEP, k], 1.0e-11))
+            xHep_up  = clamp(xHep_tar, 1.0e-11, max(xHep_cap, 1.0e-11))
+            cHe_up   = clamp(cHe1_eq * max(cHe2_eq, xHep_up), 1.0e-14, 1.0e-5)
             st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(xHep_up, 1.0 - xHep_up - cHe_up, ug)
         elseif do_he1
             cHe_eq = (aB_bHe1 * ne_b) / max(Gam_He1, 1.0e-30)

@@ -1,3 +1,43 @@
+@inline _compl_st(c::T) where {T<:Real} = value(c) <= 0.0 ? (c - value(c)) : c
+
+@inline function _stage_simplex_weight(pn::T, p0::Float64, αθ::Float64)::T where {T<:Real}
+    p0 <= 0.0 && return pn / αθ
+    return (pn * (αθ * p0 + pn)) / (p0 + αθ * pn)
+end
+
+"""
+Positivity-preserving, `O(Δt²)` second-order stage-`θ` blend on a 3-vertex chemical simplex
+`(1 - a - b, a, b)`. Matches Trapezoidal / `θ`-averaging `θ p_n + (1 - θ) p_0 + O((p_n - p_0)²)`
+for smooth variations (`_blend_simplex_pair_θ(a_0, b_0, a_0, b_0, 0.5) === (a_0, b_0)` bit-exact in
+IEEE-754 since `1 + α_{1/2} = 4`), reduces to `(a_n, b_n)` identically at `θ = 1`, and scales
+linearly with `p_n` in both asymptotic limits `p_n ≪ p_0` and `p_n ≫ p_0` — eliminating the
+Crank–Nicolson positivity non-existence floor `p_θ ≥ (1 - θ) p_0` when an ionization or
+dissociation front bleaches a species by more than `(1 - θ)⁻¹` within a single `γ Δt` stage.
+"""
+@inline function _blend_simplex_pair_θ(a_n::T, b_n::T, a_0::Float64, b_0::Float64, θ::Float64) where {T<:Real}
+    (θ == 1.0 || !(0.0 < θ < 1.0)) && return (a_n, b_n)
+    αθ  = 2.0 / θ - 1.0
+    c_n = _compl_st(one(T) - a_n - b_n)
+    c_0 = max(1.0 - a_0 - b_0, 0.0)
+    w0  = _stage_simplex_weight(c_n, c_0, αθ)
+    wa  = _stage_simplex_weight(a_n, a_0, αθ)
+    wb  = _stage_simplex_weight(b_n, b_0, αθ)
+    tot = (c_0 + a_0 + b_0) + ((w0 - c_0) + (wa - a_0) + (wb - b_0))
+    value(tot) > 0.0 || return (θ * a_n + (1.0 - θ) * a_0, θ * b_n + (1.0 - θ) * b_0)
+    inv_tot = one(T) / tot
+    return (wa * inv_tot, wb * inv_tot)
+end
+
+@inline function _invert_stage_simplex_weight(w_req::Float64, p0::Float64, θ::Float64)::Float64
+    w_req <= 0.0 && return 0.0
+    (θ == 1.0 || !(0.0 < θ < 1.0)) && return w_req
+    αθ = 2.0 / θ - 1.0
+    p0 <= 0.0 && return αθ * w_req
+    b = αθ * (p0 - w_req)
+    disc = sqrt(b * b + 4.0 * w_req * p0)
+    return b >= 0.0 ? (2.0 * w_req * p0) / (disc + b) : 0.5 * (disc - b)
+end
+
 # In LTE, rounding cκE and then subtracting the emissivity can leave
 # a spurious heat source of order one gas tolerance per shell. Recover
 # the low part of the stage average for the explicit product only.
@@ -346,8 +386,30 @@ end
             end
         end
         if lchem
-            for s in 1:ns
-                xθ[s, k] = θ * xn[s, k] + (1.0 - θ) * old.x_chem[s, k]
+            if θ == 1.0 || ns < 2
+                for s in 1:ns
+                    xθ[s, k] = θ * xn[s, k] + (1.0 - θ) * old.x_chem[s, k]
+                end
+            else
+                xθ[I_HP, k], xθ[I_H2, k] = _blend_simplex_pair_θ(
+                    xn[I_HP, k], xn[I_H2, k], old.x_chem[I_HP, k], old.x_chem[I_H2, k], θ)
+                if ns >= 4
+                    xθ[I_HEP, k], xθ[I_HEPP, k] = _blend_simplex_pair_θ(
+                        xn[I_HEP, k], xn[I_HEPP, k], old.x_chem[I_HEP, k], old.x_chem[I_HEPP, k], θ)
+                end
+                if inc_D
+                    xθ[I_DP, k], xθ[I_HD, k] = _blend_simplex_pair_θ(
+                        xn[I_DP, k], xn[I_HD, k], old.x_chem[I_DP, k], old.x_chem[I_HD, k], θ)
+                elseif ns >= 6
+                    for s in 5:ns
+                        xθ[s, k] = θ * xn[s, k] + (1.0 - θ) * old.x_chem[s, k]
+                    end
+                end
+                if ns == 3 || ns == 5 || ns > 6
+                    for s in (ns == 3 ? (3:3) : (ns == 5 ? (5:5) : (7:ns)))
+                        xθ[s, k] = θ * xn[s, k] + (1.0 - θ) * old.x_chem[s, k]
+                    end
+                end
             end
         end
         if lnuc

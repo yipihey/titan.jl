@@ -27,7 +27,8 @@ using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, unpack_species_sof
 using ..LinearResponse: LRespCache
 using ..Residuals: fixed_radius, inner_velocity, outer_velocity,
                    BoundarySpec, EqLayout, NewtonScales, OldStageData, idx_E, idx_F,
-                   SIMPLEX_COMP_MIN, _clamp_simplex_pair, _resid_ws, comp_moments,
+                   SIMPLEX_COMP_MIN, _clamp_simplex_pair, _invert_stage_simplex_weight,
+                   _resid_ws, comp_moments,
                    compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!,
                    polish_ynuc_at_trial!
 
@@ -897,8 +898,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
 
             _restrict_grid_step!(nk.δ, st, old, cfg, bc, L)
             # Save raw linear step in `nk.gdir` (unused until any Cauchy fallback after line search): if the first
-            # 3 `_linear_to_posmap_step` trials reject (e.g. when `δ_raw ∈ (-9, -0.9)` maps to `δ_pm ≈ -9000` and
-            # distorts small-α slopes), trials `4..12` fall back to `posmap(α * δ_raw)` with exact tangent `δ_raw`.
+            # `_linear_to_posmap_step` trial at `α = 1` rejects, `E_g`/`Y_nuc` fall back to overflow-free `posmap(α * gdir)`
+            # while `x_chem` retains smooth α-scaled `C¹` exponential simplex draining `exp(α * d_i)` for `tr_ls <= 4`.
             copyto!(nk.gdir, nk.δ)
             has_ny_pm = L.ny > 0 && st.nnuc == L.ny
             did_pm_remap = L.ns >= 2
@@ -1008,9 +1009,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     α = α_tay
                 end
                 ls_thr = used_reuse ? (0.5 * merit0) : ((1.0 - 1e-4 * α) * merit0)
+                exp_x_tr = (α == 1.0 && did_pm_remap) ||
+                           (L.ns >= 2 && !used_reuse && tr_ls <= 4 && trueres > 1.0e-3 && !(tr_ls == 1 && tried_raw_alpha1))
                 merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                        α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row;
-                                       remap_x = true, exp_drain_x = (α == 1.0 && did_pm_remap))
+                                       remap_x = true, exp_drain_x = exp_x_tr)
                 α_last = α
                 merit_last = merit1
                 polish_ok = (tr_ls == 1) && (dmax < 0.5 * prev_polish_dmax) &&
@@ -1073,7 +1076,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     end
                     dmax_acc, _, dmax_qs_acc = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it;
                                                                   θdt = θ * dt, fmask = nk.floor_mask,
-                                                                  remap_x = true, exp_drain_x = (α == 1.0 && did_pm_remap),
+                                                                  remap_x = true, exp_drain_x = exp_x_tr,
                                                                   underflow_guard = underflow_guard)
                     if !used_reuse && α < 0.125 && cfg.solver.use_krylov && L.iw > 0 &&
                        cfg.convection.enabled && cfg.convection.fb_eps == 0.0
@@ -1219,9 +1222,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                 tr_s = 1
                                 while tr_s <= 12
                                     ls_thr = has_crumb_shut_w ? min((1.0 - 1e-4 * α) * merit0, merit1_acc) : ((1.0 - 1e-4 * α) * merit0)
+                                    exp_x_s = (α == 1.0 && did_pm_shut) ||
+                                              (L.ns >= 2 && tr_s <= 4 && trueres > 1.0e-3 && !(tr_s == 1 && tried_raw_s))
                                     merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                                            α, underflow_guard, u_grid_prescribed, tpre_it, row_mer, w_row;
-                                                           remap_x = true, exp_drain_x = (α == 1.0 && did_pm_shut))
+                                                           remap_x = true, exp_drain_x = exp_x_s)
                                     if !has_crumb_shut_w
                                         α_last = α
                                         merit_last = merit1
@@ -1235,7 +1240,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                         end
                                         dmax_acc, _, dmax_qs_acc = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α, sc_it;
                                                                                       θdt = θ * dt, fmask = nk.floor_mask,
-                                                                                      remap_x = true, exp_drain_x = (α == 1.0 && did_pm_shut),
+                                                                                      remap_x = true, exp_drain_x = exp_x_s,
                                                                                       underflow_guard = underflow_guard)
                                         copyto!(st, st_try)
                                         accepted = true
@@ -1480,6 +1485,19 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             best_merit    = merit1_acc
             best_merit_it = it
         elseif !did_crease && it >= 12 && (it - best_merit_it) >= 5 && trueres > max(1.0e3 * tol, 1.0e-3)
+            if !did_bleach_lift && _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard)
+                did_bleach_lift  = true
+                force_reassemble = true
+                n_stag_cauchy    = 0
+                n_stag_fold      = 0
+                best_merit       = Inf
+                best_merit_it    = it
+                warm_pre         = nothing
+                if use_lcache
+                    trial_pre_cur = LRespCache(st.nz)
+                end
+                continue
+            end
             return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
         end
 
