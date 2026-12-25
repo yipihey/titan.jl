@@ -1,6 +1,6 @@
 """Compare identical-clock chemistry replays from the two Julia drivers."""
 from pathlib import Path
-from math import fsum, isclose
+from math import fsum, isclose, isfinite
 from statistics import median
 import sys
 
@@ -11,8 +11,12 @@ from graded_timestep import read
 
 def report(replay, out):
     records = read(out/"passage.csv")
-    samples, summary = [], []
-    for label in ("control", "trial"):
+    samples, summary, shocks = [], [], []
+    advance = (replay/"origin.csv").exists()
+    labels = ("control", "trial", "tight") if advance else ("control", "trial")
+    if {r["label"] for r in records} != set(labels):
+        raise ValueError("Missing or unexpected trajectory")
+    for label in labels:
         rows = [{k:float(v) for k,v in r.items() if k!="label"}
                 for r in records if r["label"]==label]
         start, stop = int(rows[0]["step"]), int(rows[-1]["step"])
@@ -25,8 +29,19 @@ def report(replay, out):
         if label=="control":
             origin = rows[0]
             end = seconds
-        elif origin!=rows[0] or end!=seconds:
+        elif (not advance and origin!=rows[0]) or end!=seconds:
             raise ValueError("Different initial samples or final clocks")
+        if label=="trial":
+            trial_stop = stop
+        if advance:
+            radii = [r["R_accretion_shock"] for r in rows]
+            if any(not isfinite(r) or r<=0 for r in radii):
+                raise ValueError("Unresolved shock marker")
+            for a,b in zip(rows,rows[1:]):
+                if a["R_accretion_shock"] != b["R_accretion_shock"]:
+                    shocks.append(dict(label=label, old=a["R_accretion_shock"],
+                                       new=b["R_accretion_shock"], lower=a["elapsed"],
+                                       upper=b["elapsed"]))
         summary.append(dict(label=label,steps=len(durations),seconds=seconds,
                             mean_dt=seconds/len(durations),median_dt=median(durations),
                             min_dt=min(durations),max_dt=max(durations)))
@@ -34,10 +49,12 @@ def report(replay, out):
             a,b,t = crossing(rows,"x",level)
             samples.append(dict(label=label,level=level,lower=a["elapsed"],
                                 interpolated=t,upper=b["elapsed"]))
-    states = list(compare(replay/"control.h5",replay/f"step-{stop}.h5"))
+    states = list(compare(replay/"control.h5",replay/f"step-{trial_stop}.h5"))
     write(out/"crossings.csv",samples)
     write(out/"state.csv",states)
     write(out/"summary.csv",summary)
+    if advance:
+        write(out/"shocks.csv",shocks)
 
 
 if __name__=="__main__":

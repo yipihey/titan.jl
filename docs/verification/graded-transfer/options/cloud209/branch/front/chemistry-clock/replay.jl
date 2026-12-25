@@ -10,9 +10,11 @@ function _peak(old, family::Symbol, k, component, value, weight, scale, before, 
     invoke(_peak,Tuple{Vararg{Any,10}},old,family,k,component,score,weight,scale,before,mid,after)
 end
 
-function replay(lit,root,out,interval="shell78")
+function replay(lit,root,out,interval="shell78",previous=nothing)
     start,stop = interval=="shell78" ? (1514,1554) :
-                 interval=="core" ? (954,1092) : error("Unknown interval")
+                 interval=="core" ? (954,1092) :
+                 interval=="advance" ? (1092,1287) : error("Unknown interval")
+    (interval=="advance")==(!isnothing(previous)) || error("Advance requires the core replay")
     Threads.nthreads()==1 && Experiment.BLAS.get_num_threads()==1 || error("Expected serial replay")
     tables = replay_tables(lit,root)
     latest,cfg,bc = Experiment.restore(root;exact_runtime=true)
@@ -29,13 +31,24 @@ function replay(lit,root,out,interval="shell78")
     end
     # The core study already has a scheduled output. For the free-step
     # interval land halfway through its last step as in line_interval.
-    target = interval=="core" ? refs[stop].time : refs[stop-1].time + refs[stop].dt/2
+    target = interval=="shell78" ? refs[stop-1].time + refs[stop].dt/2 : refs[stop].time
     control = evolve_interval(tables,cfg,bc,refs[stop-2],target,out,"control",refs)
     control.step==stop || error("Unexpected control step count")
-    interval=="core" && !isequal(control,refs[stop]) && error("Changed archived endpoint")
+    interval!="shell78" && !isequal(control,refs[stop]) && error("Changed archived endpoint")
     save_checkpoint(joinpath(out,"control.h5"),control,cfg)
     chemistry_factor[] = 4.
-    trial = evolve_interval(tables,cfg,bc,refs[start],target,out,"both",refs)
+    initial = refs[start]
+    if !isnothing(previous)
+        # Follow the experimental trajectory, retaining its own controller history.
+        base,c = load_checkpoint(joinpath(previous,"control.h5"))
+        c==cfg && isequal(initial,base) || error("Different reference interval")
+        path = joinpath(previous,"step-1053.h5")
+        initial,c = load_checkpoint(path)
+        c==cfg && initial.step==1053 && refinement_clock(initial)==refinement_clock(base) ||
+            error("Wrong chemistry trial endpoint")
+        Experiment.append_row(joinpath(out,"origin.csv"),(;step=initial.step,hash=Experiment.digest(path)))
+    end
+    trial = evolve_interval(tables,cfg,bc,initial,target,out,"both",refs)
     # "both" requests per-step checkpoint output from the shared driver.
     # The trial factor is external to the stored configuration.
     a,c = load_checkpoint(joinpath(out,"step-$(trial.step-2).h5"))

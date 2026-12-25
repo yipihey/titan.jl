@@ -65,6 +65,11 @@ labelled both in steps.csv and detail.csv by the shared checkpoint driver.
 The factor lives only in the offline Julia process. Trial checkpoints
 require the same override and must never serve as production restarts.
 
+## Continuing the core test
+
+The [next 200,000 s](advance/README.md) continue the core trial from its
+own outputs and compare it to both Run 110 and a tighter integration.
+
 ## Reproduction
 
 Use the Run 110 solver f441d875c83bb8623efc64991b166d2cfa9cf7f8,

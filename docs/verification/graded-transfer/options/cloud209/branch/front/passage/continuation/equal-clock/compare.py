@@ -10,18 +10,20 @@ from graded_crossing import write
 from refinement_cost import remaining, stamp
 
 
-def compare_pair(fine_run, coarse_run, out):
+def compare_pair(fine_run, coarse_run, out, *, target=136594465467000., starts=(954,954)):
     states, work, diagnostics = [], [], []
     out.mkdir()
-    for run, root, log, last in (fine_run, coarse_run):
+    for (run, root, log, last), first in zip((fine_run, coarse_run), starts, strict=True):
         stream = io.StringIO(log.read_text())
         validate_history(root, stream, file_digest(root/"provenance.json"))
-        rows = window(read(log), 955, last)
-        cost = measure(rows, read(root/"h2_stages.csv"), read(root/"conservation.csv"), 955, last)
+        rows = window(read(log), first+1, last)
+        cost = measure(rows, read(root/"h2_stages.csv"), read(root/"conservation.csv"), first+1, last)
         path = root/"ck"/f"ck_{last:09d}.h5"
         _, end, state = checkpoint(path, precise=True)
-        _, start, _ = checkpoint(root/"ck"/"ck_000000954.h5", precise=True)
-        if end != (136594465467000., 0.) or remaining(start, end) != cost["physical_s"]:
+        _, start, _ = checkpoint(root/"ck"/f"ck_{first:09d}.h5", precise=True)
+        if not states:
+            origin = start
+        if start != origin or end != (target, 0.) or remaining(start, end) != cost["physical_s"]:
             raise ValueError("Clock mismatch")
         diag, = (r for r in read(root/"diagnostics.csv") if float(r["step"]) == last)
         if stamp(diag, "time") != end or stamp(rows[-1], "time") != end:
