@@ -25,6 +25,47 @@ Each window spans 224660156.25 simulated seconds, 64 Newton iterations
 and 27 H₂ transfers on one CPU. Another independent worker ran on the
 other core. The experiments ran sequentially in order 60, 209, 100.
 
+## Collapse at matched central densities
+
+Use the initial central gas free-fall time as a common dynamical unit,
+following the convention in ABN02.jl. Evaluate
+`t_ff,0 = sqrt(3π/(32 G ρ_c,0))` on the 209-zone reference. This is
+a normalization for the gas, without adding halo density to the
+denominator. The simulated gravity still includes the halo. Each
+grid's own clock is shown for scale. Using different denominators for
+the two times before subtraction would mix initial sampling effects
+into the measured phase shift.
+
+| Zones | Initial gas density (g cm⁻³) | Own initial free-fall time (Myr) | Time to 10²² in reference units | Shift in reference units |
+| ---: | ---: | ---: | ---: | ---: |
+| 209 | 3.4081e-21 | 1.14025 | 3.79603 | 0 |
+| 100 | 3.5049e-21 | 1.12439 | 3.79788 | +0.00185 |
+| 60 | 3.4925e-21 | 1.12638 | 3.83262 | +0.03659 |
+
+The [crossings](crossings.csv) use the first upward crossing of each
+integer log₁₀(ρ_c/m_H), with ρ_c/m_H in cm⁻³. This density proxy
+includes helium mass. Interpolate time, central temperature and
+central H₂ fraction linearly in log density. The bounds on each
+shift span both saved time brackets. These bounds exclude spatial
+and integration errors.
+
+| ρ_c/m_H | Temperature in K (209 / 100 / 60) | H₂ fraction (209 / 100 / 60) |
+| ---: | ---: | ---: |
+| 10⁸ | 401 / 345 / 146 | 0.00302 / 0.00358 / 0.01004 |
+| 10¹² | 1226 / 1216 / 1124 | 0.903 / 0.905 / 0.922 |
+| 10²⁰ | 5672 / 5601 / 5217 | 0.334 / 0.353 / 0.467 |
+| 10²² | 27548 / 26967 / 23502 | 0.0495 / 0.0532 / 0.0810 |
+
+At 10⁸ the 60-zone crossing occurs only 0.00255 reference units
+early, even with a large thermal difference. The 100-zone calculation
+reduces the discrepancy but still differs in temperature by 14%.
+These are fixed grids. The 209-zone reference is Run 108, parent of
+Run 110, with secant iteration on revision 682e39d6. The two smaller
+runs use f441d875 with midpoint prediction. They share the same line
+closure tolerance. The density comparison therefore includes a solver
+revision difference. The startup timings above use the same revision
+on every grid. Neither comparison establishes spatial convergence.
+
 ## Tracking the later shock
 
 [Replay](track.jl) uses every original Run 110 checkpoint from step
@@ -93,4 +134,19 @@ mkdir "$out"
 PYTHONPATH=scripts python3 -B "$d/timing.py" "$runs" "$out"
 julia --startup-file=no --project="$solver" --compiled-modules=existing "$d/track.jl" "$tables" "$run110" "$runs/cloud60" "$out/track.csv"
 cmp "$d/track.csv" "$out/track.csv"
+```
+
+For the longer fixed-grid runs, resume the two smaller benchmarks
+from step 10 with the same tables and one core per simulation. The
+60-zone run first stops at the Run 110 output clock and continues
+from step 199. Set run108 to the archived 209-zone parent.
+
+```sh
+resume_cloud() {
+    "$solver/bin/titan" resume "$runs/cloud$1" --existing-cache --h2-tables "$tables" --every 1 --snap 1 --steps "$2" --wall "$3" --until "$4"
+}
+resume_cloud 60 800 5400 136594473667000
+resume_cloud 60 550 5400 143424197350350
+resume_cloud 100 800 10800 143424197350350
+PYTHONPATH=scripts python3 -B "$d/collapse.py" "$out/crossings.csv" "$run108" "$runs/cloud60" "$runs/cloud100"
 ```
