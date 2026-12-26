@@ -201,7 +201,7 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
         mixv(a, b) = θ .* a .+ (1.0 - θ) .* b
         xk = if st_new.nspecies <= 0
             nothing
-        elseif θ == 1.0 || st_new.nspecies < 2
+        elseif cfg.radiation.closure !== :m1 || θ == 1.0 || st_new.nspecies < 2
             mixv(st_new.x_chem[:, k], st_old.x_chem[:, k])
         else
             ns_k = st_new.nspecies

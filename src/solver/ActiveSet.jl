@@ -455,7 +455,7 @@ function _lift_gs_depletion_rws!(st::SimState, old::OldStageData, cfg::TitanConf
             c_req = r_eq / (1.0 + r_eq)
             c_old = max(1.0 - old.x_chem[I_HP, k] - old.x_chem[I_H2, k], 0.0)
             c_cur = max(1.0 - st.x_chem[I_HP, k]  - st.x_chem[I_H2, k], 0.0)
-            c_new = _invert_stage_simplex_weight(c_req, c_old, θ)
+            c_new = _invert_stage_simplex_weight(c_req, c_old, θ, cfg)
             if c_req > 1.0e-7 && c_new > c_cur && c_new < 0.5
                 st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - st.x_chem[I_H2, k] - c_new, st.x_chem[I_H2, k], ug)
                 if L.ns >= 6 && st.x_chem[I_DP, k] > 0.5
@@ -472,7 +472,7 @@ function _lift_gs_depletion_rws!(st::SimState, old::OldStageData, cfg::TitanConf
             c_req = r_eq * rws.xθ[I_HEP, k]
             c_old = max(1.0 - old.x_chem[I_HEP, k] - old.x_chem[I_HEPP, k], 0.0)
             c_cur = max(1.0 - st.x_chem[I_HEP, k]  - st.x_chem[I_HEPP, k], 0.0)
-            c_new = _invert_stage_simplex_weight(c_req, c_old, θ)
+            c_new = _invert_stage_simplex_weight(c_req, c_old, θ, cfg)
             if c_req > 1.0e-7 && c_new > c_cur && c_new < 0.5 * st.x_chem[I_HEP, k]
                 fac = (1.0 - c_new) / max(1.0 - c_cur, 1.0e-30)
                 st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(st.x_chem[I_HEP, k] * fac, st.x_chem[I_HEPP, k] * fac, ug)
@@ -483,7 +483,7 @@ function _lift_gs_depletion_rws!(st::SimState, old::OldStageData, cfg::TitanConf
             r_eq = 1.05 * (cr.He2.α_eff_ne / cr.He2.S_eff)
             cHe_θ = max(1.0 - rws.xθ[I_HEP, k] - rws.xθ[I_HEPP, k], 0.0)
             xHep_req = (1.0 - cHe_θ) * r_eq / (1.0 + r_eq)
-            xHep_new = _invert_stage_simplex_weight(xHep_req, old.x_chem[I_HEP, k], θ)
+            xHep_new = _invert_stage_simplex_weight(xHep_req, old.x_chem[I_HEP, k], θ, cfg)
             if xHep_req > 1.0e-7 && xHep_new > st.x_chem[I_HEP, k] && xHep_new < 0.5
                 dx = xHep_new - st.x_chem[I_HEP, k]
                 st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(xHep_new, max(st.x_chem[I_HEPP, k] - dx, ug), ug)
@@ -681,7 +681,7 @@ function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWo
         if do_he2
             cHe1_eq  = (aB_bHe1 * ne_b) / max(Gam_He1, 1.0e-30)
             cHe2_eq  = (aB_bHe2 * ne_b) / max(Gam_He2, 1.0e-30)
-            xHep_tar = _invert_stage_simplex_weight(cHe2_eq, old.x_chem[I_HEP, k], θ)
+            xHep_tar = _invert_stage_simplex_weight(cHe2_eq, old.x_chem[I_HEP, k], θ, cfg)
             xHep_cap = min(1.0e-3, 0.25 * max(st.x_chem[I_HEP, k], 1.0e-11))
             xHep_up  = clamp(xHep_tar, 1.0e-11, max(xHep_cap, 1.0e-11))
             cHe_up   = clamp(cHe1_eq * max(cHe2_eq, xHep_up), 1.0e-14, 1.0e-5)

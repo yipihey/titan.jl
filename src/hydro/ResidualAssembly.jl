@@ -28,7 +28,8 @@ dissociation front bleaches a species by more than `(1 - θ)⁻¹` within a sing
     return (wa * inv_tot, wb * inv_tot)
 end
 
-@inline function _invert_stage_simplex_weight(w_req::Float64, p0::Float64, θ::Float64)::Float64
+@inline function _invert_stage_simplex_weight(w_req::Float64, p0::Float64, θ::Float64, cfg::TitanConfig)::Float64
+    cfg.radiation.closure !== :m1 && return (w_req - (1.0 - θ) * p0) / θ
     w_req <= 0.0 && return 0.0
     (θ == 1.0 || !(0.0 < θ < 1.0)) && return w_req
     αθ = 2.0 / θ - 1.0
@@ -459,7 +460,7 @@ end
             end
         end
         if lchem
-            if θ == 1.0 || ns < 2
+            if cfg.radiation.closure !== :m1 || θ == 1.0 || ns < 2
                 for s in 1:ns
                     xθ[s, k] = θ * xn[s, k] + (1.0 - θ) * old.x_chem[s, k]
                 end

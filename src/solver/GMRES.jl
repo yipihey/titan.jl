@@ -200,16 +200,6 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
             k_used = max(k - 1, 0)
             break
         end
-        # Guard against Arnoldi rank collapse after achieving >= 10^3 residual drop:
-        # continuing into a near-null column (`r_g << H[1, 1]` with `|cs| << 1`) explodes `cond(H)` and
-        # destroys Float64 mantissa precision in `δ = Z * y` on stiff 10^11-conditioned simplex pairs.
-        if k >= 2 && abs(g[k]) <= min(1.0e-3, 1.0e9 * (cfg.solver.newton_tol * cfg.solver.newton_tol)) * β &&
-           (r_g < 1.0e-2 * max(H[1, 1], 1.0e-30) || abs(H[k, k]) < 1.0e-3 * r_g)
-            k_used = k - 1
-            relres = abs(g[k]) / β
-            mer_ok = ω_mer === nothing || mer_abs_tol <= 0.0 || abs(g[k]) <= mer_abs_tol
-            break
-        end
         cs[k] = H[k, k] / r_g
         sn[k] = H[k + 1, k] / r_g
         H[k, k]     = r_g
