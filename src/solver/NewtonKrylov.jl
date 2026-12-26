@@ -785,7 +785,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 rtol_gm = if trueres <= tol
                     cfg.solver.gmres_tol
                 elseif trueres < 1.0e-2
-                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, used_reuse ? 5.0e-6 : 5.0e-7, cfg.solver.gmres_tol))
+                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, used_reuse ? 2.0e-5 : 1.0e-5, cfg.solver.gmres_tol))
                 else
                     used_reuse ? min(cfg.solver.gmres_tol, 5.0e-4) : cfg.solver.gmres_tol
                 end
@@ -1159,7 +1159,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         rtol_gm = if trueres <= tol
                             cfg.solver.gmres_tol
                         elseif trueres < 1.0e-2
-                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 5.0e-7, cfg.solver.gmres_tol))
+                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 1.0e-5, cfg.solver.gmres_tol))
                         else
                             cfg.solver.gmres_tol
                         end
@@ -1384,10 +1384,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
             _restrict_grid_step!(gdir, st, old, cfg, bc, L)
             Jg = nk.Jg; fill!(Jg, 0.0)
-            use_m1_c = cfg.radiation.closure === :m1
-            c_lresp  = (use_m1_c && cfg.solver.precond_first_order_lresp) ? 1 : 2
             jv_ad!(Jg, gdir, st, old, sc_it, cfg, bc, L, dt, θ;
-                   u_grid_prescribed, eos_nuc_pre, lresp_mode = c_lresp, freeze_nonlocal = use_m1_c, nk)
+                   u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, nk)
             slope = 0.0
             curv = 0.0
             @inbounds for i in 1:n
@@ -1450,7 +1448,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         prev_merit1       = merit1_acc
         prev_gmres_iters  = gmres_it
         force_reassemble  = did_cauchy || did_crease || did_ynuc_polish
-        if did_cauchy && dmax_acc < 1.0e-9 && trueres > max(10.0 * tol, 1.0e-7)
+        if did_cauchy && dmax_acc < 1.0e-9 && trueres > max(tol, 1.0e-10)
             n_stag_cauchy += 1
             if n_stag_cauchy >= 2
                 return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
@@ -1458,7 +1456,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         else
             n_stag_cauchy = 0
         end
-        is_creeping_fold = !did_crease && trueres > max(10.0 * tol, 1.0e-7) &&
+        is_creeping_fold = !did_crease && trueres > max(tol, 1.0e-10) &&
                            ((did_cauchy  && (dmax_acc < 1.0e-3 || prev_merit_ratio > 0.985)) ||
                             (!did_cauchy && α_acc < 3.0e-3 && prev_merit_ratio > 0.985))
         if is_creeping_fold
