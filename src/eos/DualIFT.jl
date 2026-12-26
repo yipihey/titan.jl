@@ -83,6 +83,38 @@ end
     return X
 end
 
+@inline function _ldiv_small_cols!(A::Matrix{Float64}, piv::Vector{LinearAlgebra.BlasInt},
+                                   X::Matrix{Float64}, mask::UInt64)
+    m = size(A, 1)
+    rem = mask
+    @inbounds while rem != UInt64(0)
+        c = trailing_zeros(rem) + 1
+        rem &= rem - UInt64(1)
+        for j in 1:m
+            ip = Int(piv[j])
+            if ip != j
+                X[j, c], X[ip, c] = X[ip, c], X[j, c]
+            end
+        end
+        for j in 1:m
+            xj = X[j, c]
+            xj == 0.0 && continue
+            @simd for i in (j + 1):m
+                X[i, c] -= A[i, j] * xj
+            end
+        end
+        for j in m:-1:1
+            xj = X[j, c] / A[j, j]
+            X[j, c] = xj
+            xj == 0.0 && continue
+            @simd for i in 1:(j - 1)
+                X[i, c] -= A[i, j] * xj
+            end
+        end
+    end
+    return X
+end
+
 @inline function _ift_factor(Av::Matrix{Float64})
     all(isfinite, Av) || return nothing
     m = size(Av, 1)

@@ -10,8 +10,9 @@ Key v2 design properties:
 """
 module MultigroupRad
 
+using ForwardDiff
 using ForwardDiff: value
-using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, A_RAD, SIGMA_SB
+using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, A_RAD, SIGMA_SB, titan_pfor
 
 const _INV_PI4_15 = 15.0 / (π^4)
 
@@ -313,6 +314,139 @@ end
     return qh / hden
 end
 
+function _m1_eddfac_range!(f_edd::AbstractMatrix{T}, h_edd::AbstractMatrix{T}, g_out::AbstractVector{T},
+                           Eθ::AbstractMatrix{T}, Fθ::AbstractMatrix{T},
+                           rθ::AbstractVector{<:Real}, Aθ::AbstractVector{<:Real}, dVθ::AbstractVector{<:Real},
+                           E_cmb::AbstractVector{Float64},
+                           spherical::Bool, inner_zero_flux::Bool, has_cmb_bath::Bool,
+                           ng::Int, nz::Int, k1::Int, k2::Int, j1::Int, j2::Int) where {T<:Real}
+    nb    = nz + 1
+    k_ref = max(nz - 1, 1)
+    inv_c = 1.0 / C_LIGHT
+    third = T(1.0 / 3.0)
+
+    @inbounds for k in k1:k2
+        Ak   = spherical ? Aθ[k] : one(eltype(Aθ))
+        Ak1  = spherical ? Aθ[k + 1] : one(eltype(Aθ))
+        dr_k = spherical ? (rθ[k + 1] - rθ[k]) : one(eltype(rθ))
+        dV_k = spherical ? dVθ[k] : one(eltype(dVθ))
+        for g in 1:ng
+            E_bg = has_cmb_bath ? max(E_cmb[g], 0.0) : 0.0
+            Fc = spherical ? (0.5 * (Ak * Fθ[g, k] + Ak1 * Fθ[g, k + 1]) * dr_k / dV_k) :
+                             (0.5 * (Fθ[g, k] + Fθ[g, k + 1]))
+            qk = Fc * inv_c
+            Ek = Eθ[g, k]
+            sk = max(abs(value(Ek)), abs(value(qk)), E_bg)
+            if sk <= 1.0e-300
+                f_edd[g, k] = third
+                k == k_ref && (g_out[g] = 0.25 * (one(T) + sqrt(12.0 * third - 3.0)))
+            else
+                inv_s = 1.0 / sk
+                eh = Ek * inv_s
+                qh = qk * inv_s
+                bh = E_bg * inv_s
+                eden = value(eh) > 1.0e-12 ? eh : sqrt(eh * eh + 1.0e-24)
+                if bh <= 0.0
+                    qe = qh / eden
+                    f2 = _m1_unit_cap(qe * qe)
+                    fk = third + _levermore_dchi_f2(f2)
+                    f_edd[g, k] = fk
+                    k == k_ref && (g_out[g] = 0.25 * (one(T) + sqrt(12.0 * fk - 3.0)))
+                else
+                    δw    = 1.0e-6 * bh
+                    w_out = 0.5 * (one(T) + qh / sqrt(qh * qh + δw * δw))
+                    u_ex  = eh - w_out * bh
+                    eb_s  = abs(value(eh)) + bh
+                    δq    = 1.0e-12 * eb_s
+                    v_q   = sqrt(qh * qh + δq * δq)
+                    δm    = 1.0e-8 * eb_s
+                    duv   = u_ex - v_q
+                    e_ani = 0.5 * (u_ex + v_q + sqrt(duv * duv + δm * δm))
+                    qe    = qh / e_ani
+                    f2    = _m1_unit_cap(qe * qe)
+                    dchi  = _levermore_dchi_f2(f2)
+                    w_ani = _m1_unit_cap(e_ani / eden)
+                    f_edd[g, k] = third + dchi * w_ani
+                    k == k_ref && (g_out[g] = 0.25 * (one(T) + sqrt(12.0 * (third + dchi) - 3.0)))
+                end
+            end
+        end
+    end
+
+    if spherical
+        @inbounds for j in j1:j2
+            Aj_c = Aθ[j] * inv_c
+            if j == 1
+                if inner_zero_flux
+                    for g in 1:ng
+                        h_edd[g, 1] = zero(T)
+                    end
+                else
+                    Ash1 = dVθ[1] / (rθ[2] - rθ[1])
+                    for g in 1:ng
+                        e1 = Ash1 * Eθ[g, 1]
+                        h_edd[g, 1] = _m1_face_h(e1, e1, Aj_c * Fθ[g, 1])
+                    end
+                end
+            elseif j == nb
+                Ash_nz = dVθ[nz] / (rθ[nb] - rθ[nz])
+                for g in 1:ng
+                    en = Ash_nz * Eθ[g, nz]
+                    h_edd[g, nb] = _m1_face_h(en, en, Aj_c * Fθ[g, nb])
+                end
+            else
+                Ash_m = dVθ[j - 1] / (rθ[j] - rθ[j - 1])
+                Ash_p = dVθ[j]     / (rθ[j + 1] - rθ[j])
+                for g in 1:ng
+                    h_edd[g, j] = _m1_face_h(Ash_m * Eθ[g, j - 1], Ash_p * Eθ[g, j], Aj_c * Fθ[g, j])
+                end
+            end
+        end
+    else
+        @inbounds for j in j1:j2
+            if j == 1
+                if inner_zero_flux
+                    for g in 1:ng
+                        h_edd[g, 1] = zero(T)
+                    end
+                else
+                    for g in 1:ng
+                        h_edd[g, 1] = _m1_face_h(Eθ[g, 1], Eθ[g, 1], Fθ[g, 1] * inv_c)
+                    end
+                end
+            elseif j == nb
+                for g in 1:ng
+                    h_edd[g, nb] = _m1_face_h(Eθ[g, nz], Eθ[g, nz], Fθ[g, nb] * inv_c)
+                end
+            else
+                for g in 1:ng
+                    h_edd[g, j] = _m1_face_h(Eθ[g, j - 1], Eθ[g, j], Fθ[g, j] * inv_c)
+                end
+            end
+        end
+    end
+    return nothing
+end
+
+function _m1_eddfac_pfor!(f_edd::AbstractMatrix{T}, h_edd::AbstractMatrix{T}, g_out::AbstractVector{T},
+                          Eθ::AbstractMatrix{T}, Fθ::AbstractMatrix{T},
+                          rθ::AbstractVector{<:Real}, Aθ::AbstractVector{<:Real}, dVθ::AbstractVector{<:Real},
+                          E_cmb::AbstractVector{Float64},
+                          spherical::Bool, inner_zero_flux::Bool, has_cmb_bath::Bool,
+                          ng::Int, nz::Int, nw::Int) where {T<:Real}
+    nb = nz + 1
+    titan_pfor(nw) do w
+        k1 = ((w - 1) * nz) ÷ nw + 1
+        k2 = (w * nz) ÷ nw
+        j1 = ((w - 1) * nb) ÷ nw + 1
+        j2 = (w * nb) ÷ nw
+        _m1_eddfac_range!(f_edd, h_edd, g_out, Eθ, Fθ, rθ, Aθ, dVθ, E_cmb,
+                          spherical, inner_zero_flux, has_cmb_bath,
+                          ng, nz, k1, k2, j1, j2)
+    end
+    return nothing
+end
+
 """
     m1_eddfac!(f_edd, h_edd, g_out, Eθ, Fθ, rθ, Aθ, dVθ, E_cmb, spherical, inner_zero_flux, has_cmb_bath)
 
@@ -329,76 +463,15 @@ function m1_eddfac!(f_edd::AbstractMatrix{T}, h_edd::AbstractMatrix{T}, g_out::A
                     E_cmb::AbstractVector{Float64},
                     spherical::Bool, inner_zero_flux::Bool, has_cmb_bath::Bool) where {T<:Real}
     ng, nz = size(Eθ)
-    nb = nz + 1
-    k_ref = max(nz - 1, 1)
-    inv_c = 1.0 / C_LIGHT
-    third = T(1.0 / 3.0)
-
-    @inbounds for g in 1:ng
-        E_bg = has_cmb_bath ? max(E_cmb[g], 0.0) : 0.0
-        f_exc_ref = third
-        for k in 1:nz
-            Fc = if spherical
-                0.5 * (Aθ[k] * Fθ[g, k] + Aθ[k + 1] * Fθ[g, k + 1]) * (rθ[k + 1] - rθ[k]) / dVθ[k]
-            else
-                0.5 * (Fθ[g, k] + Fθ[g, k + 1])
-            end
-            qk = Fc * inv_c
-            Ek = Eθ[g, k]
-            sk = max(abs(value(Ek)), abs(value(qk)), E_bg)
-            if sk <= 1.0e-300
-                f_edd[g, k] = third
-            else
-                inv_s = 1.0 / sk
-                eh = Ek * inv_s
-                qh = qk * inv_s
-                bh = E_bg * inv_s
-                eden = value(eh) > 1.0e-12 ? eh : sqrt(eh * eh + 1.0e-24)
-                if bh <= 0.0
-                    qe   = qh / eden
-                    f2   = _m1_unit_cap(qe * qe)
-                    fk   = third + _levermore_dchi_f2(f2)
-                    f_edd[g, k] = fk
-                    k == k_ref && (f_exc_ref = fk)
-                else
-                    δw    = 1.0e-6 * bh
-                    w_out = 0.5 * (one(T) + qh / sqrt(qh * qh + δw * δw))
-                    u_ex  = eh - w_out * bh
-                    eb_s  = abs(value(eh)) + bh
-                    δq    = 1.0e-12 * eb_s
-                    v_q   = sqrt(qh * qh + δq * δq)
-                    δm    = 1.0e-8 * eb_s
-                    duv   = u_ex - v_q
-                    e_ani = 0.5 * (u_ex + v_q + sqrt(duv * duv + δm * δm))
-                    qe    = qh / e_ani
-                    f2    = _m1_unit_cap(qe * qe)
-                    dchi  = _levermore_dchi_f2(f2)
-                    w_ani = _m1_unit_cap(e_ani / eden)
-                    f_edd[g, k] = third + dchi * w_ani
-                    k == k_ref && (f_exc_ref = third + dchi)
-                end
-            end
-        end
-
-        g_out[g] = 0.25 * (one(T) + sqrt(12.0 * f_exc_ref - 3.0))
-
-        if spherical
-            Ash1 = dVθ[1] / (rθ[2] - rθ[1])
-            h_edd[g, 1] = inner_zero_flux ? zero(T) : _m1_face_h(Ash1 * Eθ[g, 1], Ash1 * Eθ[g, 1], Aθ[1] * Fθ[g, 1] * inv_c)
-            Ash_prev = Ash1
-            for j in 2:nz
-                Ash_cur = dVθ[j] / (rθ[j + 1] - rθ[j])
-                h_edd[g, j] = _m1_face_h(Ash_prev * Eθ[g, j - 1], Ash_cur * Eθ[g, j], Aθ[j] * Fθ[g, j] * inv_c)
-                Ash_prev = Ash_cur
-            end
-            h_edd[g, nb] = _m1_face_h(Ash_prev * Eθ[g, nz], Ash_prev * Eθ[g, nz], Aθ[nb] * Fθ[g, nb] * inv_c)
-        else
-            h_edd[g, 1] = inner_zero_flux ? zero(T) : _m1_face_h(Eθ[g, 1], Eθ[g, 1], Fθ[g, 1] * inv_c)
-            for j in 2:nz
-                h_edd[g, j] = _m1_face_h(Eθ[g, j - 1], Eθ[g, j], Fθ[g, j] * inv_c)
-            end
-            h_edd[g, nb] = _m1_face_h(Eθ[g, nz], Eθ[g, nz], Fθ[g, nb] * inv_c)
-        end
+    (ng <= 0 || nz <= 0) && return nothing
+    nw = (Threads.nthreads() > 1 && (T <: ForwardDiff.Dual ? nz >= 64 : nz >= 128)) ?
+         min(Threads.nthreads(), cld(nz, 32)) : 1
+    if nw > 1
+        _m1_eddfac_pfor!(f_edd, h_edd, g_out, Eθ, Fθ, rθ, Aθ, dVθ, E_cmb,
+                         spherical, inner_zero_flux, has_cmb_bath, ng, nz, nw)
+    else
+        _m1_eddfac_range!(f_edd, h_edd, g_out, Eθ, Fθ, rθ, Aθ, dVθ, E_cmb,
+                          spherical, inner_zero_flux, has_cmb_bath, ng, nz, 1, nz, 1, nz + 1)
     end
     return nothing
 end

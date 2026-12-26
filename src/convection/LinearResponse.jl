@@ -268,13 +268,18 @@ end
 # One first-order Dual pass (chunk = m_resp) keeping the value parts of the Dual
 # outputs: it yields BOTH `y = f(z)` and `J = ∂f/∂z[1:m]`. Value parts of Dual arithmetic are
 # the Float64 arithmetic of the same expressions, so `y` is bit-identical to `f_local(z)`.
+@noinline _lr_val_jac_dyn(sf::SF, w0::Vector{Float64}, m_resp::Int) where {SF} =
+    _lr_val_jac_n(sf, w0, Val(m_resp))::Tuple{Vector{Float64},Matrix{Float64}}
+
 function _lr_val_jac(f_local::F, z_full::Vector{Float64}, m_resp::Int) where {F}
     w0  = z_full[1:m_resp]
     ext = z_full[(m_resp + 1):end]
     sf  = _LRSubF{F}(f_local, ext)
     m_resp == 8 && return _lr_val_jac_n(sf, w0, Val(8))
     m_resp == 6 && return _lr_val_jac_n(sf, w0, Val(6))
-    return _lr_val_jac_n(sf, w0, Val(m_resp))
+    m_resp == 4 && return _lr_val_jac_n(sf, w0, Val(4))
+    m_resp == 2 && return _lr_val_jac_n(sf, w0, Val(2))
+    return _lr_val_jac_dyn(sf, w0, m_resp)
 end
 
 function _lr_val_jac_n(sf::SF, w0::Vector{Float64}, ::Val{N}) where {SF,N}
@@ -344,6 +349,14 @@ end
 
 const _SLOT_LR_WS = [Dict{Tuple{Int,Int,Int,Int},Any}() for _ in 1:TITAN_MAX_SLOTS]
 
+@inline function _lr_ws_concrete_type(::Val{M}, ::Val{W}) where {M,W}
+    SO = Dual{_LRTagOuter,Float64,W}
+    WI = Dual{_LRTagInner,SO,M}
+    CO = ForwardDiff.JacobianConfig{_LRTagOuter,Float64,W,Vector{SO}}
+    CI = ForwardDiff.JacobianConfig{_LRTagInner,SO,M,Vector{WI}}
+    return _LRNestedWS{SO,WI,CO,CI}
+end
+
 @inline function _get_lr_ws(n_in::Int, m_resp::Int, ny::Int, W::Int)
     s = titan_slot()
     d = s > 0 ? (@inbounds _SLOT_LR_WS[s]) :
@@ -355,6 +368,10 @@ const _SLOT_LR_WS = [Dict{Tuple{Int,Int,Int,Int},Any}() for _ in 1:TITAN_MAX_SLO
         d[key] = ws
     end
     return ws
+end
+
+@inline function _get_lr_ws_typed(::Val{M}, ::Val{W}, n_in::Int, ny::Int) where {M,W}
+    return _get_lr_ws(n_in, M, ny, W)::_lr_ws_concrete_type(Val(M), Val(W))
 end
 
 """
@@ -473,9 +490,19 @@ function _lresp_dJ_ws!(ws::_LRNestedWS, f_local::F, v::Vector{Float64}, m_resp::
 end
 
 function lresp_dJ(f_local::F, v::Vector{Float64}, m_resp::Int, Dir::Matrix{Float64}; ny::Int = 0) where {F}
-    W = size(Dir, 2) == 1 ? 1 : _LR_HESS_CHUNK
-    ws = _get_lr_ws(length(v), m_resp, ny, W)
-    return _lresp_dJ_ws!(ws, f_local, v, m_resp, Dir, ny, W)
+    W    = size(Dir, 2) == 1 ? 1 : _LR_HESS_CHUNK
+    n_in = length(v)
+    if W == 1
+        m_resp == 8 && return _lresp_dJ_ws!(_get_lr_ws_typed(Val(8), Val(1), n_in, ny), f_local, v, m_resp, Dir, ny, 1)
+        m_resp == 6 && return _lresp_dJ_ws!(_get_lr_ws_typed(Val(6), Val(1), n_in, ny), f_local, v, m_resp, Dir, ny, 1)
+        m_resp == 4 && return _lresp_dJ_ws!(_get_lr_ws_typed(Val(4), Val(1), n_in, ny), f_local, v, m_resp, Dir, ny, 1)
+    elseif W == _LR_HESS_CHUNK
+        m_resp == 8 && return _lresp_dJ_ws!(_get_lr_ws_typed(Val(8), Val(_LR_HESS_CHUNK), n_in, ny), f_local, v, m_resp, Dir, ny, W)
+        m_resp == 6 && return _lresp_dJ_ws!(_get_lr_ws_typed(Val(6), Val(_LR_HESS_CHUNK), n_in, ny), f_local, v, m_resp, Dir, ny, W)
+        m_resp == 4 && return _lresp_dJ_ws!(_get_lr_ws_typed(Val(4), Val(_LR_HESS_CHUNK), n_in, ny), f_local, v, m_resp, Dir, ny, W)
+    end
+    ws = _get_lr_ws(n_in, m_resp, ny, W)
+    return _lresp_dJ_ws!(ws, f_local, v, m_resp, Dir, ny, W)::Array{Float64,3}
 end
 lresp_hessian(f_local, v::Vector{Float64}, m_resp::Int) =
     lresp_dJ(f_local, v, m_resp, Matrix{Float64}(I, length(v), length(v)))
@@ -640,8 +667,47 @@ function _compute_cols!(entry::LRespEntry, f_local::F, v::Vector{Float64}, m_res
         @inbounds for k in 1:nc
             Dir_c[cols[c0 + k - 1], k] = 1.0
         end
-        ws = _get_lr_ws(n_in, m_sub, m_resp, W)
-        _compute_cols_ws!(ws, Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+        if W == 1
+            if m_sub == 8
+                _compute_cols_ws!(_get_lr_ws_typed(Val(8), Val(1), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 7
+                _compute_cols_ws!(_get_lr_ws_typed(Val(7), Val(1), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 6
+                _compute_cols_ws!(_get_lr_ws_typed(Val(6), Val(1), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 5
+                _compute_cols_ws!(_get_lr_ws_typed(Val(5), Val(1), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 4
+                _compute_cols_ws!(_get_lr_ws_typed(Val(4), Val(1), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 3
+                _compute_cols_ws!(_get_lr_ws_typed(Val(3), Val(1), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 2
+                _compute_cols_ws!(_get_lr_ws_typed(Val(2), Val(1), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 1
+                _compute_cols_ws!(_get_lr_ws_typed(Val(1), Val(1), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            else
+                _compute_cols_ws!(_get_lr_ws(n_in, m_sub, m_resp, W), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            end
+        else
+            if m_sub == 8
+                _compute_cols_ws!(_get_lr_ws_typed(Val(8), Val(_LR_HESS_CHUNK), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 7
+                _compute_cols_ws!(_get_lr_ws_typed(Val(7), Val(_LR_HESS_CHUNK), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 6
+                _compute_cols_ws!(_get_lr_ws_typed(Val(6), Val(_LR_HESS_CHUNK), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 5
+                _compute_cols_ws!(_get_lr_ws_typed(Val(5), Val(_LR_HESS_CHUNK), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 4
+                _compute_cols_ws!(_get_lr_ws_typed(Val(4), Val(_LR_HESS_CHUNK), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 3
+                _compute_cols_ws!(_get_lr_ws_typed(Val(3), Val(_LR_HESS_CHUNK), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 2
+                _compute_cols_ws!(_get_lr_ws_typed(Val(2), Val(_LR_HESS_CHUNK), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            elseif m_sub == 1
+                _compute_cols_ws!(_get_lr_ws_typed(Val(1), Val(_LR_HESS_CHUNK), n_in, m_resp), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            else
+                _compute_cols_ws!(_get_lr_ws(n_in, m_sub, m_resp, W), Hp, Hm, f_local, v, Dir_c, cols, c0, nc, j0, m_sub, m_resp)
+            end
+        end
     end
     return nothing
 end
