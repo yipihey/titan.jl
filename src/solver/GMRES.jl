@@ -126,13 +126,31 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         end
         if row_mer !== nothing
             res_flr = 0.05 * rtol * β
+            masked_k1 = false
             @inbounds for i in 1:n
+                ωe[i] == 0.0 && (Z[i, k] = 0.0; continue)
                 zik = Z[i, k]
                 w_eff_i = ω[i] * max(row_mer[i], 1.0e-300)
                 if (((!isfinite(zik) || abs(zik) > 1.0e100) && w_eff_i <= 1.0e-50) ||
-                    ((!isfinite(zik) || abs(zik) > 1.0e11) && w_eff_i <= 1.0e-12)) &&
-                   (ω[i] * abs(nk.R0[i]) <= res_flr)
+                    ((!isfinite(zik) || abs(zik) > 1.0e8)  && w_eff_i <= 1.0e-12 && w_eff_i * abs(zik) <= 1.0e-8)) &&
+                   (ω[i] * abs(nk.R0[i]) <= res_flr) &&
+                   (k == 1 || ωe[i] * abs(V[i, k]) <= 1.0e-4)
                     Z[i, k] = 0.0
+                    ωe[i] = 0.0
+                    if k == 1 && V[i, 1] != 0.0
+                        V[i, 1] = 0.0
+                        masked_k1 = true
+                    end
+                end
+            end
+            if masked_k1
+                β_new = sqrt(dotω(view(V, :, 1), view(V, :, 1)))
+                if β_new > 0.0 && isfinite(β_new)
+                    sc_b = β / β_new
+                    @. V[:, 1] *= sc_b
+                    @. Z[:, 1] *= sc_b
+                    β = β_new
+                    g[1] = β_new
                 end
             end
         end
@@ -145,12 +163,11 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
             return (ok = false, iters = k, relres = Inf, mer_ok = false)
         end
 
-        # Exact matrix-vector product w = J * z_k (under :m1, match J_b's frozen nonlocal columns and first-order TDC lresp_mode)
-        use_m1_fast_jv = cfg.radiation.closure === :m1
-        jv_lresp = (use_m1_fast_jv && cfg.solver.precond_first_order_lresp) ? 1 : 3
+        # Matrix-vector product w = J * z_k (matched nonlocal/1st-order lresp operator for local :m1 closure)
+        fnl_jv = cfg.radiation.closure === :m1
+        lrm_jv = (fnl_jv && cfg.solver.precond_first_order_lresp) ? 1 : 3
         jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ;
-               u_grid_prescribed, eos_nuc_pre, lresp_mode = jv_lresp,
-               freeze_nonlocal = use_m1_fast_jv, nk)
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = lrm_jv, freeze_nonlocal = fnl_jv, nk)
         if !all(isfinite, w)
             if k >= 2
                 k_used = k - 1
@@ -185,6 +202,17 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         # New Givens rotation
         r_g = hypot(H[k, k], H[k + 1, k])
         if r_g == 0.0
+            k_used = max(k - 1, 0)
+            break
+        end
+        # Guard against Arnoldi rank collapse after achieving >= 10^3 residual drop:
+        # continuing into a near-null column (`r_g << H[1, 1]` with `|cs| << 1`) explodes `cond(H)` and
+        # destroys Float64 mantissa precision in `δ = Z * y` on stiff 10^11-conditioned simplex pairs.
+        if k >= 2 && abs(g[k]) <= 1.0e-3 * β &&
+           (r_g < 1.0e-2 * max(H[1, 1], 1.0e-30) || abs(H[k, k]) < 1.0e-3 * r_g)
+            k_used = k - 1
+            relres = abs(g[k]) / β
+            mer_ok = ω_mer === nothing || mer_abs_tol <= 0.0 || abs(g[k]) <= mer_abs_tol
             break
         end
         cs[k] = H[k, k] / r_g
@@ -249,8 +277,10 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         end
     end
     if angular !== nothing && all(isfinite, δ)
+        fnl_jv = cfg.radiation.closure === :m1
+        lrm_jv = (fnl_jv && cfg.solver.precond_first_order_lresp) ? 1 : 3
         jv_ad!(w, δ, st, old, sc, cfg, bc, L, dt, θ;
-               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, nk)
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = lrm_jv, freeze_nonlocal = fnl_jv, nk)
         w .+= nk.R0
         direct = sqrt(dotω(w, w)) / β
         if ω_mer !== nothing && mer_abs_tol > 0.0
