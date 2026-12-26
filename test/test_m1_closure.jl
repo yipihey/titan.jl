@@ -184,7 +184,7 @@ include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
             output = prob.cfg.output,
         )
         validate_config(cfg)
-        st = prob.st
+        st = copy(prob.st)
         bc = prob.bc
 
         # Test nkcheck on smooth hot state at both θ = 1.0 and θ = 0.5
@@ -212,6 +212,89 @@ include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
                 @test rep.rel_imbalance < 1.0e-12
             end
         end
+
+        # (c) Verify _blend_pos_θ, _bernoulli_atten, exact band == GMRES frozen operator, and active UV front nkcheck + EnergyLedger
+        @test Residuals._blend_pos_θ(3.5, 3.5, 0.5) === 3.5
+        @test Residuals._blend_pos_θ(1.0e-250, 1.0e-250, 0.5) === 1.0e-250
+        @test isapprox(Residuals._blend_pos_θ(1.0e-40, 1.0, 0.5), 3.0e-40; rtol = 1.0e-14)
+        @test isapprox(ForwardDiff.derivative(x -> Residuals._blend_pos_θ(x, 2.0, 0.5), 2.0), 0.5; rtol = 1.0e-14)
+        @test isapprox(ForwardDiff.derivative(x -> Residuals._blend_pos_θ(x, 2.0, 0.5), 1.0e-40), 3.0; rtol = 1.0e-12)
+        for τ in (0.0, 1.0e-8, 9.9e-5, 1.1e-4, 1.0, 25.0, 300.0)
+            v_b = Residuals._bernoulli_atten(τ)
+            @test 0.0 <= v_b <= 1.0
+            if 0.0 < τ < 100.0
+                @test isapprox(v_b * (-expm1(-τ)) / τ, exp(-τ); rtol = 1.0e-12)
+                d_ad = ForwardDiff.derivative(Residuals._bernoulli_atten, τ)
+                h_t  = max(1.0e-7 * τ, 1.0e-11)
+                d_fd = (Residuals._bernoulli_atten(τ + h_t) - Residuals._bernoulli_atten(τ - h_t)) / (2.0 * h_t)
+                @test isapprox(d_ad, d_fd; rtol = 1.0e-5, atol = 1.0e-10)
+            end
+        end
+
+        # Hot central core + sharp ionizing-UV front outside continuum photosphere (`flux_tie_hi > 0`)
+        st_uv = copy(prob.st)
+        for k in 1:nz
+            if k <= 4
+                st_uv.rho[k] = 1.0e-7
+                st_uv.T[k]   = 6.0e4
+                st_uv.x_chem[1, k] = 0.9999
+                st_uv.x_chem[2, k] = 1.0e-12
+                st_uv.x_chem[3, k] = 0.10
+                st_uv.x_chem[4, k] = 0.8999
+            elseif k <= 8
+                st_uv.rho[k] = 1.0e-13
+                st_uv.T[k]   = 2.2e4
+                st_uv.x_chem[1, k] = 0.9995
+                st_uv.x_chem[2, k] = 1.0e-12
+                st_uv.x_chem[3, k] = 0.98
+                st_uv.x_chem[4, k] = 0.019
+            else
+                st_uv.rho[k] = 1.0e-13
+                st_uv.T[k]   = 1500.0
+            end
+            dV = zone_volume(st_uv.r[k], st_uv.r[k + 1], true)
+            st_uv.m[k + 1] = st_uv.m[k] + st_uv.rho[k] * dV
+            b_k = zeros(6)
+            Titan.MultigroupRad.planck_group_fracs!(b_k, st_uv.T[k], 6, cfg.radiation.edges_ev)
+            for g in 1:6
+                st_uv.E[g, k] = max(A_RAD * st_uv.T[k]^4 * b_k[g], 1.0e-20)
+            end
+        end
+        old_uv = build_old_stage(st_uv, cfg)
+        st_uv.w[2:nz] .= 1.0e3
+        for j in 2:nz; st_uv.u[j] += 1.0e3 * sin(0.5 * j); end
+        st_uv.u[1] = 10.0
+        chk_uv = nkcheck(st_uv, old_uv, cfg, bc, 1.0e3, 0.5)
+        @test chk_uv.max_rel_err < 5.0e-5
+
+        # Verify J_b * v == jv_ad!(v; freeze_nonlocal = true) across the active UV front!
+        cfg_eul = TitanConfig(mesh = MeshConfig(geometry = :spherical, mode = :eulerian, regular_centre = true, outer_bc = :inflow),
+                              hydro = cfg.hydro, radiation = cfg.radiation, microphysics = cfg.microphysics,
+                              convection = ConvectionConfig(enabled = false), solver = cfg.solver, output = cfg.output)
+        L_eu  = EqLayout(cfg_eul)
+        old_eu = build_old_stage(st_uv, cfg_eul)
+        sc_eu  = Residuals.compute_scales(st_uv, cfg_eul)
+        nk_eu  = NKWorkspace(L_eu.neqn, nz + 1; max_gmres = 40)
+        NewtonKrylov.assemble_band!(nk_eu, st_uv, old_eu, sc_eu, cfg_eul, bc, L_eu, 1.0e3, 0.5; precond_only = false)
+        n_eu = L_eu.neqn * (nz + 1)
+        v_eu = [cos(0.7 * i + 0.1) for i in 1:n_eu]
+        for j in 1:(nz + 1); v_eu[(j - 1) * L_eu.neqn + L_eu.ir] = 0.0; end
+        v_eu[L_eu.iu] = 0.0
+        v_eu ./= norm(v_eu)
+        Jv_frz = zeros(n_eu)
+        NewtonKrylov.jv_ad!(Jv_frz, v_eu, st_uv, old_eu, sc_eu, cfg_eul, bc, L_eu, 1.0e3, 0.5; freeze_nonlocal = true)
+        Jv_bnd = zeros(n_eu)
+        for kb in 1:(nz + 1), o in -2:2
+            cb = kb + o
+            (1 <= cb <= nz + 1) || continue
+            M = nk_eu.E[o + 3]
+            roff = (kb - 1) * L_eu.neqn
+            coff = (cb - 1) * L_eu.neqn
+            for j in 1:L_eu.neqn, i in 1:L_eu.neqn
+                Jv_bnd[roff + i] += M[i, j, kb] * v_eu[coff + j]
+            end
+        end
+        @test norm(Jv_bnd .- Jv_frz) / norm(Jv_frz) < 1.0e-10
     end
 end
 

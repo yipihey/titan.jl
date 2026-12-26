@@ -130,7 +130,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                 zik = Z[i, k]
                 w_eff_i = ω[i] * max(row_mer[i], 1.0e-300)
                 if (((!isfinite(zik) || abs(zik) > 1.0e100) && w_eff_i <= 1.0e-50) ||
-                    (nk.R0[i] >= 0.0 && (!isfinite(zik) || abs(zik) > 1.0e11) && w_eff_i <= 1.0e-12)) &&
+                    ((!isfinite(zik) || abs(zik) > 1.0e11) && w_eff_i <= 1.0e-12)) &&
                    (ω[i] * abs(nk.R0[i]) <= res_flr)
                     Z[i, k] = 0.0
                 end
@@ -145,9 +145,12 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
             return (ok = false, iters = k, relres = Inf, mer_ok = false)
         end
 
-        # Exact matrix-vector product w = J * z_k (lresp_mode = 3 skips nested-Dual dJ in strictly inactive w=0, F_tdc>0 zones)
+        # Exact matrix-vector product w = J * z_k (under :m1, match J_b's frozen nonlocal columns and first-order TDC lresp_mode)
+        use_m1_fast_jv = cfg.radiation.closure === :m1
+        jv_lresp = (use_m1_fast_jv && cfg.solver.precond_first_order_lresp) ? 1 : 3
         jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ;
-               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, nk)
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = jv_lresp,
+               freeze_nonlocal = use_m1_fast_jv, nk)
         if !all(isfinite, w)
             if k >= 2
                 k_used = k - 1

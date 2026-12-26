@@ -50,6 +50,18 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                 (abs(X_s - Xp) > 1.0e-3 || abs(Y_s - Yp) > 1.0e-3 ||
                  abs(X_o - Xp) > 1.0e-3 || abs(Y_o - Yp) > 1.0e-3) && return true
             end
+            if cfg.hydro.balanced_isotope_flux && st.nnuc > 0
+                k_lo = max(1, cb - 2)
+                k_hi = min(st.nz, cb + 2)
+                has_o = size(old.Y_nuc, 1) == st.nnuc && size(old.Y_nuc, 2) >= k_hi
+                @inbounds for k in k_lo:k_hi
+                    k == cb && continue
+                    for i in 1:st.nnuc
+                        st.Y_nuc[i, k] != st.Y_nuc[i, cb] && return true
+                        (has_o && old.Y_nuc[i, k] != old.Y_nuc[i, cb]) && return true
+                    end
+                end
+            end
             return false
         end
         any_hot_nuc = false

@@ -132,8 +132,10 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
     end
 
     k_bleach_single = 0
+    k_recomb_single = 0
     if cfg.mesh.mode == :eulerian && ns >= 4
         n_bl = 0
+        n_rc = 0
         @inbounds for k in 2:nz
             if st_1.x_chem[1, k - 1] > 0.99 && st_1.x_chem[1, k] > 0.999 && st_n.x_chem[1, k] < 0.999
                 if st_n.x_chem[1, k] < 0.99
@@ -143,15 +145,25 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
                     k_bleach_single = k
                 end
             end
+            if st_n.x_chem[1, k] > 0.50 && st_1.x_chem[1, k] < 0.50 &&
+               (k == nz || st_n.x_chem[1, k + 1] < 0.50)
+                n_rc += 1
+                k_recomb_single = k
+            elseif k_recomb_single == 0 && st_n.x_chem[1, k] > 0.90 && st_1.x_chem[1, k] < 0.85 &&
+                   (k == nz || st_n.x_chem[1, k + 1] < 0.20)
+                k_recomb_single = k
+            end
         end
         n_bl > 1 && (k_bleach_single = 0)
+        n_rc > 1 && (k_recomb_single = 0)
     end
 
     @inbounds for k in 1:nz
         wc = w_core[k]
-        w_ifr = if k_bleach_single > 0 && k == k_bleach_single
+        w_ifr = if (k_bleach_single > 0 && k == k_bleach_single) || (k_recomb_single > 0 && k == k_recomb_single)
             clamp(0.8 * rtol, 0.01, 1.0)
-        elseif k_bleach_single > 0 && k == k_bleach_single + 1 && st_1.x_chem[1, k] < 0.50
+        elseif (k_bleach_single > 0 && k == k_bleach_single + 1 && st_1.x_chem[1, k] < 0.50) ||
+               (k_recomb_single > 0 && k == k_recomb_single + 1 && st_1.x_chem[1, k] < 0.50)
             clamp(5.0 * rtol, 0.05, 1.0)
         else
             1.0

@@ -38,6 +38,46 @@ end
     return b >= 0.0 ? (2.0 * w_req * p0) / (disc + b) : 0.5 * (disc - b)
 end
 
+"""
+Positivity-preserving, `O(Δt²)` second-order stage-`θ` blend for a positive scalar unknown
+(`E_g` under `:m1`). Matches `θ p_n + (1 - θ) p_0 + O((p_n - p_0)²)` (`_blend_pos_θ(p_0, p_0, 0.5) === p_0`
+bit-exact in IEEE-754), reduces to `p_n` at `θ = 1`, and scales linearly as `(2/θ - 1) p_n` when
+`p_n ≪ p_0`, eliminating the Crank–Nicolson `E_θ ≥ (1 - θ) E_0` positivity non-existence barrier
+and `-E_0 / E_n` Wien-tail step blowup when an ionization front or photosphere cools/recombines.
+"""
+@inline function _blend_pos_θ(pn::T, p0::Float64, θ::Float64)::T where {T<:Real}
+    (θ == 1.0 || !(0.0 < θ < 1.0)) && return pn
+    αθ = 2.0 / θ - 1.0
+    p0 <= 0.0 && return pn / αθ
+    s = max(abs(value(pn)), p0)
+    s <= 0.0 && return pn / αθ
+    xn = pn / s
+    x0 = p0 / s
+    return s * ((xn * (αθ * x0 + xn)) / (x0 + αθ * xn))
+end
+
+# Exact Bernoulli exponential-attenuation factor `Φ(τ) = τ exp(-τ) / (1 - exp(-τ)) ∈ [0, 1]`
+# coupling cell-mean energy density `E_k` to exiting face luminosity `A_{k+1} F_{k+1}` so the
+# conservative energy row satisfies `A_{k+1} F_{k+1} = exp(-τ) (A_k F_k + L_{em,k})` and
+# absorbed power `(1 - exp(-τ)) (A_k F_k + L_{em,k})` identically for all `τ ∈ [0, ∞)`.
+@inline function _bernoulli_atten(tau)
+    tv = value(tau)
+    tv <= 0.0 && return one(tau)
+    if tv < 1.0e-4
+        return one(tau) - tau * (0.5 - tau * ((1.0 / 12.0) - (1.0 / 720.0) * (tau * tau)))
+    end
+    tv >= 250.0 && return zero(tau)
+    return (tau * exp(-tau)) / (-expm1(-tau))
+end
+
+@inline function _cone_h_from_rsrc2(rsrc2::T, rj::T)::T where {T<:Real}
+    rj2    = rj * rj
+    ratio2 = value(rj2) > 0.0 ? (rsrc2 / rj2) : one(T)
+    arg_mu = one(T) - 0.999999 * min(ratio2, one(T))
+    mu_s   = value(arg_mu) > 1.0e-12 ? sqrt(arg_mu) : T(1.0e-6)
+    return 0.5 * (one(T) + mu_s)
+end
+
 # In LTE, rounding cκE and then subtracting the emissivity can leave
 # a spurious heat source of order one gas tolerance per shell. Recover
 # the low part of the stage average for the explicit product only.
@@ -67,7 +107,8 @@ end
 
 # Add the stored endpoint remainders to the error of the high-word
 # stage average. Compute the identical absorption in both equations.
-@inline function _group_exchange(w,old,g,k,θ,compensated)
+@inline function _group_exchange(w,old,g,k,θ,compensated,m1_pos=false)
+    m1_pos && return C_LIGHT * w.kap_E[g,k] * w.Eθ[g,k] - w.emiss[g,k]
     tail = compensated ? θ*w.E_lo[g,k] + (1-θ)*old.ir.energy_lo[g,k] : 0.0
     _continuum_exchange(w.kap_E[g,k],w.Eθ[g,k],w.emiss[g,k],w.En[g,k],old.E[g,k],θ,tail)
 end
@@ -381,8 +422,10 @@ end
         dθ[k]  = θ * dn[k] + (1.0 - θ) * old.rho[k]
         Tθ[k]  = θ * Tn[k] + (1.0 - θ) * old.T[k]
         if lrad
+            use_pos_Eθ = cfg.radiation.closure === :m1
             for g in 1:ng
-                Eθ[g, k] = θ * En[g, k] + (1.0 - θ) * old.E[g, k]
+                Eθ[g, k] = use_pos_Eθ ? _blend_pos_θ(En[g, k], old.E[g, k], θ) :
+                                        (θ * En[g, k] + (1.0 - θ) * old.E[g, k])
             end
         end
         if lchem
@@ -776,6 +819,11 @@ end
     E_cmb   = Vector{Float64}(undef, ng)
     bath_dipole = zeros(ng)
     E_in_rad = Vector{Float64}(undef, ng)
+    use_m1_uv = lrad && (cfg.radiation.closure === :m1) && sph &&
+                (cfg.radiation.flux_tie_hi > 0.0) && (ng >= 2) &&
+                !isempty(cfg.radiation.edges_ev) && (cfg.radiation.edges_ev[end] >= 13.5)
+    w_uv_f     = use_m1_uv ? zeros(T, nb) : T[]
+    h_cone_c_f = use_m1_uv ? ones(T, nb)  : T[]
 
     if lrad
         @inbounds for j in 1:nb, g in 1:ng
@@ -971,7 +1019,56 @@ end
                 @inbounds for j in 1:nb; h_edd[g, j] = h_col[j]; end
             end
         end
+        if use_m1_uv
+            g_cont = 1
+            for gc in 2:(ng - 1)
+                cfg.radiation.edges_ev[gc] <= 12.0 && (g_cont = gc)
+            end
+            closed_inner = bc.rad_inner == :reflect || cfg.mesh.regular_centre
+            if freeze_nonlocal
+                tau_cin_f = Vector{Float64}(undef, nb)
+                tau_cin_f[nb] = 0.0
+                @inbounds for k in nz:-1:1
+                    tau_cin_f[k] = tau_cin_f[k + 1] + value(dθ[k]) * value(chi_m[g_cont, k]) * (value(rθ[k + 1]) - value(rθ[k]))
+                end
+                tau0_cf  = 0.0
+                rsrc2_cf = closed_inner ? 0.0 : (value(rθ[1]) * value(rθ[1]))
+                h_cone_c_f[1] = T(1.0)
+                @inbounds for j in 2:nb
+                    dtau_km  = value(dθ[j - 1]) * value(chi_m[g_cont, j - 1]) * (value(rθ[j]) - value(rθ[j - 1]))
+                    ak_m     = exp(-dtau_km)
+                    tau0_cf += dtau_km
+                    rsrc2_cf = ak_m * rsrc2_cf + (1.0 - ak_m) * (value(rθ[j]) * value(rθ[j]))
+                    h_cone_c_f[j] = T(_cone_h_from_rsrc2(rsrc2_cf, value(rθ[j])))
+                    if j <= nz
+                        wc_out = closed_inner ? smooth_ramp(tau0_cf, 2.0, 10.0) : 1.0
+                        w_uv_f[j] = T(wc_out * flux_tie_weight(tau_cin_f[j], 1.5, 5.0))
+                    end
+                end
+            else
+                tau_cin = Vector{T}(undef, nb)
+                tau_cin[nb] = zero(T)
+                @inbounds for k in nz:-1:1
+                    tau_cin[k] = tau_cin[k + 1] + dθ[k] * chi_m[g_cont, k] * (rθ[k + 1] - rθ[k])
+                end
+                tau0_c  = zero(T)
+                rsrc2_c = closed_inner ? zero(T) : (rθ[1] * rθ[1])
+                h_cone_c_f[1] = one(T)
+                @inbounds for j in 2:nb
+                    dtau_km  = dθ[j - 1] * chi_m[g_cont, j - 1] * (rθ[j] - rθ[j - 1])
+                    ak_m     = exp(-dtau_km)
+                    tau0_c  += dtau_km
+                    rsrc2_c  = ak_m * rsrc2_c + (one(T) - ak_m) * (rθ[j] * rθ[j])
+                    h_cone_c_f[j] = _cone_h_from_rsrc2(rsrc2_c, rθ[j])
+                    if j <= nz
+                        wc_out = closed_inner ? smooth_ramp(tau0_c, 2.0, 10.0) : one(T)
+                        w_uv_f[j] = wc_out * flux_tie_weight(tau_cin[j], 1.5, 5.0)
+                    end
+                end
+            end
+        end
         @inbounds for g in 1:ng
+            is_ion_uv = use_m1_uv && g >= 2 && cfg.radiation.edges_ev[g - 1] >= 13.5
             avchi[g, 1]   = chi_m[g, 1]
             avchi[g, nb]  = chi_m[g, nz]
             chi_mom[g, 1]  = avchi[g, 1]
@@ -981,7 +1078,17 @@ end
                     chi_m[g, j - 1], chi_m[g, j], sig_s_m[g, j - 1], sig_s_m[g, j],
                     dmθ[j - 1], dmθ[j], Aθ[j], h_edd[g, j], cfg.radiation.slab_flux,
                     Eθ[g, j - 1], Eθ[g, j], emiss[g, j - 1], emiss[g, j], kap_E[g, j - 1], kap_E[g, j])
-                chi_mom[g, j] = avchi[g, j]
+                if is_ion_uv && value(w_uv_f[j]) > 0.0
+                    Mj_uv    = 0.5 * (dmθ[j - 1] + dmθ[j])
+                    tau_sc_j = (0.5 * dmθ[j - 1] * sig_s_m[g, j - 1] + 0.5 * dmθ[j] * sig_s_m[g, j]) / Aθ[j]
+                    Ash_p    = dVθ[j] / (rθ[j + 1] - rθ[j])
+                    tau_a_p  = (kap_E[g, j] * dmθ[j]) / (h_cone_c_f[j + 1] * Ash_p)
+                    abs_p    = value(tau_a_p) >= 250.0 ? one(T) : (value(tau_a_p) <= 0.0 ? zero(T) : -expm1(-tau_a_p))
+                    chi_uv_j = (Aθ[j] / Mj_uv) * (tau_sc_j + abs_p)
+                    chi_mom[g, j] = (one(T) - w_uv_f[j]) * avchi[g, j] + w_uv_f[j] * chi_uv_j
+                else
+                    chi_mom[g, j] = avchi[g, j]
+                end
             end
         end
     end
@@ -1236,8 +1343,9 @@ end
         rad_xch = zero(T)
         if lrad
             if !use_rad_therm
+                m1_pos_xch = cfg.radiation.closure === :m1
                 for g in 1:ng
-                    rad_xch += _group_exchange(rws,old,g,k,θ,cfg.radiation.compensated_exchange) * dmθ[k] -
+                    rad_xch += _group_exchange(rws,old,g,k,θ,cfg.radiation.compensated_exchange,m1_pos_xch) * dmθ[k] -
                                Λ_line[g, k] * dVθ[k]
                 end
             end
@@ -1316,6 +1424,7 @@ end
                 pressure_erg_s += work_f[nb] - work_f[1]
             end
             use_m1_cone = (cfg.radiation.closure === :m1) && sph
+            is_ion_uv   = use_m1_uv && g >= 2 && cfg.radiation.edges_ev[g - 1] >= 13.5
             tau0_m1_f  = 0.0
             rsrc2_m1_f = 0.0
             tau0_m1    = zero(T)
@@ -1349,13 +1458,15 @@ end
                 tau0_j  = use_m1_cone ? (freeze_nonlocal ? T(tau0_m1_f)  : tau0_m1)  : zero(T)
                 rsrc2_j = use_m1_cone ? (freeze_nonlocal ? T(rsrc2_m1_f) : rsrc2_m1) : zero(T)
                 wt = if cfg.radiation.closure === :m1
-                    if use_m1_cone && value(tau0_j) > 1.0e-6
-                        w_core = value(tau0_j) > 50.0 ? one(T) : -expm1(-tau0_j)
-                        w_dir  = _log_ratio_ramp(Eθ[g, j - 1], Eθ[g, j], 0.0, 0.15)
-                        _face_tie(rws, g, j, cfg.radiation) * w_core * w_dir
+                    wt_m1 = if use_m1_cone && value(tau0_j) > 0.5
+                        dm_t   = dθ[j - 1] * chi_m[g, j - 1] * (rθ[j] - rθ[j - 1])
+                        dp_t   = dθ[j]     * chi_m[g, j]     * (rθ[j + 1] - rθ[j])
+                        w_core = smooth_ramp(tau0_j, 0.5, 3.0)
+                        flux_tie_weight(0.5 * (dm_t + dp_t), cfg.radiation.flux_tie_lo, cfg.radiation.flux_tie_hi) * w_core
                     else
                         zero(T)
                     end
+                    (is_ion_uv && value(w_uv_f[j]) > 0.0) ? (one(T) - (one(T) - wt_m1) * (one(T) - w_uv_f[j])) : wt_m1
                 else
                     _face_tie(rws,g,j,cfg.radiation)
                 end
@@ -1379,14 +1490,19 @@ end
                         lab = Aθ[j]*(Fθ[g,j]+uθ[j]*edge)+E_adv_f[j]+work_f[j]
                         lab/C_LIGHT-ir_power[j]
                     elseif cfg.radiation.closure === :m1
-                        rj2    = rθ[j] * rθ[j]
-                        ratio2 = value(rj2) > 0.0 ? (rsrc2_j / rj2) : one(T)
-                        arg_mu = one(T) - 0.999999 * ratio2
-                        mu_s   = value(arg_mu) > 1.0e-12 ? sqrt(arg_mu) : T(1.0e-6)
-                        h_cone = 0.5 * (one(T) + mu_s)
                         Ash_m  = dVθ[j - 1] / (rθ[j] - rθ[j - 1])
                         E_bg_g = bc.rad_outer === :cmb ? E_cmb[g] : 0.0
-                        target = h_cone * (Ash_m / Aθ[j]) * (Eθ[g, j - 1] - E_bg_g)
+                        if is_ion_uv && value(w_uv_f[j]) > 0.0
+                            h_m1    = _cone_h_from_rsrc2(rsrc2_j, rθ[j])
+                            hc_j    = h_cone_c_f[j]
+                            tau_am  = (kap_E[g, j - 1] * dmθ[j - 1]) / (hc_j * Ash_m)
+                            fac_uv  = _bernoulli_atten(tau_am) * hc_j
+                            fac_eff = value(w_uv_f[j]) >= 1.0 ? fac_uv : ((one(T) - w_uv_f[j]) * h_m1 + w_uv_f[j] * fac_uv)
+                            target  = fac_eff * (Ash_m / Aθ[j]) * (Eθ[g, j - 1] - E_bg_g)
+                        else
+                            h_cone = _cone_h_from_rsrc2(rsrc2_j, rθ[j])
+                            target = h_cone * (Ash_m / Aθ[j]) * (Eθ[g, j - 1] - E_bg_g)
+                        end
                         Aθ[j] * ((Fθ[g, j] + uθ[j] * bath_dipole[g]) / C_LIGHT - target)
                     else
                         target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
@@ -1411,12 +1527,13 @@ end
                 end
             end
 
+            m1_pos_xch = cfg.radiation.closure === :m1
             @inbounds for k in 1:nz
                 off = (k - 1) * neqn
                 wk = work_f[k+1] - work_f[k]
                 wk = _force_work(wk,k,nz,dmθ,uθ,chi_mom,Fθ,g,bc)
 
-                xch_g = _group_exchange(rws,old,g,k,θ,cfg.radiation.compensated_exchange) * dmθ[k] -
+                xch_g = _group_exchange(rws,old,g,k,θ,cfg.radiation.compensated_exchange,m1_pos_xch) * dmθ[k] -
                         Λ_line[g, k] * dVθ[k]
 
                 edge_div = edge * (Aθ[k+1]*uθ[k+1] - Aθ[k]*uθ[k])
