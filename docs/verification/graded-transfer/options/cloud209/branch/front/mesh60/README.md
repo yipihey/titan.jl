@@ -1,5 +1,9 @@
 # Can 60 zones follow the ABN02 collapse?
 
+The [104-zone control](thermal/README.md) preserves every outer
+face and isolates the effect of removing the inner subdivisions.
+It also checks HD and H₂ cooling during the cold phase.
+
 The speed benefit is substantial. The current moving mesh misses much
 of the molecular column in an offline test. None of these tests change
 Run 110 or evolve the complete coupled equations on moving faces.
