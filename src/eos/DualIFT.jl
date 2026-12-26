@@ -22,6 +22,7 @@ using ForwardDiff
 # while maintaining bit-identical operation order across `Float64`, 1st-order `Dual`, and nested `IFTWorkspace` solves.
 @inline function _lu_small!(A::Matrix{Float64}, piv::Vector{LinearAlgebra.BlasInt})::Bool
     m = size(A, 1)
+    size(A, 2) == m && length(piv) == m || throw(DimensionMismatch("invalid small LU dimensions"))
     @inbounds for j in 1:m
         ip = j
         amax = abs(A[j, j])
@@ -40,9 +41,17 @@ using ForwardDiff
         end
         d = A[j, j]
         (d == 0.0 || !isfinite(d)) && return false
-        inv_d = inv(d)
-        for i in (j + 1):m
-            A[i, j] *= inv_d
+        # A subnormal pivot can have an infinite reciprocal even though
+        # partial pivoting bounds every multiplier by one.
+        if abs(d) < floatmin(Float64)
+            for i in (j + 1):m
+                A[i, j] /= d
+            end
+        else
+            inv_d = inv(d)
+            for i in (j + 1):m
+                A[i, j] *= inv_d
+            end
         end
         for c in (j + 1):m
             ajc = A[j, c]
@@ -57,6 +66,8 @@ end
 
 @inline function _ldiv_small!(A::Matrix{Float64}, piv::Vector{LinearAlgebra.BlasInt}, X::AbstractMatrix{Float64})
     m, nrhs = size(X)
+    Base.require_one_based_indexing(X)
+    size(A) == (m,m) && length(piv) == m || throw(DimensionMismatch("incompatible small LU solve"))
     @inbounds for c in 1:nrhs
         for j in 1:m
             ip = Int(piv[j])

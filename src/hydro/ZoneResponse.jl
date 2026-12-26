@@ -473,7 +473,7 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
             @inbounds for l in 1:n_in; ins_ext[l] = ins[l]; end
             @inbounds for i in 1:NNUC_NS
                 yi = Y_nuc[i]
-                ins_ext[n_in + i] = (NUC_ZZ[i] > 2.5 && NUC_AA[i] * pval(yi) <= METAL_Z_TRACE_LO) ?
+                ins_ext[n_in + i] = (_inactive_metal(i, yi)) ?
                                     convert(T, pval(yi)) : convert(T, yi)
             end
             act = Int[]
@@ -717,40 +717,26 @@ end
     return m
 end
 
-# Exact active Dual lane masks of `Y_nuc` for coupled non-LTE microphysics (`_eval_eos_cr`, `_zone_conv_thermo_lresp`,
-# `_eval_chem_rad_zone`): trace heavy metals with `A_i * Y_i <= METAL_Z_TRACE_LO` are skipped identically in `_comp_from_nuc`
-# (`0.0` value and `0.0` partial), so excluding their Dual lanes compresses Pass 2 of `BandAssembly` from 19 lanes (`2× Val(16)`)
-# down to 4–5 lanes (`1× Val(4)` / `1× Val(5)`) with 100% bit-identical partials across all 25 lanes.
-@inline function _ynuc_eos_lane_mask(Y_nuc, cfg::TitanConfig)::UInt64
-    (Y_nuc === nothing || isempty(Y_nuc)) && return UInt64(0)
-    if cfg.microphysics.kinetics == :primordial_coupled && length(Y_nuc) == NNUC_NS
-        m = _lane_mask(Y_nuc[I_P]) | _lane_mask(Y_nuc[I_D]) |
-            _lane_mask(Y_nuc[I_HE3]) | _lane_mask(Y_nuc[I_HE4]) |
-            _lane_mask(Y_nuc[I_N])
-        @inbounds for i in 1:NNUC_NS
-            if NUC_ZZ[i] > 2.5 && NUC_AA[i] * pval(Y_nuc[i]) > METAL_Z_TRACE_LO
-                m |= _lane_mask(Y_nuc[i])
-            end
-        end
-        return m
+# Match the nonpositive branch in FreeEnergyEOS._comp_from_nuc.
+# Every positive metal abundance contributes, including trace derivatives.
+@inline _inactive_metal(i, yi) = NUC_ZZ[i] > 2.5 && pval(yi) <= 0.0
+
+@inline function _ynuc_lane_mask(Y, cfg::TitanConfig, include_neutrons)::UInt64
+    (Y === nothing || isempty(Y)) && return UInt64(0)
+    if cfg.microphysics.kinetics !== :primordial_coupled || length(Y) != NNUC_NS
+        return _lane_mask(Y)
     end
-    return _lane_mask(Y_nuc)
+    mask = UInt64(0)
+    @inbounds for i in 1:NNUC_NS
+        (!include_neutrons && i == I_N) && continue
+        _inactive_metal(i,Y[i]) || (mask |= _lane_mask(Y[i]))
+    end
+    mask
 end
 
-@inline function _ynuc_chem_lane_mask(Y_nuc, cfg::TitanConfig)::UInt64
-    (Y_nuc === nothing || isempty(Y_nuc)) && return UInt64(0)
-    if cfg.microphysics.kinetics == :primordial_coupled && length(Y_nuc) == NNUC_NS
-        m = _lane_mask(Y_nuc[I_P]) | _lane_mask(Y_nuc[I_D]) |
-            _lane_mask(Y_nuc[I_HE3]) | _lane_mask(Y_nuc[I_HE4])
-        @inbounds for i in 1:NNUC_NS
-            if NUC_ZZ[i] > 2.5 && NUC_AA[i] * pval(Y_nuc[i]) > METAL_Z_TRACE_LO
-                m |= _lane_mask(Y_nuc[i])
-            end
-        end
-        return m
-    end
-    return _lane_mask(Y_nuc)
-end
+@inline _ynuc_eos_lane_mask(Y,cfg) = _ynuc_lane_mask(Y,cfg,true)
+@inline _ynuc_chem_lane_mask(Y,cfg) = _ynuc_lane_mask(Y,cfg,false)
+
 @inline function _lane_mask(cr::CRTripletSummary)::UInt64
     m = UInt64(0)
     @inbounds for i in 1:CR_TRIPLET_SUM_LEN

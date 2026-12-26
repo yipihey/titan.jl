@@ -262,12 +262,6 @@ function _comp_from_xyz(ρ, X::Float64, Y::Float64, Z::Float64)
     return GasComp{S}(nH_tot, nHe_tot, zero(S), X > 0.0, Y > 0.0, false, _empty_metal_list(S))
 end
 
-# C²-smooth mass-fraction threshold below which unpopulated trace heavy elements (`Z_i = A_i * Y_i <= 1e-12`,
-# matching the `1 - X - Y` composition tolerance in `Residuals._coupled_metal_comp`) skip the 211-stage Saha
-# softmax in Z = 0 Pop III gas, ramping smoothly to 1.0 by `Z_i = 1e-11` with zero value, 1st-, or 2nd-derivative jump.
-const METAL_Z_TRACE_LO = 1.0e-12
-const METAL_Z_TRACE_HI = 1.0e-11
-
 function _comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64}, A_vec::AbstractVector{Float64})
     S = promote_type(typeof(ρ), eltype(Y_nuc), Float64)
     nH_tot  = zero(S)
@@ -280,36 +274,24 @@ function _comp_from_nuc(ρ, Y_nuc::AbstractVector, Z_vec::AbstractVector{Float64
         pval(yi) <= 0.0 && continue
         zi_f = Z_vec[i]
         zi   = round(Int, zi_f)
+        ni = ρ * N_AVOG * yi
+        pval(ni) <= 0.0 && continue
         if zi == 0
-            ni = ρ * N_AVOG * yi
-            pval(ni) > 0.0 && (n_n += ni)
+            n_n += ni
         elseif zi == 1
-            ni = ρ * N_AVOG * yi
-            pval(ni) > 0.0 && (nH_tot += ni)
+            nH_tot += ni
         elseif zi == 2
-            ni = ρ * N_AVOG * yi
-            pval(ni) > 0.0 && (nHe_tot += ni)
+            nHe_tot += ni
         else
             id = (1 <= zi <= 32) ? _METAL_IDX_BY_Z[zi] : UInt8(0)
             id == UInt8(0) && error("FreeEnergyEOS: unsupported metal atomic number Z=$zi (supported: C,N,O,Ne,Mg,Si,S,Ar,Ca,Ti,Cr,Fe,Ni)")
-            ai = A_vec[i]
-            zi_mass = ai * yi
-            pval(zi_mass) <= METAL_Z_TRACE_LO && continue
-            yi_eff = if pval(zi_mass) < METAL_Z_TRACE_HI
-                t = (zi_mass - METAL_Z_TRACE_LO) * (1.0 / (METAL_Z_TRACE_HI - METAL_Z_TRACE_LO))
-                yi * (t * t * t * (10.0 - 15.0 * t + 6.0 * t * t))
-            else
-                yi
-            end
-            ni = ρ * N_AVOG * yi_eff
-            pval(ni) <= 0.0 && continue
             if im == 0
                 ids, masses, ns = _alloc_metal_bufs(S)
             end
             im += 1
             im > _MAX_COMP_METALS && error("FreeEnergyEOS: too many active metal species ($im > $_MAX_COMP_METALS)")
             ids[im]    = id
-            masses[im] = ai * M_AMU
+            masses[im] = A_vec[i] * M_AMU
             ns[im]     = convert(S, ni)
         end
     end
