@@ -701,5 +701,30 @@ function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWo
         st.T[k] = max(st.T[k], T_b)
         lifted = true
     end
+    if !lifted
+        @inbounds for k in 2:st.nz
+            if st.x_chem[I_HP, k] > 0.50 && st.x_chem[I_HP, k - 1] < 0.20 &&
+               st.T[k - 1] < 8500.0 && st.T[k] < 3.5e4 && st.rho[k] * (st.r[k + 1] - st.r[k]) < 1.0e3
+                off   = (k - 1) * L.neqn
+                eq_eh = L.iE0 + 2 * g_hi - 1
+                d_eh  = nk.gdir[off + eq_eh]
+                d_xh  = nk.gdir[off + L.ix0 + I_HP]
+                if d_xh < -0.50 || d_eh < -1.50
+                    T_rec = clamp(st.T[k - 1], 3500.0, 6500.0)
+                    st.T[k] = min(st.T[k], T_rec)
+                    st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_H2, k], 1.0e-6), ug)
+                    st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(1.0e-8, 1.0e-16, ug)
+                    if L.ns >= 6
+                        st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_HD, k], 1.0e-6), ug)
+                    end
+                    for g in g_hi:L.ng
+                        st.E[g, k] = min(st.E[g, k], max(st.E[g, k - 1], ug))
+                        g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
+                    end
+                    lifted = true
+                end
+            end
+        end
+    end
     return lifted
 end

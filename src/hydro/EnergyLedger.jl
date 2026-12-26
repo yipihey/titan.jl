@@ -16,7 +16,7 @@ using ..TDC: tdc_pturb
 using ..NucNet: NS as NNUC_NS, eps_nuc
 using ..Neutrinos: eps_nu
 using ..Trbdf2: GAMMA, C2, B_BDF, _cb, combine_bdf2_old, _line_snapshot
-using ..Residuals: EqLayout, build_old_stage, _tdc_par, _lte_tab_for, eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress, _blend_simplex_pair_θ
+using ..Residuals: EqLayout, build_old_stage, _tdc_par, _lte_tab_for, eval_eos, comp_moments, BoundarySpec, state_lyman_cols, av_stress, _blend_simplex_pair_θ, _blend_pos_θ
 
 struct EnergySnapshot
     E_int::Float64
@@ -215,7 +215,13 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
             end
             xv
         end
-        Ek = ng > 0 ? mixv(st_new.E[:, k], st_old.E[:, k]) : nothing
+        Ek = if ng <= 0
+            nothing
+        elseif cfg.radiation.closure === :m1 && θ != 1.0
+            [_blend_pos_θ(st_new.E[g, k], st_old.E[g, k], θ) for g in 1:ng]
+        else
+            mixv(st_new.E[:, k], st_old.E[:, k])
+        end
         nc(a, b) = a === nothing ? nothing : θ * a[k] + (1.0 - θ) * b[k]
         _, _, csk = eval_eos(dk, Tk, cfg; Y_nuc = Yk, x_chem = xk, E_g = Ek, dr = rp - rk,
                              N_col_H = nc(NcHn, NcHo), N_col_He1 = nc(NcHe1n, NcHe1o), N_col_He2 = nc(NcHe2n, NcHe2o))
@@ -254,7 +260,8 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
             F1 = θ * st_new.F[g, 1]      + (1.0 - θ) * st_old.F[g, 1]
             Fb = θ * st_new.F[g, nz + 1] + (1.0 - θ) * st_old.F[g, nz + 1]
             P_rad += Ab * Fb - A1 * F1
-            Erb += θ * st_new.E[g, nz] + (1.0 - θ) * st_old.E[g, nz]
+            Erb += cfg.radiation.closure === :m1 ? _blend_pos_θ(st_new.E[g, nz], st_old.E[g, nz], θ) :
+                                                   (θ * st_new.E[g, nz] + (1.0 - θ) * st_old.E[g, nz])
         end
         # Sum the upwind E_adv_f[nb] in ResidualAssembly across groups.
         # The Planck fractions partition a*T^4. Use the outer zone on reversal.
@@ -334,7 +341,8 @@ function _stage_flux_and_sources(st_old::SimState, st_new::SimState, cfg::TitanC
                 Ptθ[k] = θ * Ptn + (1.0 - θ) * Pto
             end
             for g in 1:ng
-                Erθ[k] += θ * st_new.E[g, k] + (1.0 - θ) * st_old.E[g, k]
+                Erθ[k] += cfg.radiation.closure === :m1 ? _blend_pos_θ(st_new.E[g, k], st_old.E[g, k], θ) :
+                                                          (θ * st_new.E[g, k] + (1.0 - θ) * st_old.E[g, k])
             end
         end
         for j in 2:(nz + 1)

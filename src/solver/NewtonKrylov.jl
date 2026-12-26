@@ -133,6 +133,7 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
                 u_grid_prescribed = nothing,
                 eos_nuc_pre = nothing,
                 lresp_mode::Int = 2,
+                freeze_nonlocal::Bool = false,
                 nk::Union{Nothing,NKWorkspace} = nothing)
     n = length(v)
     D = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
@@ -141,7 +142,7 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
         δd[i] = D(0.0, ForwardDiff.Partials((v[i],)))
     end
     Rd = (nk !== nothing && length(nk.Rd_jv) == n) ? (nk.Rd_jv::Vector{D}) : Vector{D}(undef, n)
-    residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, lresp_mode)
+    residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, lresp_mode, freeze_nonlocal)
     @inbounds for i in 1:n
         Jv[i] = partials(Rd[i], 1)
     end
@@ -1383,7 +1384,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
             _restrict_grid_step!(gdir, st, old, cfg, bc, L)
             Jg = nk.Jg; fill!(Jg, 0.0)
-            jv_ad!(Jg, gdir, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, nk)
+            use_m1_c = cfg.radiation.closure === :m1
+            c_lresp  = (use_m1_c && cfg.solver.precond_first_order_lresp) ? 1 : 2
+            jv_ad!(Jg, gdir, st, old, sc_it, cfg, bc, L, dt, θ;
+                   u_grid_prescribed, eos_nuc_pre, lresp_mode = c_lresp, freeze_nonlocal = use_m1_c, nk)
             slope = 0.0
             curv = 0.0
             @inbounds for i in 1:n
