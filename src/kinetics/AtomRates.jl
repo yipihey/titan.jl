@@ -414,12 +414,14 @@ end
 
 function _tb_lines!(blk::_TBlock{V}, cr::CRAtom, T1::V) where {V}
     (blk.lines_done || cr.ng <= 0) && return blk
-    inv_kT1 = one(V) / (K_BOLTZ * T1)
+    # Match direct division in the compensated line-power reference. A rounded
+    # reciprocal can dominate the small net power near detailed balance.
+    kT1 = K_BOLTZ * T1
     oV = one(V)
     @inbounds for (kl, ln) in enumerate(cr.lines)
         g     = ln.g_line
-        x     = ln.ΔE * inv_kT1
-        dx    = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT1
+        x     = ln.ΔE / kT1
+        dx    = (ln.ΔE - cr.lo_ev[g] * EV_ERG) / kT1
         om    = pval(x) > 35.0 ? oV : -expm1(-x)
         boltz = _exp_neg_safe(dx)
         blk.line_boltz[kl] = boltz
@@ -428,7 +430,7 @@ function _tb_lines!(blk::_TBlock{V}, cr::CRAtom, T1::V) where {V}
     end
     @inbounds for (kt, tp) in enumerate(cr.twoph)
         g   = tp.g_mid
-        dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT1
+        dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) / kT1
         blk.twoph_boltz[kt] = _exp_neg_safe(dx2)
     end
     blk.lines_done = true
