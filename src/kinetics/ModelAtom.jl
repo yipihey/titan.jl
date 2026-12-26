@@ -34,7 +34,7 @@ using ForwardDiff
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, E_CHARGE, M_E, M_H, M_P, M_HE, A_BOHR, A_RAD,
                    CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV, TITAN_MAX_SLOTS, titan_slot
 using ..FermiDirac: pval
-using ..DualIFT: _allfinite, _anynz, _hasder, _ift_factor, _ift_solve, _IFTBaseWS, IFTWorkspace, ift_solve!
+using ..DualIFT: _allfinite, _anynz, _hasder, _lu_small!, _ldiv_small!, _ift_factor, _ift_solve, _IFTBaseWS, IFTWorkspace, ift_solve!
 using ..MultigroupRad: planck_frac_scaled
 using ..FreeEnergyEOS: HI_DATA, HEI_DATA, HEII_DATA, potekhin_ln_w_ratio, lnZ_atom, _lnZ_ideal
 using ..AtomicData: KRAMERS_C, gaunt_bf, sigma_hyd_bf, sigma_he1_bf

@@ -617,6 +617,8 @@ end
         eθ[k] = θ * en[k] + (1.0 - θ) * old.e_int[k]
         if θ == 1.0
             csθ[k] = cs_n
+            rws.p_eos_θ[k] = pn[k]
+            rws.u_eos_θ[k] = en[k]
             if reuse_cr
                 if cr_k isa CRTripletSummary{T} && T !== Float64
                     zb = rws.cr_bufs[k]
@@ -628,12 +630,16 @@ end
             end
         elseif merge_f64
             csθ[k] = cs_m
+            rws.p_eos_θ[k] = p_m
+            rws.u_eos_θ[k] = u_m
             reuse_cr && (rws.cr_trips[k] = cr_m)
         elseif ent_θ !== nothing
             csθ[k] = cs_c
+            rws.p_eos_θ[k] = convert(T, ent_θ.y[1])
+            rws.u_eos_θ[k] = convert(T, ent_θ.y[2])
             reuse_cr && (rws.cr_trips[k] = cr_c)
         else
-            _, _, csθ[k], cr_θ = _eval_eos_cr_compressed(
+            rws.p_eos_θ[k], rws.u_eos_θ[k], csθ[k], cr_θ = _eval_eos_cr_compressed(
                 dθ[k], Tθ[k], cfg, Yθk, xθk, lte_tab,
                 Eθk, rθ[k + 1] - rθ[k],
                 N_col_H_θ_vec[k], N_col_He1_θ_vec[k], N_col_He2_θ_vec[k],

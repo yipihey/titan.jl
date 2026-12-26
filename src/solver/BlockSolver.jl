@@ -80,35 +80,42 @@ function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}}; sweeps::Int = 15, 
     for sw in 1:sweeps
         fill!(rm, 0.0)
         fill!(cm, 0.0)
-        @inbounds for kb in 1:nb, o in -2:2
-            cb = kb + o
-            (1 <= cb <= nb) || continue
-            M = E[o + 3]
-            for j in 1:neqn
-                c = (cb - 1) * neqn + j
-                dcj = dc[c]
-                cmx = cm[c]
-                for i in 1:neqn
-                    r = (kb - 1) * neqn + i
-                    a = M[i, j, kb]
-                    isfinite(a) || continue
-                    a = _scale_rc(abs(a), dr[r], dcj)
-                    a > rm[r] && (rm[r] = a)
-                    a > cmx && (cmx = a)
+        @inbounds for b_idx in 1:5
+            o = b_idx - 3
+            M = E[b_idx]
+            kb_lo = max(1, 1 - o)
+            kb_hi = min(nb, nb - o)
+            for kb in kb_lo:kb_hi
+                cb = kb + o
+                r0 = (kb - 1) * neqn
+                c0 = (cb - 1) * neqn
+                for j in 1:neqn
+                    c   = c0 + j
+                    dcj = dc[c]
+                    cmx = cm[c]
+                    @simd for i in 1:neqn
+                        r = r0 + i
+                        v = M[i, j, kb]
+                        a = ifelse(isfinite(v), _scale_rc(abs(v), dr[r], dcj), 0.0)
+                        rm[r] = ifelse(a > rm[r], a, rm[r])
+                        cmx   = ifelse(a > cmx, a, cmx)
+                    end
+                    cm[c] = cmx
                 end
-                cm[c] = cmx
             end
         end
         done = true
         @inbounds for r in 1:n
-            (rm[r] > 0.0 && abs(rm[r] - 1.0) > tol) && (done = false)
-            (cm[r] > 0.0 && abs(cm[r] - 1.0) > tol) && (done = false)
+            if (rm[r] > 0.0 && abs(rm[r] - 1.0) > tol) || (cm[r] > 0.0 && abs(cm[r] - 1.0) > tol)
+                done = false
+                break
+            end
         end
         done && break
         used = sw
-        @inbounds for r in 1:n
-            rm[r] > 0.0 && (dr[r] = clamp(dr[r] / sqrt(rm[r]), 1.0e-290, 1.0e290))
-            cm[r] > 0.0 && (dc[r] = clamp(dc[r] / sqrt(cm[r]), 1.0e-290, 1.0e290))
+        @inbounds @simd for r in 1:n
+            dr[r] = ifelse(rm[r] > 0.0, clamp(dr[r] / sqrt(rm[r]), 1.0e-290, 1.0e290), dr[r])
+            dc[r] = ifelse(cm[r] > 0.0, clamp(dc[r] / sqrt(cm[r]), 1.0e-290, 1.0e290), dc[r])
         end
     end
     return used

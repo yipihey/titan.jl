@@ -514,18 +514,18 @@ end
 @inline _nan_of(::Type{ForwardDiff.Dual{Tag,V,C}}) where {Tag,V,C} =
     ForwardDiff.Dual{Tag}(_nan_of(V), ForwardDiff.Partials{C,V}(ntuple(_ -> _nan_of(V), Val(C))))
 
-@inline function _solve_mmat_ift_f64!(U::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64})
+@inline function _solve_mmat_ift_f64!(U::Matrix{Float64}, A::Matrix{Float64}, B::Matrix{Float64},
+                                      piv::Vector{LinearAlgebra.BlasInt} = Vector{LinearAlgebra.BlasInt}(undef, size(A, 1)))
     if !all(isfinite, A)
         fill!(U, NaN)
         return U
     end
-    F = lu!(A; check = false)
-    if !issuccess(F)
+    if !_lu_small!(A, piv)
         fill!(U, NaN)
         return U
     end
     copyto!(U, B)
-    ldiv!(F, U)
+    _ldiv_small!(A, piv, U)
     return U
 end
 
@@ -537,19 +537,21 @@ function _solve_mmat_ift(A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
     m = size(A, 1)
     U = Matrix{ForwardDiff.Dual{Tag,Float64,C}}(undef, m, 2)
     return _solve_mmat_ift!(U, Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2),
-                            Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2 * C), A, B)
+                            Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2 * C), A, B,
+                            Vector{LinearAlgebra.BlasInt}(undef, m))
 end
 
 @inline _sub_scaled(s::NTuple{C,Float64}, p::NTuple{C,Float64}, u::Float64) where {C} =
     ntuple(c -> @inbounds(s[c] - p[c] * u), Val(C))
 
-# Dual IFT solve with caller-provided scratch (U: m×2; Av, Bv, Uv: m×m, m×2, m×2; Rhs: m×2C).  All C right-hand sides
-# are formed with the per-element operation order of the former per-lane loop (s = ∂B; s -= ∂A[i,j] U[j,k], j ascending)
-# and solved lane by lane (one getrs per lane: a single batched solve changes the last bits).
+# Dual IFT solve with caller-provided scratch (U: m×2; Av, Bv, Uv: m×m, m×2, m×2; Rhs: m×2C; piv: m).
+# Lock-free pure-Julia `_lu_small!` / `_ldiv_small!` avoids OpenBLAS FFI and `blas_memory_alloc` mutex locks
+# while preserving bit-exact equivalence between `Float64` and per-lane `Dual` evaluations.
 function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                           Av::Matrix{Float64}, Bv::Matrix{Float64}, Uv::Matrix{Float64}, Rhs::Matrix{Float64},
                           A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
-                          B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C}
+                          B::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
+                          piv::Vector{LinearAlgebra.BlasInt} = Vector{LinearAlgebra.BlasInt}(undef, size(A, 1))) where {Tag,C}
     m = size(A, 1)
     @inbounds for j in 1:m, i in 1:m
         Av[i, j] = ForwardDiff.value(A[i, j])
@@ -557,17 +559,12 @@ function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
     @inbounds for k in 1:2, i in 1:m
         Bv[i, k] = ForwardDiff.value(B[i, k])
     end
-    if !all(isfinite, Av)
-        fill!(U, _nan_of(ForwardDiff.Dual{Tag,Float64,C}))
-        return U
-    end
-    F = lu!(Av; check = false)
-    if !issuccess(F)
+    if !all(isfinite, Av) || !_lu_small!(Av, piv)
         fill!(U, _nan_of(ForwardDiff.Dual{Tag,Float64,C}))
         return U
     end
     copyto!(Uv, Bv)
-    ldiv!(F, Uv)
+    _ldiv_small!(Av, piv, Uv)
     @inbounds for k in 1:2, i in 1:m
         sacc = ForwardDiff.partials(B[i, k]).values
         for j in 1:m
@@ -591,7 +588,7 @@ function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
             end
         end
         if nz_col
-            ldiv!(F, view(Rhs, :, c1:c2))
+            _ldiv_small!(Av, piv, view(Rhs, :, c1:c2))
         else
             for i in 1:m
                 Rhs[i, c1] = 0.0
@@ -767,6 +764,7 @@ mutable struct _AtomWS{S,IWS}
     bx::Dict{DataType,Any}
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
     Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # 1st-order IFT solve scratch
+    piv::Vector{LinearAlgebra.BlasInt}
     ift_ws::IWS                     # arbitrary-depth nested IFTWorkspace (concretely typed, zero dynamic dispatch)
     n_lev_a::Vector{S}; n_lev_b::Vector{S}
     empty_g::Vector{S}; r_sc::Vector{S}; inv_norm::Vector{S}
@@ -788,7 +786,7 @@ mutable struct _AtomWS{S,IWS}
                    (_TBlock{_Jet2}(), _TBlock{_Jet2}(), _TBlock{_Jet2}()),
                    Dict{DataType,Any}(),
                    S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
-                   Matrix{Float64}(undef, m, 2 * C), nested_ws,
+                   Matrix{Float64}(undef, m, 2 * C), Vector{LinearAlgebra.BlasInt}(undef, m), nested_ws,
                    Vector{S}(undef, N), Vector{S}(undef, N),
                    Vector{S}(undef, 0), Vector{S}(undef, ng), Vector{S}(undef, ng),
                    Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, ng), Vector{S}(undef, 49),
@@ -797,7 +795,7 @@ mutable struct _AtomWS{S,IWS}
 end
 
 @inline _solve_mmat_ift_ws(ws::_AtomWS{Float64,Nothing}, A::Matrix{Float64}, B::Matrix{Float64}) =
-    _solve_mmat_ift_f64!(ws.U_out, A, B)
+    _solve_mmat_ift_f64!(ws.U_out, A, B, ws.piv)
 
 @inline function _solve_mmat_ift_ws(ws::_AtomWS{S,IWS}, A::Matrix{S},
                                     B::Matrix{S}) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C},IWS}
@@ -811,7 +809,7 @@ end
 
 @inline _solve_mmat_ift_ws(ws::_AtomWS{ForwardDiff.Dual{Tag,Float64,C},Nothing}, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                            B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
-    _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B)
+    _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B, ws.piv)
 
 @inline _scr(ws::_AtomWS, ::Float64) = ws.s64
 @inline _scr(ws::_AtomWS, ::_Jet1) = ws.sd1
