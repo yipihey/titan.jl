@@ -172,16 +172,21 @@ end
            G_NEWTON*dm/(2ro)
 end
 
+@inline function gravity_face_work(r, m, u, dm, flux, h, j::Int)
+    M = (dm[j-1]+dm[j])/2
+    enclosed = h === nothing ? m[j] : m[j]+halo_mass(h,r[j])
+    g = grav_accel(r[j],enclosed,0.0,0.0,0.0,:newtonian,true)
+    gap = flux[j]*potential_jump(r,m,j,M,h) - M*u[j]*g
+    left = gap * (dm[j-1]/(dm[j-1]+dm[j]))
+    return gap, left
+end
+
 # Add the signed mismatch to the implicit internal energy residual.
 # Momentum still sees the original force, including at u = 0. A single
 # correction per interior face gives equal specific power to its two cells.
 function add_gravity_work!(R,L,r,m,u,dm,flux,h)
     @inbounds for j in 2:length(dm)
-        M = (dm[j-1]+dm[j])/2
-        enclosed = h === nothing ? m[j] : m[j]+halo_mass(h,r[j])
-        g = grav_accel(r[j],enclosed,0.0,0.0,0.0,:newtonian,true)
-        gap = flux[j]*potential_jump(r,m,j,M,h) - M*u[j]*g
-        left = gap * (dm[j-1]/(dm[j-1]+dm[j]))
+        gap, left = gravity_face_work(r, m, u, dm, flux, h, j)
         R[(j-2)*L.neqn+L.it] += left
         R[(j-1)*L.neqn+L.it] += gap-left
     end

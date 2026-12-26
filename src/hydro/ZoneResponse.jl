@@ -55,7 +55,9 @@ end
     return xHp, xH2, xHep, xHepp, xDp, xHD
 end
 
-struct _LRespLocal{PT,YF,CRT}
+const _AnyCRTripF64 = Union{Nothing,CRTripletSummary{Float64},CRTripletResult{Float64}}
+
+struct _LRespLocal{PT}
     cfg::TitanConfig
     X::Float64
     Y::Float64
@@ -68,8 +70,9 @@ struct _LRespLocal{PT,YF,CRT}
     flip_mask::Int
     edges::Vector{Float64}
     pt::PT
-    Y_nuc::YF                               # frozen abundances (Nothing or Vector{Float64})
-    cr::Base.RefValue{Union{Nothing,CRT}}   # Float64 CR-atom summary/triplet of the last evaluation (see `lresp_aux`)
+    has_ynuc::Bool
+    Y_nuc::Vector{Float64}                  # frozen abundances (`_EMPTY_F64_VEC` when `!has_ynuc`)
+    cr::Base.RefValue{_AnyCRTripF64}        # Float64 CR-atom summary/triplet of the last evaluation (see `lresp_aux`)
 end
 
 struct _LRespLocalDynY{PT}
@@ -217,7 +220,8 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     N_col_Hz   = N_out_Hz   + sp_z.nH   * dr_z
     N_col_He1z = N_out_He1z + sp_z.nHe  * dr_z
     N_col_He2z = N_out_He2z + sp_z.nHep * dr_z
-    mcomp = _coupled_metal_comp(ρz, fl.cfg, fl.Y_nuc)
+    y_arg = fl.has_ynuc ? fl.Y_nuc : nothing
+    mcomp = _coupled_metal_comp(ρz, fl.cfg, y_arg)
     hi_z = mcomp !== nothing ?
         metal_ions_fixed_hhe(ρz, Tz, sp_z.nH2, sp_z.nH, sp_z.nHp, sp_z.nHe, sp_z.nHep, sp_z.nHepp, sp_z.ne, mcomp;
                              par = eos_parameters(fl.cfg.microphysics), mode = fl.cfg.microphysics.metal_eos_mode) :
@@ -228,7 +232,7 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
     pt_rhs = fl.lrad ? fl.pt : nothing
     out = Vector{S}(undef, fl.inc_D ? 8 : 6)
     if S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual
-        p_z, u_z, _, crt = _eval_eos_cr_thermo(ρz, Tz, fl.cfg; Y_nuc = fl.Y_nuc, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
+        p_z, u_z, _, crt = _eval_eos_cr_thermo(ρz, Tz, fl.cfg; Y_nuc = y_arg, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
                                                N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
                                                straight_through = true)
         rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
@@ -250,7 +254,7 @@ function (fl::_LRespLocal)(z::AbstractVector{S}) where {S}
         end
         return out
     end
-    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; Y_nuc = fl.Y_nuc, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
+    p_z, u_z, _, cr_out = _eval_eos_cr(ρz, Tz, fl.cfg; Y_nuc = y_arg, x_chem = x_vec, E_g = Ez_cr, dr = dr_z,
                                        N_col_H = N_col_Hz, N_col_He1 = N_col_He1z, N_col_He2 = N_col_He2z,
                                        straight_through = true)
     rhs = primordial_rhs(ρz, Tz, xHp, xH2, xHep, xHepp, Ez_cr, b_z, pt_rhs;
@@ -401,13 +405,10 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
         ek
     end
     X, Y, d_over_h, _ = _chem_comp_from_nuc(Float64, Float64(pval(rho)), cfg, Yfro)
-    # Keep both Ref types concrete so each zone avoids runtime type construction.
-    cr = if ng <= CR_SUMMARY_MAXG
-        Ref{Union{Nothing,CRTripletSummary{Float64}}}(nothing)
-    else
-        Ref{Union{Nothing,CRTripletResult{Float64}}}(nothing)
-    end
-    f_local = _LRespLocal(cfg, X, Y, d_over_h, inc_D, lrad, ng_eff, ns, n_in, fm, edges, pt, Yfro, cr)
+    has_yfro = Yfro !== nothing
+    yfro_vec = has_yfro ? (Yfro::Vector{Float64}) : _EMPTY_F64_VEC
+    f_local = _LRespLocal(cfg, X, Y, d_over_h, inc_D, lrad, ng_eff, ns, n_in, fm, edges, pt,
+                          has_yfro, yfro_vec, Ref{_AnyCRTripF64}(nothing))
     return f_local, ins, ex_key
 end
 
@@ -1730,7 +1731,7 @@ end
     return nothing
 end
 
-struct _ResidWS{T,CR}
+struct _ResidWS{T}
     rn::Vector{T}; mn::Vector{T}; un::Vector{T}; wn::Vector{T}
     dn::Vector{T}; Tn::Vector{T}
     En::Matrix{T}; Fn::Matrix{T}; xn::Matrix{T}; Yn::Matrix{T}
@@ -1743,7 +1744,8 @@ struct _ResidWS{T,CR}
     Eθ::Matrix{T}; xθ::Matrix{T}; Yθ::Matrix{T}
     pn::Vector{T}; en::Vector{T}; pθ::Vector{T}; eθ::Vector{T}
     csθ::Vector{T}; Ptθ::Vector{T}
-    cr_trips::Vector{CR}
+    cr_trips::Vector{Union{Nothing,CRTripletSummary{T},CRTripletSummary{Float64}}}
+    cr_trips_full::Vector{Union{Nothing,CRTripletResult{T},CRTripletResult{Float64}}}
     cr_bufs::Vector{Vector{T}}
     N_col_H_n::Vector{T}; N_col_He1_n::Vector{T}; N_col_He2_n::Vector{T}
     N_col_H_θ::Vector{T}; N_col_He1_θ::Vector{T}; N_col_He2_θ::Vector{T}
@@ -1764,13 +1766,17 @@ struct _ResidWS{T,CR}
     has_g_tdc::Vector{Bool}
     row_z::Vector{T}; row_f1::Vector{T}; row_f2::Vector{T}
     p_eos_θ::Vector{T}; u_eos_θ::Vector{T}
+    w_uv_f::Vector{T}; h_cone_c_f::Vector{T}; tau_cin_buf::Vector{T}; tau_cin_f_buf::Vector{Float64}
+    grav_gap::Vector{T}; grav_left::Vector{T}
+    E_adv_m::Matrix{T}; work_m::Matrix{T}; tau0_m1_m::Matrix{T}; rsrc2_m1_m::Matrix{T}
+    xf_m::Matrix{T}; Yf_bal::Matrix{T}
 end
 
 function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
     nb = nz + 1
-    CR = ng <= CR_SUMMARY_MAXG ? Union{CRTripletSummary{T},CRTripletSummary{Float64},Nothing} :
-                                 Union{CRTripletResult{T},CRTripletResult{Float64},Nothing}
-    return _ResidWS{T,CR}(
+    CRSum  = Union{Nothing,CRTripletSummary{T},CRTripletSummary{Float64}}
+    CRFull = Union{Nothing,CRTripletResult{T},CRTripletResult{Float64}}
+    return _ResidWS{T}(
         Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
         Matrix{T}(undef, ng, nz), Matrix{T}(undef, ng, nb), Matrix{T}(undef, ns, nz), Matrix{T}(undef, ny_eff, nz),
@@ -1782,7 +1788,8 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Matrix{T}(undef, ng, nz), Matrix{T}(undef, ns, nz), Matrix{T}(undef, ny_eff, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
-        Vector{CR}(undef, nz),
+        fill!(Vector{CRSum}(undef, nz), nothing),
+        fill!(Vector{CRFull}(undef, ng > CR_SUMMARY_MAXG ? nz : 0), nothing),
         [Vector{T}(undef, CR_TRIPLET_SUM_LEN) for _ in 1:nz],
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
@@ -1803,6 +1810,10 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Vector{Bool}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
+        Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{Float64}(undef, nb),
+        Vector{T}(undef, nb), Vector{T}(undef, nb),
+        Matrix{T}(undef, ng, nb), Matrix{T}(undef, ng, nb), Matrix{T}(undef, ng, nb), Matrix{T}(undef, ng, nb),
+        Matrix{T}(undef, ns, nb), Matrix{T}(undef, ny_eff, nb),
     )
 end
 
@@ -1818,9 +1829,7 @@ function _resid_ws(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         ws = _ResidWS(T, nz, ng, ns, ny_eff)
         d[key] = ws
     end
-    CR = ng <= CR_SUMMARY_MAXG ? Union{CRTripletSummary{T},CRTripletSummary{Float64},Nothing} :
-                                 Union{CRTripletResult{T},CRTripletResult{Float64},Nothing}
-    return ws::_ResidWS{T,CR}
+    return ws::_ResidWS{T}
 end
 
 # Same composition convention at the transfer call and at Newton iterates.

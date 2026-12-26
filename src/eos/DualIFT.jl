@@ -64,11 +64,8 @@ using ForwardDiff
     return true
 end
 
-@inline function _ldiv_small!(A::Matrix{Float64}, piv::Vector{LinearAlgebra.BlasInt}, X::AbstractMatrix{Float64})
-    m, nrhs = size(X)
-    Base.require_one_based_indexing(X)
-    size(A) == (m,m) && length(piv) == m || throw(DimensionMismatch("incompatible small LU solve"))
-    @inbounds for c in 1:nrhs
+@inline function _ldiv_small_column!(A,piv,X,c,m)
+    @inbounds begin
         for j in 1:m
             ip = Int(piv[j])
             if ip != j
@@ -90,6 +87,30 @@ end
                 X[i, c] -= A[i, j] * xj
             end
         end
+    end
+    return nothing
+end
+
+@inline function _ldiv_small!(A::Matrix{Float64}, piv::Vector{LinearAlgebra.BlasInt}, X::AbstractMatrix{Float64})
+    m, nrhs = size(X)
+    Base.require_one_based_indexing(X)
+    size(A) == (m,m) && length(piv) == m || throw(DimensionMismatch("incompatible small LU solve"))
+    @inbounds for c in 1:nrhs
+        _ldiv_small_column!(A,piv,X,c,m)
+    end
+    return X
+end
+
+@inline function _ldiv_small_cols!(A::Matrix{Float64}, piv::Vector{LinearAlgebra.BlasInt},
+                                   X::Matrix{Float64}, mask::UInt64)
+    m = size(A, 1)
+    size(A,2) == m && length(piv) == m && size(X,1) == m &&
+        (64 - leading_zeros(mask)) <= size(X,2) || throw(DimensionMismatch("invalid masked small LU solve"))
+    rem = mask
+    @inbounds while rem != UInt64(0)
+        c = trailing_zeros(rem) + 1
+        rem &= rem - UInt64(1)
+        _ldiv_small_column!(A,piv,X,c,m)
     end
     return X
 end

@@ -30,7 +30,7 @@ using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..State: density_tail, density_length
 using ..MeshMotion: is_spherical, face_area, zone_volume, vanleer_face, graded_face, upwind_face
-using ..Gravity: add_gravity_work!, binding_quadratic, grav_accel, ExternalHalo, halo_mass
+using ..Gravity: add_gravity_work!, gravity_face_work, binding_quadratic, grav_accel, ExternalHalo, halo_mass
 using ..BezierVEF: bezier_eddfac!
 import ..TimeRays
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interface_chi, smooth_ramp, flux_tie_weight,

@@ -9,6 +9,11 @@ using Titan, Test, LinearAlgebra, ForwardDiff
     @test D._lu_small!(F, piv)
     X = view(hcat(B, B), :, 1:2)
     @test D._ldiv_small!(F, piv, X) ≈ A \ B
+    rhs = hcat(B, B)
+    D._ldiv_small_cols!(F, piv, rhs, UInt64(0b1001))
+    @test rhs[:,[1,4]] ≈ A \ B
+    @test rhs[:,2:3] == B[:,[2,1]]
+    @test_throws DimensionMismatch D._ldiv_small_cols!(F, piv, rhs, UInt64(0b10000))
     @test !D._lu_small!(zeros(3,3), piv)
     @test_throws DimensionMismatch D._lu_small!(zeros(3,2), piv)
     @test_throws DimensionMismatch D._ldiv_small!(F, piv, zeros(2,1))

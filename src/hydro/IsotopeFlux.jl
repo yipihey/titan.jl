@@ -1,16 +1,5 @@
-"""
-Reconstruct the nuclear species together on interior faces j = 2:n.
-Each scalar uses a bounded interpolation between adjacent cell means.
-Scale only the larger of the two total mass changes (gains and losses)
-so the face preserves the donor's sum of AᵢYᵢ, including any prior drift.
-For equal spacing the scalar interpolation is the harmonic van Leer
-formula. For linear data the weight is the fractional distance to the
-face. Do not renormalize cells or create mass at depleted interfaces.
-"""
-function balanced_faces!(face,Y,r,rc,u,n)
-    size(Y)==size(face)==(length(NUC_AA),n) && length(rc)==n &&
-        length(r)==length(u)==n+1 || throw(DimensionMismatch("Nuclear transport stencil"))
-    @inbounds for j in 2:n
+function _balanced_faces_range!(face, Y, r, rc, u, n::Int, j1::Int, j2::Int)
+    @inbounds for j in j1:j2
         k = value(u[j])>=0 ? j-1 : j
         gain = loss = zero(eltype(face))
         for i in eachindex(NUC_AA)
@@ -44,7 +33,37 @@ function balanced_faces!(face,Y,r,rc,u,n)
             end
         end
     end
-    face
+    return face
+end
+
+function _balanced_faces_pfor!(face, Y, r, rc, u, n::Int, nw::Int)
+    nf = n - 1
+    titan_pfor(nw) do w
+        j1 = 1 + ((w - 1) * nf) ÷ nw + 1
+        j2 = 1 + (w * nf) ÷ nw
+        j1 <= j2 && _balanced_faces_range!(face, Y, r, rc, u, n, j1, j2)
+    end
+    return face
+end
+
+"""
+Reconstruct the nuclear species together on interior faces j = 2:n.
+Each scalar uses a bounded interpolation between adjacent cell means.
+Scale only the larger of the two total mass changes (gains and losses)
+so the face preserves the donor's sum of AᵢYᵢ, including any prior drift.
+For equal spacing the scalar interpolation is the harmonic van Leer
+formula. For linear data the weight is the fractional distance to the
+face. Do not renormalize cells or create mass at depleted interfaces.
+"""
+function balanced_faces!(face,Y,r,rc,u,n)
+    size(Y)==size(face)==(length(NUC_AA),n) && length(rc)==n &&
+        length(r)==length(u)==n+1 || throw(DimensionMismatch("Nuclear transport stencil"))
+    n < 2 && return face
+    T = eltype(face)
+    nw = (Threads.nthreads() > 1 && (T <: ForwardDiff.Dual ? n >= 64 : n >= 128)) ?
+         min(Threads.nthreads(), cld(n - 1, 16)) : 1
+    return nw > 1 ? _balanced_faces_pfor!(face, Y, r, rc, u, n, nw) :
+                    _balanced_faces_range!(face, Y, r, rc, u, n, 2, n)
 end
 
 # Use the same transport operator for the full residual and for the

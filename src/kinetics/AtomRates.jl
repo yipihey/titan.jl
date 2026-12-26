@@ -249,6 +249,8 @@ function clear_tcache!()
             Base.@lock cr.ttab_lck (cr.ttab[] = nothing)
         end
     end
+    fill!(_SLOT_TBLK_J1, nothing)
+    pop!(task_local_storage(), :titan_tblk_j1_tab, nothing)
     for d in _SLOT_ATOM_WS
         for ws in values(d)
             for b in ws.b64; b.last_uid = 0; end
@@ -357,17 +359,22 @@ function _eval_ttab_pan_tail!(blk::_TBlock{V}, tab::_TRateTable, cr::CRAtom, T1:
     return blk
 end
 
-function _t_block(ws::_AtomWS, cr::CRAtom, T1::V) where {V}
-    zslot = clamp(cr.Z + 1, 1, 3)
-    blk   = _ws_tblk(ws, zslot, T1)
-    if blk.last_uid == cr.uid && blk.last_t1 === T1
-        return blk
-    end
+function _init_tblock!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V, tbits::UInt64) where {V}
     _ensure_tblock!(blk, cr)
-    blk.last_uid  = cr.uid
-    blk.last_t1   = T1
-    blk.coll_done = false
-    blk.ion_done  = false
+    blk.last_uid   = cr.uid
+    blk.last_tbits = tbits
+    blk.last_t1    = T1
+    blk.lam_e3     = _lam_e3(T1)
+    blk.coll_done  = false
+    blk.ion_done   = false
+    blk.lines_done = false
+    if !isempty(cr.rec_tail) && cr.ng > 0
+        χref = first(cr.rec_tail).χ
+        inv_kT1 = one(V) / (K_BOLTZ * T1)
+        @inbounds for (kt, idx) in enumerate(cr.top_indices)
+            blk.tail_inv[kt] = _exp_neg_safe((cr.χ[idx] - χref) * inv_kT1)
+        end
+    end
     Tv = Float64(pval(T1))
     if isfinite(Tv) && _TTAB_TMIN <= Tv < _TTAB_TMAX
         blk.use_tab = true
@@ -376,6 +383,55 @@ function _t_block(ws::_AtomWS, cr::CRAtom, T1::V) where {V}
         blk.use_tab = false
         _tb_pan_tail!(blk, ws, cr, T1)
     end
+    return blk
+end
+
+function _t_block(ws::_AtomWS, cr::CRAtom, T1::V) where {V}
+    zslot = clamp(cr.Z + 1, 1, 3)
+    blk   = _ws_tblk(ws, zslot, T1)
+    if blk.last_uid == cr.uid && blk.last_t1 === T1
+        return blk
+    end
+    return _init_tblock!(blk, ws, cr, T1, reinterpret(UInt64, Float64(pval(T1))))
+end
+
+@inline function _t_block_j1(ws::_AtomWS, cr::CRAtom, tval::Float64)::_TBlock{_Jet1}
+    tbits = reinterpret(UInt64, tval)
+    h     = ((UInt64(cr.uid) * 0x9e3779b97f4a7c15) ⊻ (tbits * 0xbf58476d1ce4e5b9) ⊻ (tbits >> 32))
+    bidx  = Int(h & _TBLK_J1_MASK) + 1
+    tab   = _get_tblk_j1_table()
+    blk   = @inbounds tab[bidx]
+    if blk !== nothing && blk.last_uid == cr.uid && blk.last_tbits == tbits
+        return blk
+    end
+    if blk === nothing
+        blk = _TBlock{_Jet1}()
+        @inbounds tab[bidx] = blk
+    end
+    T1 = _Jet1(tval, ForwardDiff.Partials{1,Float64}((1.0,)))
+    return _init_tblock!(blk, ws, cr, T1, tbits)
+end
+
+function _tb_lines!(blk::_TBlock{V}, cr::CRAtom, T1::V) where {V}
+    (blk.lines_done || cr.ng <= 0) && return blk
+    inv_kT1 = one(V) / (K_BOLTZ * T1)
+    oV = one(V)
+    @inbounds for (kl, ln) in enumerate(cr.lines)
+        g     = ln.g_line
+        x     = ln.ΔE * inv_kT1
+        dx    = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT1
+        om    = pval(x) > 35.0 ? oV : -expm1(-x)
+        boltz = _exp_neg_safe(dx)
+        blk.line_boltz[kl] = boltz
+        blk.line_om[kl]    = om
+        blk.line_eom[kl]   = boltz / om
+    end
+    @inbounds for (kt, tp) in enumerate(cr.twoph)
+        g   = tp.g_mid
+        dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT1
+        blk.twoph_boltz[kt] = _exp_neg_safe(dx2)
+    end
+    blk.lines_done = true
     return blk
 end
 
@@ -590,6 +646,47 @@ function _tb_pan_tail!(blk::_TBlock{V}, ws::_AtomWS, cr::CRAtom, T1::V) where {V
     return blk
 end
 
+@inline function _fill_potekhin_dv!(ws::_AtomWS{S}, cr::CRAtom, ncs::S, α3::Float64) where {S}
+    udv = cr.unique_dv_ub
+    ndv = length(udv)
+    wdv = ws.w_dv
+    length(wdv) < ndv && resize!(wdv, ndv)
+    @inbounds wdv[1] = one(S)
+    ncs_α3 = ncs * α3
+    if S <: ForwardDiff.Dual && !(ForwardDiff.valtype(S) <: ForwardDiff.Dual) && _is_poszero_partials(ncs)
+        c_f = Float64(pval(ncs)) * α3
+        @inbounds for k in 2:ndv
+            arg_f = c_f * udv[k]
+            wdv[k] = convert(S, arg_f > 700.0 ? 0.0 : exp(-arg_f))
+        end
+    else
+        @inbounds for k in 2:ndv
+            wdv[k] = _exp_neg_safe(ncs_α3 * udv[k])
+        end
+    end
+    return wdv
+end
+
+@inline function _fill_potekhin_vub!(ws::_AtomWS{S}, cr::CRAtom, ncs::S, α3::Float64) where {S}
+    uv  = cr.unique_v_ub
+    nv  = length(uv)
+    wv  = ws.w_vub
+    length(wv) < nv && resize!(wv, nv)
+    ncs_α3 = ncs * α3
+    if S <: ForwardDiff.Dual && !(ForwardDiff.valtype(S) <: ForwardDiff.Dual) && _is_poszero_partials(ncs)
+        c_f = Float64(pval(ncs)) * α3
+        @inbounds for k in 1:nv
+            arg_f = c_f * uv[k]
+            wv[k] = convert(S, arg_f > 700.0 ? 0.0 : exp(-arg_f))
+        end
+    else
+        @inbounds for k in 1:nv
+            wv[k] = _exp_neg_safe(ncs_α3 * uv[k])
+        end
+    end
+    return wv
+end
+
 function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
                                       r_sc_g::AbstractVector) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
     S1 = ForwardDiff.Dual{Tag,Float64,C}
@@ -601,26 +698,28 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
     ncs1 = _strip_v(S1, ncs)
     dm1  = _strip_v(S1, dm)
     ws1  = _atom_ws(S1, N, ng)
-    T1   = _hasder(Ts1) ? _t_jet(S1, pval(Ts1)) : pval(Ts1)
-    blk  = _t_block(ws1, cr, T1)
+    has_dT1 = _hasder(Ts1)
+    blk  = _t_block_j1(ws1, cr, Float64(pval(Ts1)))
+    T1   = blk.last_t1
+    wdv1 = _fill_potekhin_dv!(ws1, cr, ncs1, α3)
 
     if pval(nes1) > 0.0
         _tb_coll!(blk, ws1, cr, T1)
         @inbounds for (k, cl) in enumerate(cr.colls)
-            w_ul = _exp_neg_safe(ncs1 * α3 * cl.dv_ub)
+            w_ul = wdv1[cl.dv_idx]
             if cl.kind == UInt8(3)
                 q_up = pengelly_seaton_q(cl.Z, cl.ni, cl.nj, Ts1, nes1, cl.A_life)
                 P[cl.l, cl.u] += _embed_v(S, nes1 * q_up * w_ul)
                 P[cl.u, cl.l] += _embed_v(S, nes1 * (q_up / cl.g_ratio))
             else
-                P[cl.u, cl.l] += _embed_v(S, nes1 * _lift_t(S1, blk.qd[k], Ts1))
-                P[cl.l, cl.u] += _embed_v(S, nes1 * _lift_t(S1, blk.qu[k], Ts1) * w_ul)
+                P[cl.u, cl.l] += _embed_v(S, nes1 * _lift_t1(S1, blk.qd[k], Ts1, has_dT1))
+                P[cl.l, cl.u] += _embed_v(S, nes1 * _lift_t1(S1, blk.qu[k], Ts1, has_dT1) * w_ul)
             end
         end
         _tb_ion!(blk, ws1, cr, T1)
     end
 
-    lam_e3 = _lift_t(S1, _lam_e3(T1), Ts1)
+    lam_e3 = _lift_t1(S1, blk.lam_e3, Ts1, has_dT1)
     Φ_pref = lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)
     use_gauge = pval(-dm1) > 500.0
     σ_0 = if use_gauge
@@ -630,6 +729,7 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
         0.0
     end
     Φ_base = use_gauge ? zero(S1) : (Φ_pref * exp(-dm1))
+    wv1    = use_gauge ? ws1.w_vub : _fill_potekhin_vub!(ws1, cr, ncs1, α3)
     Γ_1    = zero(S)
     nes_S  = _embed_v(S, nes1)
 
@@ -639,7 +739,7 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
             arg_i = (dm1 + ncs1 * α3 * cr.v_ub[i]) + σ_0
             Φ_pref * cr.g[i] * (pval(arg_i) > 700.0 ? zero(S1) : exp(-arg_i))
         else
-            Φ_base * cr.g[i] * _exp_neg_safe(ncs1 * α3 * cr.v_ub[i])
+            Φ_base * cr.g[i] * wv1[cr.lev_v_idx[i]]
         end
         Φ_i = _embed_v(S, Φ_i1)
         Φ[i] = Φ_i
@@ -652,11 +752,11 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
             r_p1 = blk.pan[b + 1]; a_sp1 = blk.pan[b + 2]; a_st1 = blk.pan[b + 3]
             if ng > 0
                 rg  = r_sc_g[g]
-                r_p = _embed_v(S, _lift_t(S1, r_p1, Ts1))
+                r_p = _embed_v(S, _lift_t1(S1, r_p1, Ts1, has_dT1))
                 R_i += rg * r_p
-                α_i += Φ_i * (_embed_v(S, _lift_t(S1, a_sp1, Ts1)) + rg * _embed_v(S, _lift_t(S1, a_st1, Ts1)))
+                α_i += Φ_i * (_embed_v(S, _lift_t1(S1, a_sp1, Ts1, has_dT1)) + rg * _embed_v(S, _lift_t1(S1, a_st1, Ts1, has_dT1)))
             else
-                α_i += _embed_v(S, Φ_i1 * _lift_t(S1, a_sp1, Ts1))
+                α_i += _embed_v(S, Φ_i1 * _lift_t1(S1, a_sp1, Ts1, has_dT1))
             end
         end
         i == 1 && (Γ_1 = R_i)
@@ -664,8 +764,8 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
         P[N + 1, i] += nes_S * α_i
 
         if pval(nes1) > 0.0
-            q_ne = _lift_t(S1, blk.qi[i], Ts1)
-            P[i, N + 1] += _embed_v(S, nes1 * _lift_t(S1, blk.qiu[i], Ts1))
+            q_ne = _lift_t1(S1, blk.qi[i], Ts1, has_dT1)
+            P[i, N + 1] += _embed_v(S, nes1 * _lift_t1(S1, blk.qiu[i], Ts1, has_dT1))
             P[N + 1, i] += _embed_v(S, nes1 * nes1 * q_ne * Φ_i1)
         end
     end
@@ -698,11 +798,11 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
                 blk.tv[ti] || continue
                 b = 6 * (ti - 1)
                 acc_sp1 = blk.tl[b + 1]
-                α_tail_sp1 += Φ_n * (c_sh * _lift_t(S1, acc_sp1, Ts1))
+                α_tail_sp1 += Φ_n * (c_sh * _lift_t1(S1, acc_sp1, Ts1, has_dT1))
                 if ng > 0
                     acc_st1 = blk.tl[b + 2]; acc_ph1 = blk.tl[b + 3]
-                    α_tail_st_g1[g] += Φ_n * (c_sh * _lift_t(S1, acc_st1, Ts1))
-                    α_rel_g1[g]     += gw_rel * (c_sh * _lift_t(S1, acc_ph1, Ts1))
+                    α_tail_st_g1[g] += Φ_n * (c_sh * _lift_t1(S1, acc_st1, Ts1, has_dT1))
+                    α_rel_g1[g]     += gw_rel * (c_sh * _lift_t1(S1, acc_ph1, Ts1, has_dT1))
                 end
             end
         end
@@ -713,11 +813,11 @@ function _fill_T_rates_vconst_noopac!(ws::_AtomWS{S}, cr::CRAtom, Ts::S, nes::S,
             α_rel_rg += r_sc_g[g] * _embed_v(S, α_rel_g1[g])
         end
         inv_gtop = 1.0 / cr.g_top
-        @inbounds for idx in cr.top_indices
+        @inbounds for (kt, idx) in enumerate(cr.top_indices)
             wi = cr.g[idx] * inv_gtop
             P[N + 1, idx] += nes_S * wi * (α_tail_sp + α_st_rg)
             if ng > 0
-                ex_top  = _embed_v(S, _tail_inverse_factor(cr, idx, Ts1))
+                ex_top  = _embed_v(S, _lift_t1(S1, blk.tail_inv[kt], Ts1, has_dT1))
                 fac_inv = inv_gtop * ex_top
                 P[idx, N + 1] += fac_inv * α_rel_rg
             end
@@ -729,30 +829,32 @@ end
 @inline _tail_inverse_factor(cr, idx, T) =
     _exp_neg_safe((cr.χ[idx] - first(cr.rec_tail).χ) / (K_BOLTZ * T))
 
-function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
+function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, blk::_TBlock{T1T}, has_dT::Bool,
+                        Ts::S, nes::S, ncs::S, dm::S, α3::Float64,
                         r_sc_g::AbstractVector, need_opac::Bool = true) where {S,T1T}
     N = cr.N
     ng = cr.ng
     P = ws.P; Φ = ws.Φ; I_E_abs = ws.I_abs; I_E_st = ws.I_st; I_E_sp = ws.I_sp
-    blk = _t_block(ws, cr, T1)
+    T1  = blk.last_t1
+    wdv = ws.w_dv
 
     if pval(nes) > 0.0
         _tb_coll!(blk, ws, cr, T1)
         @inbounds for (k, cl) in enumerate(cr.colls)
-            w_ul = _exp_neg_safe(ncs * α3 * cl.dv_ub)
+            w_ul = wdv[cl.dv_idx]
             if cl.kind == UInt8(3)
                 q_up = pengelly_seaton_q(cl.Z, cl.ni, cl.nj, Ts, nes, cl.A_life)
                 P[cl.l, cl.u] += nes * q_up * w_ul
                 P[cl.u, cl.l] += nes * (q_up / cl.g_ratio)
             else
-                P[cl.u, cl.l] += nes * _lift_t(S, blk.qd[k], Ts)
-                P[cl.l, cl.u] += nes * _lift_t(S, blk.qu[k], Ts) * w_ul
+                P[cl.u, cl.l] += nes * _lift_t1(S, blk.qd[k], Ts, has_dT)
+                P[cl.l, cl.u] += nes * _lift_t1(S, blk.qu[k], Ts, has_dT) * w_ul
             end
         end
         _tb_ion!(blk, ws, cr, T1)
     end
 
-    lam_e3 = _lift_t(S, _lam_e3(T1), Ts)
+    lam_e3 = _lift_t1(S, blk.lam_e3, Ts, has_dT)
     Φ_pref = lam_e3 * cr.mass_lam_ratio / (2.0 * cr.gplus)
     use_gauge = pval(-dm) > 500.0
     σ_0 = if use_gauge
@@ -762,6 +864,7 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
         0.0
     end
     Φ_base = use_gauge ? zero(S) : (Φ_pref * exp(-dm))
+    wv     = use_gauge ? ws.w_vub : _fill_potekhin_vub!(ws, cr, ncs, α3)
     Γ_1    = zero(S)
     α_E_sp_tot = zero(S)
 
@@ -771,7 +874,7 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
             arg_i = (dm + ncs * α3 * cr.v_ub[i]) + σ_0
             Φ_pref * cr.g[i] * (pval(arg_i) > 700.0 ? zero(S) : exp(-arg_i))
         else
-            Φ_base * cr.g[i] * _exp_neg_safe(ncs * α3 * cr.v_ub[i])
+            Φ_base * cr.g[i] * wv[cr.lev_v_idx[i]]
         end
         Φ[i] = Φ_i
         R_i  = zero(S)
@@ -784,25 +887,25 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
             r_p1 = blk.pan[b + 1]; a_sp1 = blk.pan[b + 2]; a_st1 = blk.pan[b + 3]
             if need_opac
                 ie_a1 = blk.pan[b + 4]; ie_sp1 = blk.pan[b + 5]; ie_st1 = blk.pan[b + 6]
-                e_sp_i = Φ_i * _lift_t(S, ie_sp1, Ts)
+                e_sp_i = Φ_i * _lift_t1(S, ie_sp1, Ts, has_dT)
                 α_E_sp_tot += e_sp_i
                 if ng > 0
-                    r_p = _lift_t(S, r_p1, Ts)
+                    r_p = _lift_t1(S, r_p1, Ts, has_dT)
                     R_i += rg * r_p
-                    α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
-                    I_E_abs[i, g] += _lift_t(S, ie_a1, Ts)
+                    α_i += Φ_i * (_lift_t1(S, a_sp1, Ts, has_dT) + rg * _lift_t1(S, a_st1, Ts, has_dT))
+                    I_E_abs[i, g] += _lift_t1(S, ie_a1, Ts, has_dT)
                     I_E_sp[i, g]  += e_sp_i
-                    I_E_st[i, g]  += Φ_i * _lift_t(S, ie_st1, Ts)
+                    I_E_st[i, g]  += Φ_i * _lift_t1(S, ie_st1, Ts, has_dT)
                 else
-                    α_i += Φ_i * _lift_t(S, a_sp1, Ts)
+                    α_i += Φ_i * _lift_t1(S, a_sp1, Ts, has_dT)
                 end
             else
                 if ng > 0
-                    r_p = _lift_t(S, r_p1, Ts)
+                    r_p = _lift_t1(S, r_p1, Ts, has_dT)
                     R_i += rg * r_p
-                    α_i += Φ_i * (_lift_t(S, a_sp1, Ts) + rg * _lift_t(S, a_st1, Ts))
+                    α_i += Φ_i * (_lift_t1(S, a_sp1, Ts, has_dT) + rg * _lift_t1(S, a_st1, Ts, has_dT))
                 else
-                    α_i += Φ_i * _lift_t(S, a_sp1, Ts)
+                    α_i += Φ_i * _lift_t1(S, a_sp1, Ts, has_dT)
                 end
             end
         end
@@ -811,26 +914,16 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
         P[N + 1, i] += nes * α_i
 
         if pval(nes) > 0.0
-            q_ne = _lift_t(S, blk.qi[i], Ts)
-            P[i, N + 1] += nes * _lift_t(S, blk.qiu[i], Ts)
+            q_ne = _lift_t1(S, blk.qi[i], Ts, has_dT)
+            P[i, N + 1] += nes * _lift_t1(S, blk.qiu[i], Ts, has_dT)
             P[N + 1, i] += nes * nes * q_ne * Φ_i
         end
     end
 
-    # Recombination cascade feed from Rydberg shells n > nmax (n = nmax+1 .. 500) into top resolved shell,
-    # paired with its exact Milne detailed-balance inverse photoionization/stimulated term.
-    # Each shell's continuum integral over w = hν/χ_n - 1 is split exactly at the radiation-group edges
-    # (the same edges the resolved bound-free panels use; MG6 edges when ng == 0). Every piece is booked
-    # to the group containing its hν, uses that group's radiation factor with the same occupation
-    # convention as the resolved panels, n̄ = r_g exp(-(hν - E_lo,g)/kT) / (1 - exp(-hν/kT)), and is
-    # integrated with the 8-point Gauss-Legendre rule in ξ' = w'/(w' + sc1), w' = w - w_lo,g
-    # (for the first group w' = w: the original mapping). Piece limits are continuous in T.
-    # (The T-only quadrature sums come from the cached `_TBlock`; see `_tb_pan_tail!`.)
     if !isempty(cr.rec_tail)
         ngt = length(cr.tail_edges_erg) + 1
         α_tail_sp = zero(S); ε_tail_sp = zero(S)
         α_tail_st_g = ws.tg1; ε_tail_sp_g = ws.tg2; ε_tail_st_g = ws.tg3
-        # Relative (v_ub - v_top >= 0) sums cancel exp(-nc*α3*v_top) identically with zero dense-plasma overflow!
         α_rel_g = ws.tg4; ε_rel_g = ws.tg5
         fill!(α_tail_st_g, zero(S)); fill!(α_rel_g, zero(S))
         if need_opac
@@ -859,19 +952,19 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
                     b = 6 * (ti - 1)
                     acc_sp1 = blk.tl[b + 1]; acc_st1 = blk.tl[b + 2]; acc_ph1 = blk.tl[b + 3]
                     ece_sp1 = blk.tl[b + 4]; ece_st1 = blk.tl[b + 5]; ece_ph1 = blk.tl[b + 6]
-                    a_sp_s = c_sh * _lift_t(S, acc_sp1, Ts)
-                    e_sp_s = c_sh * _lift_t(S, ece_sp1, Ts)
+                    a_sp_s = c_sh * _lift_t1(S, acc_sp1, Ts, has_dT)
+                    e_sp_s = c_sh * _lift_t1(S, ece_sp1, Ts, has_dT)
                     pe_sp  = Φ_n * e_sp_s
                     α_tail_sp += Φ_n * a_sp_s
                     ε_tail_sp += pe_sp
                     if ng > 0
-                        a_st_s = c_sh * _lift_t(S, acc_st1, Ts)
-                        e_st_s = c_sh * _lift_t(S, ece_st1, Ts)
+                        a_st_s = c_sh * _lift_t1(S, acc_st1, Ts, has_dT)
+                        e_st_s = c_sh * _lift_t1(S, ece_st1, Ts, has_dT)
                         α_tail_st_g[g] += Φ_n * a_st_s
                         ε_tail_sp_g[g] += pe_sp
                         ε_tail_st_g[g] += Φ_n * e_st_s
-                        α_rel_g[g] += gw_rel * (c_sh * _lift_t(S, acc_ph1, Ts))
-                        ε_rel_g[g] += gw_rel * (c_sh * _lift_t(S, ece_ph1, Ts))
+                        α_rel_g[g] += gw_rel * (c_sh * _lift_t1(S, acc_ph1, Ts, has_dT))
+                        ε_rel_g[g] += gw_rel * (c_sh * _lift_t1(S, ece_ph1, Ts, has_dT))
                     end
                 end
             else
@@ -880,11 +973,11 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
                     blk.tv[ti] || continue
                     b = 6 * (ti - 1)
                     acc_sp1 = blk.tl[b + 1]
-                    α_tail_sp += Φ_n * (c_sh * _lift_t(S, acc_sp1, Ts))
+                    α_tail_sp += Φ_n * (c_sh * _lift_t1(S, acc_sp1, Ts, has_dT))
                     if ng > 0
                         acc_st1 = blk.tl[b + 2]; acc_ph1 = blk.tl[b + 3]
-                        α_tail_st_g[g] += Φ_n * (c_sh * _lift_t(S, acc_st1, Ts))
-                        α_rel_g[g]     += gw_rel * (c_sh * _lift_t(S, acc_ph1, Ts))
+                        α_tail_st_g[g] += Φ_n * (c_sh * _lift_t1(S, acc_st1, Ts, has_dT))
+                        α_rel_g[g]     += gw_rel * (c_sh * _lift_t1(S, acc_ph1, Ts, has_dT))
                     end
                 end
             end
@@ -896,11 +989,11 @@ function _fill_T_rates!(ws::_AtomWS{S}, cr::CRAtom, T1::T1T, Ts::S, nes::S, ncs:
             α_rel_rg += r_sc_g[g] * α_rel_g[g]
         end
         inv_gtop = 1.0 / cr.g_top
-        @inbounds for idx in cr.top_indices
+        @inbounds for (kt, idx) in enumerate(cr.top_indices)
             wi = cr.g[idx] * inv_gtop
             P[N + 1, idx] += nes * wi * (α_tail_sp + α_st_rg)
             if ng > 0
-                ex_top = _tail_inverse_factor(cr, idx, Ts)
+                ex_top = _lift_t1(S, blk.tail_inv[kt], Ts, has_dT)
                 fac_inv = inv_gtop * ex_top
                 P[idx, N + 1] += fac_inv * α_rel_rg
                 if need_opac

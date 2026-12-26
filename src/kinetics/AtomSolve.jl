@@ -479,24 +479,38 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
     inv_kT = one(S) / kT
     inv_sT = one(S) / sqrt(Ts)
     has_ncol = pval(Ncol) > 0.0
+    nlines = length(cr.lines)
     bl = ws.bl
-    length(bl) < length(cr.lines) && resize!(bl, length(cr.lines))
-    is_nested_noopac = !need_opac && S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual
+    length(bl) < nlines && resize!(bl, nlines)
+    nbar_line = ws.nbar_line
+    (ng > 0 && length(nbar_line) < nlines) && resize!(nbar_line, nlines)
+    is_nested = S <: ForwardDiff.Dual && ForwardDiff.valtype(S) <: ForwardDiff.Dual
+    is_nested_noopac = !need_opac && is_nested
+    has_dT = (S <: ForwardDiff.Dual) && _hasder(Ts)
+
+    # Fetch cached temperature-jet block (shared 1024-bucket direct-mapped `_Jet1` cache for `Float64` and all 1st-order `Dual`s)
+    # and precompute deduplicated Potekhin excluded-volume factors once across lines, 2γ, and collisions.
+    blk = if is_nested
+        _t_block(ws, cr, has_dT ? _t_jet(S, pval(Ts)) : pval(Ts))
+    else
+        _t_block_j1(ws, cr, Float64(pval(Ts)))
+    end
+    wdv = is_nested_noopac ? ws.w_dv : _fill_potekhin_dv!(ws, cr, ncs, α3)
+
     if is_nested_noopac
         _fill_bb_2ph_nested!(P, bl, cr, Ts, inv_kT, inv_sT, Ncol, ncs, α3, r_sc_g)
     else
+        ng > 0 && _tb_lines!(blk, cr, blk.last_t1)
         @inbounds for (kl, ln) in enumerate(cr.lines)
             b = (ln.is_res && has_ncol) ? _voigt_beta(Ncol * (ln.sigma0_T1 * inv_sT), ln.av_T1 * inv_sT) : one(S)
             bl[kl] = b
             pval(b) > 0.0 || continue
             bA = b * ln.Aul
             if ng > 0
-                g  = ln.g_line
-                x  = ln.ΔE * inv_kT
-                dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT
-                om = pval(x) > 35.0 ? one(S) : -expm1(-x)
-                nbar = r_sc_g[g] * _exp_neg_safe(dx) / om
-                w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
+                g    = ln.g_line
+                nbar = r_sc_g[g] * _lift_t1(S, blk.line_eom[kl], Ts, has_dT)
+                nbar_line[kl] = nbar
+                w_ul = wdv[ln.dv_idx]
                 P[ln.u, ln.l] += bA * (one(S) + nbar)
                 P[ln.l, ln.u] += bA * ln.g_ratio * w_ul * nbar
             else
@@ -505,15 +519,14 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
         end
 
         # 2. Two-photon decays (exact LTE reverse when ng > 0)
-        @inbounds for tp in cr.twoph
+        @inbounds for (kt, tp) in enumerate(cr.twoph)
             P[tp.u, tp.l] += tp.A2
             if ng > 0
-                g = tp.g_mid
-                dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT
+                g  = tp.g_mid
                 rg = r_sc_g[g]
                 if pval(rg) > 0.0
-                    w_ul = _exp_neg_safe(ncs * α3 * tp.dv_ub)
-                    P[tp.l, tp.u] += tp.A2 * tp.g_ratio * w_ul * (rg * rg) * _exp_neg_safe(dx2)
+                    w_ul = wdv[tp.dv_idx]
+                    P[tp.l, tp.u] += tp.A2 * tp.g_ratio * w_ul * (rg * rg) * _lift_t1(S, blk.twoph_boltz[kt], Ts, has_dT)
                 end
             end
         end
@@ -525,11 +538,11 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
     end
     Γ_1, α_E_sp_tot, σ_0 = if is_nested_noopac && _is_vconst(Ts) && _is_vconst(nes) && _is_vconst(ncs) && _is_vconst(dm)
         _fill_T_rates_vconst_noopac!(ws, cr, Ts, nes, ncs, dm, α3, r_sc_g)
-    elseif S <: ForwardDiff.Dual && _hasder(Ts)
-        _fill_T_rates!(ws, cr, _t_jet(S, pval(Ts)),
-                       Ts, nes, ncs, dm, α3, r_sc_g, need_opac)
     else
-        _fill_T_rates!(ws, cr, pval(Ts), Ts, nes, ncs, dm, α3, r_sc_g, need_opac)
+        if is_nested_noopac
+            _fill_potekhin_dv!(ws, cr, ncs, α3)
+        end
+        _fill_T_rates!(ws, cr, blk, has_dT, Ts, nes, ncs, dm, α3, r_sc_g, need_opac)
     end
 
     # 5. Assemble & solve strictly diagonally dominant (N-1)×(N-1) excited-state M-matrix via exact IFT
@@ -694,24 +707,21 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
             pval(b) > 0.0 || continue
             bA = b * ln.Aul
             if ng > 0
-                g  = ln.g_line
-                x  = ln.ΔE / kT
-                dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) / kT
-                om = pval(x) > 35.0 ? one(S) : -expm1(-x)
-                boltz = _exp_neg_safe(dx)
-                nbar = r_sc_g[g] * boltz / om
-                w_ul = _exp_neg_safe(ncs * α3 * ln.dv_ub)
+                g    = ln.g_line
+                nbar = nbar_line[kl]
+                w_ul = wdv[ln.dv_idx]
                 if line_slope !== nothing
                     # Hold populations and escape fixed. Differentiate
                     # stimulated emission and absorption even at E_g=0.
-                    docc = pval(inv_norm_g[g])*pval(boltz)/pval(om)
-                    diff = pval(n_lev[ln.u])-pval(n_lev[ln.l])*ln.g_ratio*pval(w_ul)
-                    line_slope[g] += ln.ΔE*pval(bA)*diff*docc
+                    docc = pval(inv_norm_g[g]) * pval(blk.line_boltz[kl]) / pval(blk.line_om[kl])
+                    diff = pval(n_lev[ln.u]) - pval(n_lev[ln.l]) * ln.g_ratio * pval(w_ul)
+                    line_slope[g] += ln.ΔE * pval(bA) * diff * docc
                 end
                 dL = ln.ΔE * bA * (n_lev[ln.u] * (one(S) + nbar) - n_lev[ln.l] * ln.g_ratio * w_ul * nbar)
                 if compensated_lines && g in COMPENSATED_LINE_GROUPS
-                    dL = _line_primal(dL,_single_power(pval(E_g[g]),pval(inv_norm_g[g]),pval(boltz),
-                        pval(om),pval(n_lev[ln.u]),pval(n_lev[ln.l]),ln.g_ratio,pval(w_ul),ln.ΔE*pval(bA)))
+                    dL = _line_primal(dL, _single_power(pval(E_g[g]), pval(inv_norm_g[g]),
+                        pval(blk.line_boltz[kl]), pval(blk.line_om[kl]),
+                        pval(n_lev[ln.u]), pval(n_lev[ln.l]), ln.g_ratio, pval(w_ul), ln.ΔE * pval(bA)))
                 end
                 Λ_bb_g[g] += dL
                 Λ_bb_tot  += dL
@@ -719,27 +729,29 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
                 Λ_bb_tot += ln.ΔE * bA * n_lev[ln.u]
             end
         end
-        @inbounds for tp in cr.twoph
+        @inbounds for (kt, tp) in enumerate(cr.twoph)
             if ng > 0
                 g = tp.g_mid
-                dx2 = (tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) / kT
                 rg = r_sc_g[g]
                 rev = zero(S)
+                w_ul = zero(S)
+                boltz2_p = 0.0
                 if pval(rg) > 0.0
-                    w_ul = _exp_neg_safe(ncs * α3 * tp.dv_ub)
+                    w_ul = wdv[tp.dv_idx]
                     factor = tp.g_ratio * w_ul
-                    boltz = _exp_neg_safe(dx2)
+                    boltz = _lift_t1(S, blk.twoph_boltz[kt], Ts, has_dT)
+                    boltz2_p = pval(blk.twoph_boltz[kt])
                     rev = factor * (rg * rg) * boltz
                     if line_slope !== nothing
                         # Reverse two-photon rate is quadratic in E_g.
-                        coeff = pval(factor)*pval(boltz)
-                        line_slope[g] -= tp.ΔE*tp.A2*pval(n_lev[tp.l])*coeff*(2*pval(rg))*pval(inv_norm_g[g])
+                        coeff = pval(factor) * boltz2_p
+                        line_slope[g] -= tp.ΔE * tp.A2 * pval(n_lev[tp.l]) * coeff * (2 * pval(rg)) * pval(inv_norm_g[g])
                     end
                 end
                 dL = tp.ΔE * tp.A2 * (n_lev[tp.u] - n_lev[tp.l] * rev)
-                if compensated_lines && g in COMPENSATED_LINE_GROUPS && pval(rg)>0.0
-                    dL = _line_primal(dL,_double_power(pval(E_g[g]),pval(inv_norm_g[g]),pval(boltz),
-                        pval(n_lev[tp.u]),pval(n_lev[tp.l]),tp.g_ratio,pval(w_ul),tp.ΔE*tp.A2))
+                if compensated_lines && g in COMPENSATED_LINE_GROUPS && pval(rg) > 0.0
+                    dL = _line_primal(dL, _double_power(pval(E_g[g]), pval(inv_norm_g[g]), boltz2_p,
+                        pval(n_lev[tp.u]), pval(n_lev[tp.l]), tp.g_ratio, pval(w_ul), tp.ΔE * tp.A2))
                 end
                 Λ_bb_g[g] += dL
                 Λ_bb_tot  += dL
