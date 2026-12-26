@@ -670,7 +670,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 if cfg.solver.use_krylov && has_rad
                     _regularize_inward_rtie_precond!(nk, st, L)
                 end
-                ok_lu = factorize!(nk.penta, nk.E)
+                ok_lu = factorize!(nk.penta, nk.E; precond = cfg.solver.use_krylov)
                 if !ok_lu
                     nk.have_saved_band = false
                     return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
@@ -687,7 +687,8 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                                                  fb_eps = fb_eps_arg, old = old,
                                                                  w_row = w_row, row_mer = row_mer,
                                                                  tol = tol, trueres = tr_assem,
-                                                                 spherical = is_spherical(cfg.mesh))
+                                                                 spherical = is_spherical(cfg.mesh),
+                                                                 use_krylov = cfg.solver.use_krylov)
                 if did_floor_proj
                     ok_lu = isfinite(nk.penta.minpiv) && nk.penta.minpiv > 0.0
                     if !ok_lu
@@ -838,7 +839,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                                spherical = is_spherical(cfg.mesh))
                     used_reuse && continue
                     _decouple_floor_mask_band!(nk, L)
-                    ok_lu = factorize!(nk.penta, nk.E)
+                    ok_lu = factorize!(nk.penta, nk.E; precond = true, warm = true, fmask = nk.floor_mask)
                     if !ok_lu
                         nk.have_saved_band = false
                         return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
@@ -1142,7 +1143,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     E_bak = ntuple(o -> copy(nk.E[o]), 5)
                     fm_bak = copy(nk.floor_mask_saved)
                     _decouple_floor_mask_band!(nk, L)
-                    if factorize!(nk.penta, nk.E)
+                    if factorize!(nk.penta, nk.E; precond = true, warm = true, fmask = nk.floor_mask)
                         copyto!(nk.floor_mask_saved, nk.floor_mask)
                         ω_gmres = nk.ωg
                         norm_mer2 = 0.0
