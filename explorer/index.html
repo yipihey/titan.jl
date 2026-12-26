@@ -664,12 +664,18 @@ const PANELS = [
   { s: "struct", t: "Eddington ratio |Γ|", c: [["Gamma"]], log: true, abs: true, ref: 1 },
   { s: "struct", t: "Flux factor |F| / (cE)", c: [["FcE"]], log: true, abs: true, ref: 1 },
   { s: "struct", t: "Mass flux at outer faces (M☉ yr⁻¹, inward +)", face: true, cur: true, ref: 0, c: [["Mdot_flux"]] },
+  { s: "struct", t: "Inward mass flow at shell faces (g s⁻¹, estimated)", cur: true, ref: 0, leg: true,
+    c: [["inflow_inner_est","inner face"], ["inflow_outer_est","outer face",false,false,"--run-b"]] },
+  { s: "struct", t: "Density change at fixed radius (s⁻¹, estimated)", cur: true, ref: 0, leg: true,
+    c: [["density_rate_est","net"], ["compression_rate_est","compression",false,false,"--run-b"],
+        ["advection_rate_est","advection",false,false,"--c3"]] },
   { s: "struct", t: "Estimated inflow |Ṁ| (M☉ yr⁻¹)", c: [["Mdot"]], log: true, abs: true },
   { s: "struct", t: "Opacities (cm² g⁻¹)", c: [["logkap", "Rosseland", false, true, "--run-a"], ["logkapP", "Planck", true, true, "--run-b"], ["logkapcond", "conduction", 2, true, "--c3"]], log: true, leg: true },
   { s: "struct", t: "Conduction ratio K_cond / K_rad", c: [["KcKr"]], log: true, cur: true, none: "K_cond/K_rad = 0 everywhere in the range shown (the conduction table gives no conduction)." },
   { s: "struct", t: "Electron density n_e (cm⁻³)", c: [["logne", "", false, true]], log: true },
   { s: "struct", t: "H⁻ density / free electron density", c: [["hm_over_e", "n(H⁻)/nₑ"]], log: true, ref: 1, cur: true },
   { s: "struct", t: "HD fractionation", c: [["hd_fractionation", "xHD / xH₂"]], log: true, ref: 1, cur: true },
+  { s: "struct", t: "Ionic HD reaction quotient", c: [["hd_ion_quotient", "HD × H⁺ / (H₂ × D⁺)"]], log: true, cur: true },
   { s: "struct", t: "Radial shell width (cm)", c: [["dr_cm", "Δr"]], log: true, cur: true },
   { s: "struct", t: "Width relative to previous shell", c: [["width_ratio", "Δrᵢ / Δrᵢ₋₁"]], ref: 1, cur: true },
   { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
@@ -897,7 +903,7 @@ function parcelScales(f) {
   return {parcel_over_thermal,parcel_dT_K,parcel_to_cooler};
 }
 const bindingNote = "Ground-state binding energy (4.478007 eV per H₂) times the net neutral three-body rate per gram. Formation is positive and dissociation negative. HD exchange can offset most of this channel. The equation of state already includes binding energy. This term alone cannot determine total heating.";
-const chemicalPrecision = "Near chemical equilibrium, cancellation in the solver can even reverse the sign of a raw net rate. Check the abundance history, transport and accepted tracer balance before interpreting it.";
+const chemicalPrecision = "Near equilibrium, cancellation can reverse the net rate even at solver precision. In hot core tests, changing temperature by one Float64 increment reversed its sign. Check abundance changes, transport and the unscaled H₂ residual before inferring formation or destruction.";
 const netFractionNote = "The independently stored net H₂ rate divided by the sum of the absolute rates of six channels. Positive means formation, negative means destruction. Each channel includes reverse reactions, so this ratio misses cancellation within channels. Missing rates or zero denominator leave a gap. " + chemicalPrecision;
 const hdShareNote = "H₂ production from exchange with D and D⁺ divided by the sum of the absolute rates of six H₂ channels. Negative means H₂ is lost to HD. Each channel includes reverse reactions. This instantaneous share can differ from the change over a step. Missing rates or a zero denominator leave a gap.";
 const bindingRatioNote = "Signed binding power divided by net H₂ line loss after continuum return. Gaps indicate missing data or nonpositive cooling. Values above one can coexist with cooling by HD. " + bindingNote;
@@ -990,6 +996,11 @@ const hdNote = "xHD counts the fraction of deuterium nuclei in HD. xH₂ counts 
 function hdFractionation(hd,h2) {
   return finite(hd) && finite(h2) && hd>=0 && hd<=1 && h2>0 && h2<=1 ? hd/h2 : NaN;
 }
+const hdIonNote = "For H₂ + D⁺ ⇌ HD + H⁺, the dimensionless number density quotient is 2 xHD xH⁺ / (xH₂ xD⁺). The factor two converts H nuclei to molecules. Pairwise balance requires k52/k53. Titan’s ionic and neutral HD fits can imply different equilibria. The quotient alone cannot determine the net HD rate. Zero denominators and missing fractions leave gaps. Log plots omit zeros.";
+function hdIonQuotient(hd,h2,hp,dp) {
+  if (!(hp>=0 && hp<=1 && dp>0 && dp<=1) || !finite(hp) || !finite(dp)) return NaN;
+  return 2*hdFractionation(hd,h2)*hp/dp;
+}
 function chemistryStep(s, n, x, rate) {
   if (!(s.step > 0 && s.dt_s > 0 && n > 0 && x > 0) || !finite(n) || !finite(x)) return NaN;
   const ratio = s.dt_s * Math.abs(rate) / (n * x / 2);
@@ -1045,7 +1056,44 @@ const gasWorkNotes = {
   kinetic_adv_est: "Gas power from kinetic energy advection and redistribution between staggered faces. Excludes internal energy advection, time discretization and the outer boundary shell. " + gasWorkNote
 };
 
-function shellWork(f,core) {
+const transportNote = "Instantaneous estimate on fixed spherical shells. Uses graded van Leer density reconstruction and face speeds inferred from Float32 shell means. Cancellation can obscure small differences. Uncertain signs and the unknown exterior flux leave gaps.";
+const transportNotes = {
+  inflow_inner_est:"Inward mass flow at the inner face [g/s]. Zero at the centre. "+transportNote,
+  inflow_outer_est:"Inward mass flow at the outer face [g/s]. A larger outer inflow adds mass to the shell. "+transportNote,
+  density_rate_est:"Fractional density change [s⁻¹] from outer minus inner inflow divided by shell mass. Negative means the shell drains. "+transportNote,
+  compression_rate_est:"Negative velocity divergence [s⁻¹]. Positive means the gas is compressed, even when the shell loses mass. "+transportNote,
+  advection_rate_est:"Fractional density change [s⁻¹] left after subtracting compression. Includes numerical reconstruction effects. "+transportNote
+};
+
+function shellTransport(r,rho,u,volume) {
+  const n=r.length, inner=i=>i===0 ? 0 : r[i-1];
+  const centre=i=>(inner(i)+r[i])/2;
+  const inflow_outer_est=mapZones(r,(x,i)=>{
+    if (i===n-1 || !(volume[i]>0 && volume[i+1]>0) || !finite(u[i])) return NaN;
+    const dir=u[i]>=0 ? 1 : -1, k=dir===1 ? i : i+1;
+    let d=rho[k];
+    if (k>0 && k<n-1) {
+      const a=k-dir, b=k+dir;
+      const up=(d-rho[a])/(centre(k)-centre(a));
+      const down=(rho[b]-d)/(centre(b)-centre(k));
+      if (!finite(up) || !finite(down)) return NaN;
+      if ((up>0 && down>0) || (up<0 && down<0)) {
+        const l=(x-centre(k))*up, h=(centre(b)-x)*down;
+        d+=(rho[b]-d)*(l/(l+h));
+      }
+    }
+    return d>0 ? -4*Math.PI*x*x*u[i]*d : NaN;
+  });
+  const inflow_inner_est=mapZones(r,(_,i)=>i ? inflow_outer_est[i-1] : 0);
+  const density_rate_est=mapZones(r,(_,i)=>volume[i]>0 && rho[i]>0 ?
+    (inflow_outer_est[i]-inflow_inner_est[i])/(volume[i]*rho[i]) : NaN);
+  const compression_rate_est=mapZones(r,(b,i)=>volume[i]>0 ?
+    4*Math.PI*((i ? inner(i)**2*u[i-1] : 0)-b*b*u[i])/volume[i] : NaN);
+  const advection_rate_est=mapZones(density_rate_est,(rate,i)=>rate-compression_rate_est[i]);
+  return {inflow_inner_est,inflow_outer_est,density_rate_est,compression_rate_est,advection_rate_est};
+}
+
+function shellWork(f,core,transport=false) {
   const n=f.logrho.length, solar=3.828e33;
   const r=mapZones(f.logr_o,x=>R_SUN_CM*10**x);
   const rho=mapZones(f.logrho,x=>10**x);
@@ -1123,7 +1171,9 @@ function shellWork(f,core) {
     carry=specific;
     return finite(power) ? power : NaN;
   });
-  return {gravity_work_est,compression_est,kinetic_adv_est};
+  const fields={gravity_work_est,compression_est,kinetic_adv_est};
+  if (transport) Object.assign(fields,shellTransport(r,rho,u,volume));
+  return fields;
 }
 // Estimate instantaneous first-face work on a fixed grid. Use ratios of
 // radii and densities to avoid multiplying large volume and power terms.
@@ -1330,6 +1380,8 @@ for (const [site,label] of [["centre","Centre"],["peak","Density peak"]]) {
   siteTracks[site+"_xHD"] = {label:[label+" · D fraction in HD",false],fields:["xHD"],note:hdNote};
   siteTracks[site+"_hd_fractionation"] = {label:[label+" · HD fractionation",true],
     fields:["hd_fractionation"],note:hdNote};
+  siteTracks[site+"_hd_ion_quotient"] = {label:[label+" · Ionic HD quotient",true],
+    fields:["hd_ion_quotient"],note:hdIonNote};
   siteTracks[site+"_neutral_over_hm"] = {label:[label+" · three-body / H⁻ production",true],
     fields:["h2_rate_neutral","h2_rate_hm"]};
   siteTracks[site+"_neutral_over_net"] = {label:[label+" · three-body / net H₂ formation",false],
@@ -1707,6 +1759,43 @@ for (const key of ["R_accretion_shock","M_enclosed_shock"]) couplingNotes[key] =
 couplingNotes.has_protostar = "A sampled diagnostic based on central density, molecular fraction and flow. The six-face search covers less distance on a finer grid and can delay the flag. Compare the central density and H₂ criterion. " + surfaceNote;
 couplingNotes.central_criterion = "Central density ≥ 10⁻³ g cm⁻³, or ≥ 10⁻⁴ g cm⁻³ with less than 25% of hydrogen nuclei in H₂. This part of the protostar test ignores flow. Gaps mark missing or ambiguous Float32 data.";
 couplingNotes.Mdot_surface = "Positive inward. Titan estimates −4πr²ρu two faces outside the selected surface, limited to the last interior face. It averages the two adjacent densities. The conservative mass flux uses the solver’s reconstructed density. Movement of the selected surface also affects the enclosed mass.";
+const coreMassLabels = {
+  core_step_growth: ["Mach 0.1 core · total mass change (M☉)",false],
+  core_step_flow: ["Mach 0.1 core · net inflow at fixed radius (M☉)",false],
+  core_step_shift: ["Mach 0.1 core · boundary selection (M☉)",false],
+  core_step_error: ["Mach 0.1 core · mass split uncertainty (M☉)",false],
+  core_growth_ff: ["Mach 0.1 core · fixed-radius Δln M per free-fall time",false]
+};
+const coreMassNote = "Compare consecutive steps at the current Mach 0.1 core radius. Net inflow is the change in mass inside that fixed radius. Boundary selection is the earlier mass between the two radii, negative for retreat. Their sum gives the total change. The split uncertainty covers Float32 log mass rounding when the earlier profile supplies the mass. Unresolved terms leave gaps.";
+for (const key of Object.keys(coreMassLabels)) couplingNotes[key] = coreMassNote;
+couplingNotes.core_growth_ff = "Log change in enclosed mass divided by Δt / t_ff using the endpoint central density. " + coreMassNote;
+function coreMassStep(previous,current) {
+  const a=previous.s, b=current.s, j=b.j_hydrostatic-2;
+  if (!Number.isInteger(j) || j<0 || !sameCentre(previous,b,current.f) ||
+      ![a.M_hydrostatic,b.M_hydrostatic,a.R_hydrostatic,b.R_hydrostatic].every(v=>finite(v) && v>0)) return;
+  const radius=b.R_hydrostatic, logR=Math.fround(Math.log10(radius));
+  if (current.f.logr_o[j]!==logR || previous.f.logr_o[j]!==logR) return;
+  let old, error=0;
+  if (a.R_hydrostatic===radius) old=a.M_hydrostatic;
+  else if (a.R_surface===radius) old=a.M_surface;
+  else if (a.R_accretion_shock===radius) old=a.M_enclosed_shock;
+  else {
+    const log=previous.f.logm_o[j];
+    if (!finite(log)) return;
+    old=10**log;
+    error=old*Math.expm1(logExportError(log));
+  }
+  if (!(finite(old) && old>0 && finite(error))) return;
+  const flow=b.M_hydrostatic-old, shift=old-a.M_hydrostatic;
+  b.core_step_growth=b.M_hydrostatic-a.M_hydrostatic;
+  b.core_step_error=error;
+  if (!error || Math.abs(shift)>error) b.core_step_shift=shift;
+  if (!error || Math.abs(flow)>error) {
+    b.core_step_flow=flow;
+    const rate=Math.log1p(flow/old)/b.centre_dt_over_ff;
+    if (finite(rate)) b.core_growth_ff=rate;
+  }
+}
 // Compare full precision enclosed masses at a radius measured at both
 // ends of a step. A one-face retreat puts the old surface at today's
 // candidate shock. For an advance use the earlier shock instead.
@@ -1720,6 +1809,8 @@ const surfaceLabels = {
   surface_step_flow: ["Surface · net inflow this step (M☉)",false],
   surface_step_shift: ["Surface · face selection this step (M☉)",false],
   surface_step_growth: ["Surface · enclosed mass change this step (M☉)",false],
+  surface_step_error: ["Surface · mass split rounding bound this step (M☉)",false],
+  surface_split_error: ["Surface · cumulative mass split rounding bound (M☉)",false],
   surface_inflow_rate: ["Surface · mean net inflow over step (M☉ yr⁻¹)",false],
   surface_flow_radius: ["Surface · shared radius for inflow (R☉)",true],
   surface_start_step: ["Surface · start of continuous mass budget",false]
@@ -1871,21 +1962,49 @@ function fixedSurfaceChange(start,{s,f}) {
   s.surface_fixed_error = error;
   if (Math.abs(change)>error) s.surface_fixed_change = change;
 }
+// The density fallback can move the surface without a reported shock.
+// Hold the larger radius fixed and require a unique matching profile face.
+function profileSurfaceInterval(previous,current) {
+  const a=previous.s, b=current.s;
+  if (a.has_protostar!==1 || b.has_protostar!==1 || !sameCentre(previous,b,current.f) ||
+      ![a.M_surface,b.M_surface,a.R_surface,b.R_surface].every(x=>finite(x) && x>0) ||
+      a.R_surface===b.R_surface) return;
+  const retreat=a.R_surface>b.R_surface;
+  const [outer,other]=retreat ? [a,current] : [b,previous];
+  const radius=outer.R_surface, j=outer.j_surface-2, logR=Math.fround(Math.log10(radius));
+  if (!Number.isInteger(j) || j<0 || !(outer.j_surface>other.s.j_surface) ||
+      other.s.R_accretion_shock===radius) return;
+  for (const {f} of [previous,current]) {
+    if (f.logr_o[j]!==logR || f.logr_o[j-1]===logR || f.logr_o[j+1]===logR) return;
+  }
+  const log=other.f.logm_o[j];
+  if (!finite(log)) return;
+  const mass=10**log, error=mass*Math.expm1(logExportError(log));
+  const left=retreat ? a.M_surface : mass, right=retreat ? mass : b.M_surface;
+  const flow=right-left, shift=(b.M_surface-right)-(a.M_surface-left);
+  const rate=flow*31557600/b.dt_s;
+  if (finite(rate) && mass-other.s.M_surface>error && Math.abs(flow)>error)
+    return {radius,rate,shift,flow,error};
+}
 function surfaceHistory(frames,fixed=false) {
-  let start, shift = 0, found = false;
+  let start, shift = 0, error = 0, found = false;
   const keys = Object.keys(surfaceLabels);
   for (let i=0; i<frames.length; ++i) {
     const a = frames[i-1]?.s, b = frames[i].s;
     for (const key of keys) b[key] = NaN;
-    const interval = a && surfaceInterval(a,b);
+    const interval = a && (surfaceInterval(a,b) || (fixed && profileSurfaceInterval(frames[i-1],frames[i])));
     if (!interval) {
       start = undefined;
       shift = 0;
+      error = 0;
       continue;
     }
     found = true;
     start ??= a;
     shift += interval.shift;
+    error += interval.error ?? 0;
+    b.surface_step_error = interval.error ?? 0;
+    b.surface_split_error = error;
     b.surface_start_step = start.step;
     // Use the actual endpoint differences, avoiding cancellation in
     // differences of large running totals late in an accretion episode.
@@ -1893,15 +2012,15 @@ function surfaceHistory(frames,fixed=false) {
     b.surface_step_flow = interval.flow;
     b.surface_step_shift = interval.shift;
     b.surface_growth = b.M_surface-start.M_surface;
-    b.surface_shift = shift;
-    b.surface_flow = b.surface_growth-shift;
+    if (!error || Math.abs(shift)>error) b.surface_shift = shift;
+    if (!error || Math.abs(b.surface_growth-shift)>error) b.surface_flow = b.surface_growth-shift;
     b.surface_flow_radius = interval.radius;
     b.surface_inflow_rate = interval.rate;
     if (fixed) fixedSurfaceChange(start,frames[i]);
   }
   return found;
 }
-const surfaceBudgetNote = "Each step compares enclosed mass at the larger of the two selected surface radii. When the surface moves, the other snapshot must report a shock at exactly that radius. Positive inflow means mass accumulated inside this fixed radius during the step. The radius can differ between steps. The remaining change comes from selecting a different face. Gaps restart the sums.";
+const surfaceBudgetNote = "Compare enclosed mass at the larger surface radius. Positive inflow means accumulation there. The remaining change comes from selecting a different face. If a matching shock mass is unavailable, fixed grids can use the saved profile at that face. Rounding bounds cover Float32 log mass only. Unresolved step splits restart the sums.";
 for (const key of ["@accretion",...Object.keys(surfaceLabels)]) couplingNotes[key] = surfaceBudgetNote;
 couplingNotes["@accretion-step"] = "Net inflow is the mass gained inside the larger surface radius, held fixed for this step. Change of face accounts for the rest of the enclosed mass change. The percentage gives the share due to a face change and is omitted when the terms oppose each other. Missing steps or an unavailable common radius leave a gap.";
 const fixedMassNote = "The fixed-radius comparison follows the starting surface radius for the entire segment. It uses Float32 log mass at that face. A gap marks a missing or unresolved change. The export uncertainty estimates rounding of log mass only.";
@@ -2096,6 +2215,7 @@ function stepImbalance({dE_tot,flux_work,src_net,imbalance}) {
 const SLAB = {
   "@accretion":["Surface mass budget · cumulative (M☉)",false],
   "@accretion-step":["Surface mass budget · per step (M☉)",false],
+  ...coreMassLabels,
   ...surfaceLabels,
   ...photLabels,
   ...fuelLabels,
@@ -2410,6 +2530,10 @@ function densityPeak(f, s) {
     peak_r_solar: value("logr"), peak_m_solar: value("logm"), peak_T_K: value("logT")
   };
 }
+function sameRunInputs(a,b) {
+  return ["name","label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id",
+          "tracer_replay_id","ir_replay_id","depth_replay_id"].every(k=>a[k]===b[k]);
+}
 async function loadRun(e, retry=true) {
   const key = e.name, prev = RUNS[key], v = e.version || e.mtime || Date.now();
   if (!e.frames) {
@@ -2506,9 +2630,12 @@ async function loadRun(e, retry=true) {
       desc.logxHm?.includes("n(H-)/n_H,tot") && desc.logne?.includes("n_e [cm^-3]");
     if (deriveHm) desc.hm_over_e = hmNote;
     const hdKnown = desc.xHD === "x(HD) per D nucleus";
-    const deriveHD = hdKnown && desc.xH2 === "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot" &&
-      !("hd_fractionation" in desc);
-    if (deriveHD) desc.hd_fractionation = hdLevelNote;
+    const hdPair = hdKnown && desc.xH2 === "Fraction of H nuclei bound in H₂ = 2 n(H₂) / n_H,tot";
+    const deriveHD = hdPair && !("hd_fractionation" in desc);
+    if (deriveHD) desc.hd_fractionation = hdNote;
+    const deriveHDIon = hdPair && desc.xHp === "x(H+) per H nucleus" &&
+      desc.xDp === "x(D+) per D nucleus" && !("hd_ion_quotient" in desc);
+    if (deriveHDIon) desc.hd_ion_quotient = hdIonNote;
     const deriveChemStep = !("dt_over_chem" in desc) && meta.scalars.includes("dt_s") &&
       ["nH_tot","xH2","h2_rate_net"].every(k => k in desc);
     if (deriveChemStep) desc.dt_over_chem = hStepNote;
@@ -2606,7 +2733,9 @@ async function loadRun(e, retry=true) {
       Object.keys(stepAccelNotes).every(k=>!(k in desc)) && !meta.scalars.includes("centre_step_accel");
     if (stepAccel) Object.assign(desc,stepAccelNotes);
     const gasWork = work && estimateSpeed && Object.keys(gasWorkNotes).every(k=>!(k in desc));
+    const transport = gasWork && Object.keys(transportNotes).every(k=>!(k in desc));
     if (gasWork) Object.assign(desc,gasWorkNotes);
+    if (transport) Object.assign(desc,transportNotes);
     const cloud = e.regular_sphere === true && desc.logr_o?.includes("[R_sun]") &&
       ["neutral","hm","net"].every(k=>desc["h2_rate_"+k]?.includes("[molecules cm⁻³ s⁻¹]")) &&
       Object.keys(cloudLabels).every(k=>!meta.scalars.includes(k));
@@ -2666,6 +2795,7 @@ async function loadRun(e, retry=true) {
       if (deriveHm) f.hm_over_e = mapZones(f.nH_tot,(n,i)=>
         hMinusRatio(n,f.logxHm[i],f.logne[i]));
       if (deriveHD) f.hd_fractionation = mapZones(f.xHD,(hd,i)=>hdFractionation(hd,f.xH2[i]));
+      if (deriveHDIon) f.hd_ion_quotient = mapZones(f.xHD,(hd,i)=>hdIonQuotient(hd,f.xH2[i],f.xHp[i],f.xDp[i]));
       if (deriveChemStep) f.dt_over_chem = mapZones(f.nH_tot,(n,i) =>
         chemistryStep(s, n, f.xH2[i], f.h2_rate_net[i]));
       if (deriveChemPeak) Object.assign(s,chemicalPeak(f.dt_over_chem));
@@ -2716,7 +2846,7 @@ async function loadRun(e, retry=true) {
       if (deriveRatio) f.binding_over_lines = mapZones(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f,lineBudget ? s : null) : NaN;
       if (work) Object.assign(s,centralWork(f,e.central_work));
-      if (gasWork) Object.assign(f,shellWork(f,e.central_work));
+      if (gasWork) Object.assign(f,shellWork(f,e.central_work,transport));
       if (precision) {
         f.pressure_precision = pressurePrecision(f);
         s.centre_pressure_precision = f.pressure_precision[0];
@@ -2902,6 +3032,11 @@ async function loadRun(e, retry=true) {
     if (frames.some(fr=>finite(fr.s.core_imbalance))) derived.push("core_imbalance","core_imbalance_face","core_static_at_peak");
     if (frames.some(fr=>finite(fr.s.core_viscosity_at_peak))) derived.push("core_viscosity_at_peak");
     if (frames.some(fr=>finite(fr.s.core_previous_extent))) derived.push("core_previous_extent");
+    if (e.regular_sphere===true && e.central_work && desc.logm_o?.includes("[M_sun]") &&
+        desc.logr_o?.includes("[R_sun]") && Object.keys(coreMassLabels).every(k=>!meta.scalars.includes(k))) {
+      for (let i=1;i<frames.length;i++) coreMassStep(frames[i-1],frames[i]);
+      for (const key of Object.keys(coreMassLabels)) if (frames.some(fr=>finite(fr.s[key]))) derived.push(key);
+    }
     if (e.regular_sphere===true && frames.some(fr=>fr.s.has_protostar===1) &&
         Object.keys(surfaceLabels).every(k=>!meta.scalars.includes(k)) &&
         surfaceHistory(frames,e.central_work && desc.logm_o?.includes("[M_sun]") && desc.logr_o?.includes("[R_sun]"))) {
@@ -2960,7 +3095,7 @@ async function loadRun(e, retry=true) {
     }
     if (!onTrack(key) || RUNS[key] !== prev) return;
     const formation = cloud && samples.includes("centre_neutral_over_net") && samples.includes("centre_neutral_over_hm");
-    const available = samples.filter(k => !/(?:_xHD|_hd_fractionation|_h2_binding|_binding_over_lines)$/.test(k) ||
+    const available = samples.filter(k => !/(?:_xHD|_hd_fractionation|_hd_ion_quotient|_h2_binding|_binding_over_lines)$/.test(k) ||
       frames.some(fr => finite(fr.s[k])));
     const hydrateAt = (idx, f32Arr) => {
       const frObj = frames[idx], frMeta = meta.frames[idx];
@@ -2979,9 +3114,8 @@ async function loadRun(e, retry=true) {
     if (retry && err.status === 409 && e.provenance_id) {
       try {
         const next = (await getManifest()).runs.find(r => r.name === key);
-        const identity = ["label","provenance_id","source_id","commit","radiation_replay_id","heat_replay_id","tracer_replay_id","ir_replay_id","depth_replay_id"];
         if (!onTrack(key) || RUNS[key] !== prev) return;
-        if (next?.frames && next.version && next.version !== v && identity.every(k => e[k] === next[k])) {
+        if (next?.frames && next.version && next.version !== v && sameRunInputs(e,next)) {
           Object.assign(e, next);
           if (MAN.runs.includes(e)) applyManifest(MAN);
           return loadRun(e, false);
@@ -3799,7 +3933,12 @@ function chips() {
   const add = (lab, v) => c.push(`<div class="chip"><span>${lab}</span><b>${v}</b></div>`);
   add("step", s.step); add("t", finite(s.t_yr) ? s.t_yr.toExponential(6) + " yr" : "–"); add("Δt", fmt(s.dt_s) + " s"); add("log₁₀(ρ_c/m_H) in cm⁻³", finite(s.logn_c) ? s.logn_c.toFixed(2) : "–");
   add("T_c", fmt(s.T_c) + " K");
-  if (finite(s.has_protostar)) add("Protostar criterion", s.has_protostar ? "met" : "unmet");
+  if (finite(s.has_protostar)) {
+    add("Protostar criterion", s.has_protostar ? "met" : "unmet");
+    if (RUNS[ST.run].scalars.includes("central_criterion"))
+      add("Central density and H₂ test", finite(s.central_criterion) ? (s.central_criterion ? "met" : "unmet") : "–");
+    if (finite(s.centre_growth_ff)) add("Centre · Δln ρ per free-fall time", fmt(s.centre_growth_ff));
+  }
   if (finite(s.lw_outside_zones)) {
     const uncertain = pfr?.f.lw_outside_fit?.some(Number.isNaN);
     add("Outside LW fit · 10–10,000 K", (uncertain ? "≥" : "") + s.lw_outside_zones + (s.lw_outside_zones===1 ? " shell" : " shells"));
@@ -4038,7 +4177,7 @@ function drawTrack() {
   $("chemNote").hidden = !siteTrack && !coupling && !acoustic && !formation && !cloud && !destruction && !molecular;
   if (molecular) $("chemNote").textContent = yk.startsWith("h2_front_") ? frontNote : molecularNote;
   if (destruction) $("chemNote").textContent = destructionNote;
-  if (formation || cloud) $("chemNote").textContent = cloudNote;
+  if (formation || cloud) $("chemNote").textContent = cloudNote + " " + chemicalPrecision;
   if (acoustic) $("chemNote").textContent = acousticNote + (yk === "centre_dlnT_per_crossing" ?
     " The signed change in ln T between consecutive profiles is divided by Δt / acoustic time at the endpoint. Requires the same saved outer radius. This is a step average." : "");
   if (yk === "centre_line_step") $("chemNote").textContent =
@@ -5104,7 +5243,9 @@ function drawAll() {
   if (["nuc","all"].includes(ST.tab)) safe(drawNuc);
   if (["spec","all"].includes(ST.tab)) safe(drawSpecTab);
 }
+let pendingLink;
 async function selectRun() {
+  if (pendingLink && pendingLink.name !== $("run").value) pendingLink = undefined;
   if (ST.run !== $("run").value) { ST.keepInitial=false; ST.abnNext=false; ST.pin = null; ST.cursor = null; ST.pfcur = null; if (ST.playing) $("play").click(); }
   ST.run = $("run").value; const e = MAN.runs.find(r => r.name === ST.run);
   if (!e) return;
@@ -5176,6 +5317,11 @@ async function refresh() {
     }
     showWarnings();
     const R = RUNS[ST.run]; if (R?.frames.length && todo.some(r => r.name === ST.run)) { $("frame").max = Math.max(0, R.frames.length - 1); seek(atEnd ? R.frames.length - 1 : Math.min(ST.i, R.frames.length - 1)) } else drawAll();
+    if (pendingLink && R?.frames.length && !R.err) {
+      const entry = pendingLink;
+      pendingLink = undefined;
+      if (sameRunInputs(entry,R.source)) openLinkedView(entry.name);
+    }
   } finally { if (btn) { btn.disabled = false; btn.textContent = "Refresh" } }
 }
 $("refreshbtn").addEventListener("click", refresh);
@@ -6619,6 +6765,16 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, SpecLive, setTab, seek, select
     $("linkWarning").hidden = valid;
   }
   cmpUI(); await selectRun();
+  const entry = MAN.runs.find(r=>r.name===requested);
+  if (requested===ST.run && !RUNS[ST.run]?.frames.length && entry?.provenance_id) {
+    // Loading can race publication. Keep a link only for these inputs,
+    // until the first successful refresh or a user switch to another run.
+    pendingLink = {...entry};
+  } else if (RUNS[ST.run]?.frames.length) openLinkedView(requested);
+  showWarnings(); window.__ready = true;
+  setInterval(refresh, 30000); setInterval(stamp, 15000);
+})();
+function openLinkedView(requested) {
   const targetNH = Number(QS.get("nh"));
   if (requested===ST.run && finite(targetNH) && targetNH>0 && RUNS[ST.run]?.frames.length) {
     $("crossNH").value = String(targetNH);
@@ -6683,6 +6839,7 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, SpecLive, setTab, seek, select
     ["lw-range","lw_outside_zones"],
     ["lw-energy","lw_peak_energy_fraction"],
     ["collapse","centre_growth_ff"],["central-step","centre_dt_over_ff"],
+    ["core-flow","core_growth_ff"],["core-shift","core_step_shift"],
     ["gravity-work","centre_gravity_drain"],["gravity-release","centre_gravity_release"],
     ["pressure-precision","centre_pressure_precision"],
     ["step-acceleration","centre_step_accel"],
@@ -6704,11 +6861,10 @@ window.__ex = { refresh, NOTES, ST, RUNS, PANELS, SpecLive, setTab, seek, select
   if (requested===ST.run && QS.get("view")==="forces") openProfile("struct","pressure_support",true);
   if (requested===ST.run && QS.get("view")==="contrasts") openProfile("struct","face_dlnrhoT",true);
   if (requested===ST.run && QS.get("view")==="gas-work") openProfile("struct","gravity_work_est",false);
+  if (requested===ST.run && QS.get("view")==="draining") openProfile("struct","density_rate_est",false);
   if (QS.get("view")==="spectrum" || QS.get("tab")==="spec") setTab("spec");
   else if (QS.get("tab") && TAB_SECTIONS[QS.get("tab")]) setTab(QS.get("tab"));
-  showWarnings(); window.__ready = true;
-  setInterval(refresh, 30000); setInterval(stamp, 15000);
-})();
+}
 </script>
 </body>
 </html>

@@ -14,6 +14,7 @@ still defines every product and the independent residual check.
 """
 function gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
                       angular_response::Union{Nothing,AngularResponse} = nothing,
+                      reuse_limit::Int = typemax(Int),
                       precond_scale = nothing, row_precond_scale = nothing, kwargs...)
     extra = 0
     fresh = precond_scale === nothing && row_precond_scale === nothing
@@ -36,7 +37,10 @@ function gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
         # Recompute any unreliable direction through the ordinary band.
         extra = result.iters
     end
+    # Angular solves have their own independent residual check and retry.
+    # Preserve both passes and their combined work count on that path.
     result = _gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
+                           reuse_limit = angular === nothing ? reuse_limit : typemax(Int),
                            precond_scale, row_precond_scale, kwargs...)
     return (; result..., iters = result.iters + extra)
 end
@@ -46,6 +50,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                       dt::Float64, θ::Float64, ω::Vector{Float64};
                       angular = nothing,
+                      reuse_limit::Int = typemax(Int),
                       row_mer::Union{Nothing,Vector{Float64}} = nothing,
                       precond_scale::Union{Nothing,Vector{Float64}} = nothing,
                       row_precond_scale::Union{Nothing,Vector{Float64}} = nothing,
@@ -100,6 +105,13 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     relres = 1.0
     mer_ok = ω_mer === nothing || mer_abs_tol <= 0.0
     for k in 1:maxit
+        # The caller rejects any longer cross-stage solve unconditionally.
+        # Reaching this point means even the last permitted iteration did
+        # not meet both criteria. Never return the partial direction.
+        if k > reuse_limit
+            fill!(δ, 0.0)
+            return (ok = false, iters = k_used, relres = relres, mer_ok = mer_ok)
+        end
         nk.gmres_total += 1
         k_used = k
         # Right precondition: z_k = D_s J_b^{-1} D_r v_k (with D_s = s_band ./ s_cur, D_r = cross-stage row ratio)

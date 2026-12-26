@@ -1,0 +1,26 @@
+diff --git a/src/kinetics/H2Lines.jl b/src/kinetics/H2Lines.jl
+index 89b07a89..8075a8b3 100644
+--- a/src/kinetics/H2Lines.jl
++++ b/src/kinetics/H2Lines.jl
+@@ -68,2 +68,8 @@ end
+     end
++    # At ceil(54 log(2)) transmission is below half the spacing
++    # immediately below 1. Keep exp(-t) until it too rounds to zero.
++    if t isa Float64 && t >= 38.0
++        q = 1.0/t
++        return (t >= 746.0 ? 0.0 : exp(-t)),q,(1-q)/t
++    end
+     q = -expm1(-t)/t
+diff --git a/test/line_excess.jl b/test/line_excess.jl
+index 4e9549ec..de2546fc 100644
+--- a/test/line_excess.jl
++++ b/test/line_excess.jl
+@@ -15,2 +15,8 @@ end
+ @testset "Opaque H₂ segments retain both mean weights" begin
++    @test ceil(54*log(big(2))) == 38
++    for t in (37.,prevfloat(38.),38.,nextfloat(38.),100.,700.,745.,746.,floatmax(Float64))
++        q = -expm1(-t)/t
++        @test H2Lines._weights(t) === (exp(-t),q,(1-q)/t)
++    end
++    @test H2Lines._weights(big"38.0")[2] != 1/big"38.0"
+     @test ceil(1075*log(big(2))) == 746

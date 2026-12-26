@@ -1,0 +1,5 @@
+{
+  "parent": "2ce9d80517e551ccbfa9f8395685ab43d0d44ab524efb9e5ffebed71e73614a9",
+  "child": "348d887e2eca4b78fdf700b3f89de5762c5050b0d83c1b94295ca94a936a261c",
+  "changed": ["src/eos/Equilibrium.jl", "src/kinetics/H2Formal.jl", "src/kinetics/H2Lines.jl"]
+}

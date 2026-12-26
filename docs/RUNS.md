@@ -237,7 +237,10 @@ per Float64 precision bit aborts before the first step. Pressure differences
 below one spacing remain unresolved near zero.
 
 One test uses M = 72.48364088190752, the mass coordinate at the largest
-outward velocity in panel E. Repeat at other mass coordinates and resolutions
+outward velocity in panel E. This is a threshold. On the 101-shell
+grid of Run 106 the first enclosing face holds 126.79960 solar masses.
+Doubling all shells moves the join to 94.69494 solar masses. Check the
+reported mass and radius when comparing grids. Repeat at other mass coordinates and resolutions
 to assess the join. The signed velocity is sampled at the new enclosed
 masses, with homologous extrapolation to zero inside its first measurement.
 Radiation and molecular populations initialize on this new cloud.
@@ -287,7 +290,8 @@ The following check requires the external line and collision data.
 julia --startup-file=no --project=. -t1 test/test_h2_spectrum.jl "$TABLES"
 ```
 
-A fresh coupled cloud accepts `--h2-iteration secant` as an experiment.
+New coupled runs and explicit branches accept `--h2-iteration secant`
+as an experiment. Branches inherit the parent settings unless overridden.
 The default is `picard`, including for old checkpoints. Resume uses the
 saved method and requires the same tables. Both methods recompute line
 transport after each gas solve. The experiment uses successive signed
@@ -297,7 +301,7 @@ coefficients before accepting either stage. Both convergence tests and
 the transfer quadrature are unchanged. A prediction can change Newton
 work, step selection and roundoff. Compare matched physical times.
 
-On a fresh fixed Eulerian cloud with line tables, `--h2-local-start`
+On a fixed Eulerian TR-BDF2 cloud with line tables, `--h2-local-start`
 uses the local level populations at the updated gas state as the first
 iterate of intermediate transfer solves. It works independently of the
 choice of H₂ iteration. The full ray sweep, spin and population checks,
@@ -309,7 +313,17 @@ an experimental change to the numerical trajectory. Check energy,
 profiles and work over the same physical interval before using it for
 science. The default is off.
 
-On a fresh Eulerian cloud, `--h2-iteration midpoint_secant` also
+The [graded cloud comparison](verification/graded-transfer/options/README.md)
+measures these options separately and together on archived states. For
+new numerical comparisons the combined flags are
+`--h2-iteration midpoint_secant --h2-local-start`.
+
+To compare from an existing fixed Eulerian TR-BDF2 checkpoint use
+`bin/titan branch "$parent" --out "$child" --h2-tables "$TABLES" --h2-iteration midpoint_secant --h2-local-start`.
+The parent must already have coupled transfer. Keep the branch as a
+separate numerical experiment. A resume cannot change these settings.
+
+On a fixed Eulerian TR-BDF2 cloud, `--h2-iteration midpoint_secant` also
 estimates the first endpoint field from the start and converged
 trapezoidal midpoint of this attempt. The time fraction of the latter
 is p = (2 − √2)/2. For escape factors, mean intensities and absorption
@@ -454,6 +468,15 @@ radius, including the outer 65 shells. The shell widths change abruptly
 at the join. Inspect the velocity and fluxes there. When using
 `--support-msun`, verify that each fit ends at the same physical
 radius. A new intermediate face can cross the requested mass first.
+
+For more than two children per parent use `--refine-log N PARTS`
+on a fresh run. Count the original logarithmic shells as
+`nz - core_cells - N*(PARTS-1)`. For example, `--nz 209 --core-cells 4
+--refine-log 35 4` quarters the same central sphere and 35 logarithmic
+shells. The core is uniform in radius and the next 140 shells are
+uniform in log radius. The outer 65 remain unchanged. This grid contains
+every face of both the 101- and 137-shell examples. The Julia keyword
+is `refine_log=(35,4)`. Use either this option or `--bisect-log`.
 
 For [controlled diffusion experiments](verification/continuum/gain/coupled/quarter/diffusion/README.md),
 --alpha-t sets the nonnegative coefficient for turbulent energy diffusion
@@ -669,6 +692,23 @@ For analyses that need an earlier checkpoint, add `--at-least` to
 the verification command. This requires coverage through the specified
 step and still checks all later data in the archived record.
 The default requires an exact match to the requested length.
+
+For a v2.4 branch created with `bin/titan branch --rtol`, pass the
+expected new tolerance explicitly. Use absolute step numbers and a
+separate record for each branch. For example, to check a branch
+starting at 954 with its first two accepted steps, use
+
+```sh
+python3 -B scripts/cloud_prefix.py "$CHILD" 956 "$RECORD" --parent "$RUN" --trial-rtol 0.00125 --extend
+python3 -B scripts/cloud_prefix.py "$CHILD" 956 "$RECORD" --parent "$RUN" --trial-rtol 0.00125
+```
+
+This requires h5diff with `--exclude-attribute`. It checks the
+starting state, controller and metadata against the parent, verifies
+both archived source trees and requires the same recorded runtime.
+Only `solver.dterr_rtol` may change in the configuration. A tolerance
+trial remains a separate experiment. Without `--trial-rtol` the
+parent check still requires identical configurations.
 
 Extending the record compares it with the managed run.
 This checks the checkpoint step, elapsed seconds and Δt against the
@@ -892,7 +932,12 @@ Whole-step GMRES and transfer counts include discarded attempts.
 `first_thermal` is the dimensionless thermal mismatch at the first
 refresh after solving the gas. `thermal` records the last refresh.
 `thermal_zone` is the one-based shell index of the final maximum,
-choosing the first shell in a tie. These measurements use existing
+choosing the first shell in a tie. New histories also report
+`first_thermal_zone` at the first refresh and `first_relative` for
+the global line mismatch at that same refresh. A gas retry can precede
+it. A predicted field still requires a fresh solve even when both
+errors pass. Resumed histories keep their existing column layout.
+These measurements use existing
 transfer and solver results and add no extra sweeps.
 
 Stage powers are in erg/s. Positive gas loss means cooling. Positive

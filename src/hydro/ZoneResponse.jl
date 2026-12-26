@@ -401,9 +401,13 @@ function _lresp_setup(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::Abstract
         ek
     end
     X, Y, d_over_h, _ = _chem_comp_from_nuc(Float64, Float64(pval(rho)), cfg, Yfro)
-    CRT = ng <= CR_SUMMARY_MAXG ? CRTripletSummary{Float64} : CRTripletResult{Float64}
-    f_local = _LRespLocal(cfg, X, Y, d_over_h, inc_D, lrad, ng_eff, ns, n_in, fm, edges, pt, Yfro,
-                          Ref{Union{Nothing,CRT}}(nothing))
+    # Keep both Ref types concrete so each zone avoids runtime type construction.
+    cr = if ng <= CR_SUMMARY_MAXG
+        Ref{Union{Nothing,CRTripletSummary{Float64}}}(nothing)
+    else
+        Ref{Union{Nothing,CRTripletResult{Float64}}}(nothing)
+    end
+    f_local = _LRespLocal(cfg, X, Y, d_over_h, inc_D, lrad, ng_eff, ns, n_in, fm, edges, pt, Yfro, cr)
     return f_local, ins, ex_key
 end
 
@@ -480,15 +484,9 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                     end
                 end
             end
-            if isempty(act)
-                dp_D0 = T[T(J_resp[1, j], zero_p) for j in 1:m_resp]
-                du_D0 = T[T(J_resp[2, j], zero_p) for j in 1:m_resp]
-                dS_D0 = Matrix{T}(undef, ns, m_resp)
-                @inbounds for a in 1:ns, j in 1:m_resp
-                    dS_D0[a, j] = T(J_resp[2 + a, j], zero_p)
-                end
-                (; ρ = rho, T = Tgas, p = p_D, u = u_D, dp = dp_D0, du = du_D0, dS = dS_D0)
-            elseif entry !== nothing && lresp_lookup(entry, v_base, ex, cfg) !== nothing
+            dJ_full = zeros(Float64, m_resp, m_resp, C_p)
+            f_dyn = _LRespLocalDynY(cfg, f_local.inc_D, lrad, f_local.ng_eff, ns, n_in, f_local.flip_mask, f_local.edges, f_local.pt)
+            if !isempty(act) && entry !== nothing && lresp_lookup(entry, v_base, ex, cfg) !== nothing
                 if entry.Hdyn === nothing || size(entry.Hdyn, 3) != n_ext
                     entry.Hdyn = zeros(Float64, m_resp, m_resp, n_ext)
                     entry.Hdyn_mask = fill(false, n_ext)
@@ -513,17 +511,14 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                     @inbounds for (idx_m, l) in enumerate(miss_cols)
                         Dir_m[l, idx_m] = 1.0
                     end
-                    f_dyn = _LRespLocalDynY(cfg, f_local.inc_D, lrad, f_local.ng_eff, ns, n_in, f_local.flip_mask, f_local.edges, f_local.pt)
                     dJ_m  = lresp_dJ(f_dyn, v_ext, m_resp, Dir_m; ny = m_resp)
                     @inbounds for (idx_m, l) in enumerate(miss_cols)
                         for j in 1:m_resp, i in 1:m_resp
-                            v_ij = dJ_m[i, j, idx_m]
-                            Hdyn[i, j, l] = isfinite(v_ij) ? v_ij : 0.0
+                            Hdyn[i, j, l] = dJ_m[i, j, idx_m]
                         end
                         Hm_d[l] = true
                     end
                 end
-                dJ_full = zeros(Float64, m_resp, m_resp, C_p)
                 @inbounds for c in act
                     for l in 1:n_ext
                         dl = ForwardDiff.partials(ins_ext[l])[c]
@@ -533,35 +528,18 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                         end
                     end
                 end
-                lift_dc(i, j) = T(J_resp[i, j], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ_full[i, j, c]), Val(C_p))))
-                dp_Dc = T[lift_dc(1, j) for j in 1:m_resp]
-                du_Dc = T[lift_dc(2, j) for j in 1:m_resp]
-                dS_Dc = Matrix{T}(undef, ns, m_resp)
-                @inbounds for a in 1:ns, j in 1:m_resp
-                    dS_Dc[a, j] = lift_dc(2 + a, j)
-                end
-                (; ρ = rho, T = Tgas, p = p_D, u = u_D, dp = dp_Dc, du = du_Dc, dS = dS_Dc)
-            else
-                v_ext = Float64[pval(ins_ext[l]) for l in 1:n_ext]
-                Dir = Matrix{Float64}(undef, n_ext, length(act))
-                @inbounds for (k_a, c) in enumerate(act), l in 1:n_ext
-                    Dir[l, k_a] = ForwardDiff.partials(ins_ext[l])[c]
-                end
-                f_dyn = _LRespLocalDynY(cfg, f_local.inc_D, lrad, f_local.ng_eff, ns, n_in, f_local.flip_mask, f_local.edges, f_local.pt)
-                dJ_act = lresp_dJ(f_dyn, v_ext, m_resp, Dir; ny = m_resp)
-                dJ_full = zeros(Float64, m_resp, m_resp, C_p)
-                @inbounds for (k_a, c) in enumerate(act), j in 1:m_resp, i in 1:m_resp
-                    dJ_full[i, j, c] = dJ_act[i, j, k_a]
-                end
-                lift_d(i, j) = T(J_resp[i, j], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ_full[i, j, c]), Val(C_p))))
-                dp_D2 = T[lift_d(1, j) for j in 1:m_resp]
-                du_D2 = T[lift_d(2, j) for j in 1:m_resp]
-                dS_D2 = Matrix{T}(undef, ns, m_resp)
-                @inbounds for a in 1:ns, j in 1:m_resp
-                    dS_D2[a, j] = lift_d(2 + a, j)
-                end
-                (; ρ = rho, T = Tgas, p = p_D, u = u_D, dp = dp_D2, du = du_D2, dS = dS_D2)
+                all(isfinite,dJ_full) || _direct_lift!(dJ_full,f_dyn,ins_ext,act)
+            elseif !isempty(act)
+                _direct_lift!(dJ_full,f_dyn,ins_ext,act)
             end
+            lift_d(i, j) = T(J_resp[i, j], ForwardDiff.Partials(ntuple(c -> @inbounds(dJ_full[i, j, c]), Val(C_p))))
+            dp_D2 = T[lift_d(1, j) for j in 1:m_resp]
+            du_D2 = T[lift_d(2, j) for j in 1:m_resp]
+            dS_D2 = Matrix{T}(undef, ns, m_resp)
+            @inbounds for a in 1:ns, j in 1:m_resp
+                dS_D2[a, j] = lift_d(2 + a, j)
+            end
+            (; ρ = rho, T = Tgas, p = p_D, u = u_D, dp = dp_D2, du = du_D2, dS = dS_D2)
         end
     else
         hess_inputs = _get_hess_inputs(n_in, freeze_nonlocal)
@@ -1384,7 +1362,7 @@ function _accum_h2_col!(N_H2_col::Vector{T}, rθ::Vector{T}, dθ::Vector{T}, xθ
     if freeze_nonlocal
         acc_f = 0.0
         @inbounds for k in nz:-1:1
-            X_kf = has_y ? (NUC_AA[I_P] * value(Y_nuc[I_P, k]) + NUC_AA[I_D] * value(Y_nuc[I_D, k])) : X
+            X_kf = has_y ? _hydrogen_fraction(value(Y_nuc[I_P,k]),value(Y_nuc[I_D,k])) : X
             nH2_k = 0.5 * (value(dθ[k]) * X_kf / M_H) * value(xθ[I_H2, k])
             acc_f += nH2_k * (value(rθ[k + 1]) - value(rθ[k]))
             N_H2_col[k] = T(acc_f)
@@ -1392,7 +1370,7 @@ function _accum_h2_col!(N_H2_col::Vector{T}, rθ::Vector{T}, dθ::Vector{T}, xθ
     else
         acc = zero(T)
         @inbounds for k in nz:-1:1
-            X_k = has_y ? convert(T, NUC_AA[I_P] * Y_nuc[I_P, k] + NUC_AA[I_D] * Y_nuc[I_D, k]) : convert(T, X)
+            X_k = has_y ? convert(T, _hydrogen_fraction(Y_nuc[I_P,k],Y_nuc[I_D,k])) : convert(T, X)
             nH2_k = 0.5 * (dθ[k] * X_k / M_H) * xθ[I_H2, k]
             acc += nH2_k * (rθ[k + 1] - rθ[k])
             N_H2_col[k] = acc

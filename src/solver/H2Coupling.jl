@@ -22,6 +22,8 @@ struct H2Balance
     predictions::Int
     first_thermal::Float64
     thermal_zone::Int
+    first_relative::Float64
+    first_thermal_zone::Int
 end
 
 # Every argument of the formal sweep and material response other than
@@ -212,7 +214,7 @@ function initialize_h2!(st,cfg,bc,lines::H2Coupling)
     nothing
 end
 
-function _line_balance(sink,ws,dt,iteration;newton,gmres,predictions,first_thermal)
+function _line_balance(sink,ws,dt,iteration;newton,gmres,predictions,first_refresh)
     held = sink[:h2_volume] .* sink[:h2_loss]
     fresh = diff(ws.luminosity)
     change = fresh .- held
@@ -224,7 +226,9 @@ function _line_balance(sink,ws,dt,iteration;newton,gmres,predictions,first_therm
     thermal,zone = findmax(abs,defect)
     balance = H2Balance(sum(held),last(ws.luminosity),relative,thermal,
                         iteration,sink[:rad_pressure_erg_s],newton,gmres,predictions,
-                        isnothing(first_thermal) ? thermal : first_thermal,zone)
+                        isnothing(first_refresh) ? thermal : first_refresh.thermal,zone,
+                        isnothing(first_refresh) ? relative : first_refresh.relative,
+                        isnothing(first_refresh) ? zone : first_refresh.thermal_zone)
     balance, defect
 end
 
@@ -342,7 +346,7 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
     initial = field
     niters = ncauchy = 0
     previous = nothing
-    first_thermal = nothing
+    first_refresh = nothing
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
     for iteration in 1:cfg.solver.newton_max_iter
@@ -377,8 +381,8 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         guess = cfg.solver.h2_local_start && (θ == 0.5 || predicted) ? field : nothing
         field = _transfer!(lines,sink,cfg,bc;guess)
         balance, defect = _line_balance(sink,lines.ws,dt,iteration;newton=niters,
-            gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_thermal)
-        first_thermal = balance.first_thermal
+            gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_refresh)
+        isnothing(first_refresh) && (first_refresh = balance)
         small = max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
         if small && !predicted
             status = _finish_ir!(status,st,old,sink,L,dt,θ)

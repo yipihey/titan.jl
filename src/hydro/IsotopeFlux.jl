@@ -46,3 +46,33 @@ function balanced_faces!(face,Y,r,rc,u,n)
     end
     face
 end
+
+# Use the same transport operator for the full residual and for the
+# isotope-only Newton correction. Copy the balanced faces for species i
+# before the residual overwrites their storage. The three work vectors
+# are private to the caller and can also carry ForwardDiff dual numbers.
+@inline function _isotope_row!(cell, face, mix, Y, i, balanced, ws, bc, n, lagrangian, mixing)
+    T = eltype(face)
+    @inbounds begin
+        for k in 1:n
+            cell[k] = Y[i,k]
+        end
+        face[1] = cell[1]
+        mix[1] = zero(T)
+        for j in 2:n
+            face[j] = if balanced !== nothing
+                balanced[i,j]
+            elseif lagrangian
+                zero(T)
+            else
+                graded_face(cell,ws.rθ,ws.rcθ,ws.ur[j],j,n)
+            end
+            mix[j] = mixing ? -ws.C_mix[j] * (cell[j]-cell[j-1]) : zero(T)
+        end
+        inflow = bc.outer_kind == :inflow && value(ws.ur[n+1]) < 0 &&
+                 bc.Y_outer !== nothing && i <= length(bc.Y_outer)
+        face[n+1] = inflow ? bc.Y_outer[i] : cell[n]
+        mix[n+1] = zero(T)
+    end
+    nothing
+end

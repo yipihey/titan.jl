@@ -597,8 +597,7 @@ _missing_cols(entry::LRespEntry, pool::Vector{Int}) =
     @inbounds for k in 1:nc
         l = cols[c0 + k - 1]
         for r in 1:m_sub, i in 1:m_resp
-            v_ij = J2[(r - 1) * m_resp + i, k]
-            Hp[i, j0 + r - 1, l] = isfinite(v_ij) ? v_ij : 0.0
+            Hp[i, j0 + r - 1, l] = J2[(r - 1) * m_resp + i, k]
         end
         for j in 1:(j0 - 1), i in 1:m_resp
             Hp[i, j, l] = Hp[i, l, j]
@@ -729,6 +728,23 @@ const _SLOT_LR_VBUF = [Float64[] for _ in 1:TITAN_MAX_SLOTS]
     return buf
 end
 
+# A unit Hessian column can overflow even when the requested scaled
+# direction is representable. Differentiate along those directions
+# directly. Preserve any remaining nonfinite derivative for the caller.
+function _direct_lift!(dJ, f::F, ins, act) where F
+    m = size(dJ,1)
+    v = Float64[pval(x) for x in ins]
+    dir = Matrix{Float64}(undef,length(ins),length(act))
+    @inbounds for (k,c) in enumerate(act), l in eachindex(ins)
+        dir[l,k] = partials(ins[l],c)
+    end
+    result = lresp_dJ(f,v,m,dir;ny=m)
+    @inbounds for (k,c) in enumerate(act), j in 1:m, i in 1:m
+        dJ[i,j,c] = result[i,j,k]
+    end
+    dJ
+end
+
 function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
                            entry::Union{Nothing,LRespEntry} = nothing,
                            ex::Vector{Float64} = Float64[], owner = nothing,
@@ -857,7 +873,10 @@ function lresp_eval_lifted(f_local::F, ins::AbstractVector{D}, ns::Int;
             end
         end
     end
-    entry === nothing || (entry.nlift += 1)
+    if entry !== nothing
+        entry.nlift += 1
+        all(isfinite,dJ) || _direct_lift!(dJ,f_local,ins,act)
+    end
 
     @inline function lift_der(i::Int, j::Int)
         tup = ntuple(c -> @inbounds(dJ[i, j, c]), Val(C))

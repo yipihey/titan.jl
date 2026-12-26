@@ -25,6 +25,26 @@ using Titan.NucNet
 using Titan.FreeEnergyEOS
 using Titan.LinearResponse
 const LR = Titan.LinearResponse
+
+@testset "Scaled directional response survives a unit-column overflow" begin
+    # At zero the value and gradient are finite. The unit second
+    # derivative is 2e320, but the requested product is only 2e220.
+    response(z) = [(1e160*z[1])^2,z[2]^2]
+    entry = LR.LRespEntry()
+    function probe(scale,cache)
+        ins = [Dual{Nothing}(0.,scale,0.),Dual{Nothing}(1.,0.,1.)]
+        LR.lresp_eval_lifted(response,ins,0;entry=cache)
+    end
+    direct = probe(1e-100,nothing)
+    @test partials(direct.dp[1],1) ≈ 2e220
+    for _ in 1:2
+        result = probe(1e-100,entry)
+        @test partials(result.dp[1]) == partials(direct.dp[1])
+        @test partials(result.du[2],2) == 2
+    end
+    @test !isfinite(entry.H[1,1,1])
+    @test !isfinite(partials(probe(1.,entry).dp[1],1))
+end
 include(joinpath(@__DIR__, "..", "benchmarks", "abn02_popiii.jl"))
 
 const _LR_CFG = load_config(joinpath(@__DIR__, "..", "configs", "popiii_default.toml"))
@@ -262,6 +282,20 @@ end
         Residuals.residual!(Rw2, δd, st, old, sc, cfg, bc, L, dt, θ; eos_nuc_pre = pre)
         @test all(value(Rw1[i]) === R[i] && value(Rw2[i]) === R[i] for i in 1:n)
         @test all(partials(Rw1[i]) == partials(Rw2[i]) for i in 1:n)
+        # Force every populated nuclear response cache to use the
+        # original directions. A unit column may have overflowed even
+        # when all directional partials are representable.
+        dynamic = [e for e in pre.entries if e.Hdyn !== nothing]
+        @test !isempty(dynamic)
+        for e in dynamic
+            fill!(e.Hdyn,NaN)
+        end
+        Residuals.residual!(Rw2, δd, st, old, sc, cfg, bc, L, dt, θ; eos_nuc_pre = pre)
+        @test all(value(Rw2[i]) === R[i] for i in 1:n)
+        @test all(isfinite, (partials(Rw2[i])[c] for i in 1:n, c in 1:C))
+        for c in 1:C
+            @test [partials(x,c) for x in Rw2] ≈ [partials(x,c) for x in Rw1]
+        end
         @info "$label: residual values === Float64 path; cold vs warm partials max rel diff = $(maximum(maximum(abs.(collect(partials(Rd[i]) .- partials(Rw1[i])))) / max(maximum(abs.(collect(partials(Rd[i])))), 1e-300) for i in 1:n))"
     end
 end

@@ -1,0 +1,40 @@
+--- a/src/kinetics/H2Formal.jl
++++ b/src/kinetics/H2Formal.jl
+@@ -126,0 +127,33 @@
++end
++
++@inline function _thin_term!(I,i,b,profile,weights,ds,α,η,c,S)
++    @inbounds begin
++        ϕ = profile[b]
++        wt = weights[b]*ϕ
++        a = α*(ϕ*ds)
++        j = η*(ϕ*ds)
++        e,q,w = _thin_weights(a+c)
++        incident = I[b,i]
++        I[b,i] = incident*e + (j+S)*q
++        external = incident*q + S*w
++        return (a>0 ? wt*(q+c*w) : wt, wt*(a>0 ? external : external+j*w))
++    end
++end
++
++# Evaluate independent bins in pairs while preserving reduction order.
++@inline function _thin_population!(I,i,lo,hi,profile,weights,ds,α,η,c,S)
++    beta = Je = 0.0
++    b = lo
++    while b < hi
++        b1,j1 = _thin_term!(I,i,b,profile,weights,ds,α,η,c,S)
++        b2,j2 = _thin_term!(I,i,b+1,profile,weights,ds,α,η,c,S)
++        beta = (beta+b1)+b2
++        Je = (Je+j1)+j2
++        b += 2
++    end
++    if b == hi
++        b1,j1 = _thin_term!(I,i,b,profile,weights,ds,α,η,c,S)
++        beta += b1
++        Je += j1
++    end
++    beta,Je
+@@ -260,2 +293 @@
+-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:thin),unit_beta)
++                beta,Je = _thin_population!(I,i,lo,hi,profile,grid.weights,ds,α,η,c,S)

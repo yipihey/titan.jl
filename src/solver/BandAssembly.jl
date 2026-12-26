@@ -39,7 +39,10 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
         end
         @inline function is_hot_nuc(cb::Int)
             cb <= st.nz || return false
-            max(st.T[cb], old.T[cb]) >= 5.0e5 && return true
+            # A compressed column loses the isotope cross-derivatives.
+            # Retain the full block whenever burning can be active at
+            # the stage temperature, bounded by the two endpoints.
+            max(st.T[cb], old.T[cb]) >= NUCLEAR_MIN_T && return true
             if st.nnuc >= 4 && size(old.Y_nuc, 1) >= 4
                 Xp = cfg.microphysics.x_primordial
                 Yp = cfg.microphysics.y_primordial

@@ -7,6 +7,7 @@ With --vary-diffusion only convection.alpha_t may change.
 With --momentum only radiation.flux_tie_hi may change from positive to zero.
 With --compensated-density only hydro.compensated_density may be enabled.
 With --balanced-isotopes only the paired flux and isotope projection may change.
+With --chemistry-factor only the chemistry curvature multiplier may change from one.
 With --compensated-exchange only radiation.compensated_exchange may be enabled.
 With --transient-ir only radiation.transient_ir may be enabled. Compare shared fields.
 With --no-convection only convection.enabled may change from true to false.
@@ -192,14 +193,23 @@ def outer_fields(a,b):
 
 def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False,
             no_convection=False, transient_ir=False, compensated_exchange=False, compensated_density=False,
-            balanced_isotopes=False):
+            balanced_isotopes=False, chemistry_factor=None):
     cfg, clock, a = read(ref,precise=True,include_h2=None if balanced_isotopes else True)
     other, stop, b = read(trial,precise=True,include_h2=None if balanced_isotopes else True)
     if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,
-            compensated_exchange,compensated_density,balanced_isotopes))>1:
+            compensated_exchange,compensated_density,balanced_isotopes,chemistry_factor is not None))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion or momentum:
         check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion,momentum=momentum)
+    elif chemistry_factor is not None:
+        base,control = checkpoint_config(cfg),checkpoint_config(other)
+        if not 0 < chemistry_factor < math.inf or chemistry_factor == 1:
+            raise ValueError("Expected a finite, positive, non-unit chemistry factor")
+        if base["solver"].get("chemistry_rtol_factor",1) != 1:
+            raise ValueError("Expected an unscaled reference")
+        base["solver"]["chemistry_rtol_factor"] = chemistry_factor
+        if base != control:
+            raise ValueError("Expected only the requested chemistry factor change")
     elif balanced_isotopes:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
         if (base["hydro"].get("balanced_isotope_flux",False) is not False or
@@ -297,6 +307,7 @@ if __name__ == "__main__":
     control.add_argument("--vary-diffusion", action="store_true")
     control.add_argument("--compensated-density", action="store_true")
     control.add_argument("--balanced-isotopes", action="store_true")
+    control.add_argument("--chemistry-factor", type=float)
     control.add_argument("--compensated-exchange", action="store_true")
     control.add_argument("--transient-ir", action="store_true")
     control.add_argument("--momentum", action="store_true")
@@ -310,7 +321,7 @@ if __name__ == "__main__":
                        vary_diffusion=args.vary_diffusion,momentum=args.momentum,split_core=args.split_core,
                        no_convection=args.no_convection,transient_ir=args.transient_ir,
                        compensated_exchange=args.compensated_exchange,compensated_density=args.compensated_density,
-                       balanced_isotopes=args.balanced_isotopes):
+                       balanced_isotopes=args.balanced_isotopes, chemistry_factor=args.chemistry_factor):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

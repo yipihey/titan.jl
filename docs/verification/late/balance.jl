@@ -3,7 +3,9 @@ include(joinpath(@__DIR__,"../../../scripts/refine.jl"))
 using Titan.MeshMotion: face_area, vanleer_face, vanleer_slope
 using Titan.Constants: G_NEWTON, R_SUN
 
-function transport_inputs(st,bc)
+# Keep the historical reconstruction for the archived December 12 report.
+# Later solver revisions use graded_face for material fluxes.
+function transport_inputs(st,bc; reconstruct=vanleer_face)
     r,u,m,d,n = st.r,st.u,st.m,st.rho,st.nz
     rc = (r[1:end-1] .+ r[2:end])./2
     V = [zone_volume(r[k],r[k+1],true) for k in 1:n]
@@ -11,14 +13,14 @@ function transport_inputs(st,bc)
     M = 0.5 .* ([0.0;dm] .+ [dm;0.0])
     F = zeros(n+1)
     for j in 2:n
-        F[j] = face_area(r[j],true)*u[j]*vanleer_face(d,r,rc,u[j],j,n)
+        F[j] = face_area(r[j],true)*u[j]*reconstruct(d,r,rc,u[j],j,n)
     end
     F[end] = face_area(r[end],true)*u[end]*(u[end]<0 ? bc.rho_outer : d[end])
     (;r,u,m,n,V,dm,M,F)
 end
 
-function terms(st,bc)
-    (;r,u,m,n,V,M,F) = transport_inputs(st,bc)
+function terms(st,bc; reconstruct=vanleer_face)
+    (;r,u,m,n,V,M,F) = transport_inputs(st,bc;reconstruct)
     # U = sum_j M_j phi_j with m_j the sum of the masses interior to j.
     # dU/d(dm_k) includes both nodal weights and all exterior m_j.
     coeff = [j==1 ? 0.0 : -G_NEWTON/r[j] for j in 1:n+1]

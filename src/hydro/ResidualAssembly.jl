@@ -276,6 +276,36 @@ end
 # so that exact equilibrium gives zero and small E-E_bg is retained.
 @inline _outer_flux_over_c(g, E, E_bg) = g*(E-E_bg) + (g-0.5)*(0.5*E_bg)
 
+# A half-shell lump at each end carries excess specific kinetic energy
+# (u_right-u_left)^2/8 relative to motion at the mean speed. Advect this
+# excess from the donor shell. Both the limiter and gas energy equation
+# must use precisely the same divergence, including the boundary convention.
+@inline function _kinetic_flux(dmdt,u,j)
+    @inbounds begin
+        flux = dmdt[j]
+        donor = value(flux) >= 0.0 ? j-1 : j
+        return flux * 0.125 * (u[donor+1]-u[donor])^2
+    end
+end
+
+@inline function _kinetic_divergence(dmdt,u,k,nz)
+    lo = k > 1  ? _kinetic_flux(dmdt,u,k)   : zero(eltype(u))
+    hi = k < nz ? _kinetic_flux(dmdt,u,k+1) : zero(eltype(u))
+    return hi-lo
+end
+
+@inline function _momentum_fraction(sL,sR,phi_max)
+    phi0 = if value(sL) * value(sR) > 0.0
+        q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
+        q2 = q*q
+        opq2 = 1.0 + q2
+        (2.0*q2)/(opq2*opq2)
+    else
+        zero(sL)
+    end
+    return 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
+end
+
 """
 Evaluate the full implicit residual `R` (length `neqn * (nz + 1)`) at `state ⊕ δ` for
 a θ-step of duration `dt` from `old::OldStageData`.
@@ -746,9 +776,7 @@ end
     @inbounds for k in 1:nz
         dm_z[k] = 0.5 * (dmdt[k] + dmdt[k + 1])
         du_k = uθ[k + 1] - uθ[k]
-        ks_lo_k = (k > 1)  ? (let up = value(dmdt[k])     >= 0.0 ? k - 1 : k;     dmdt[k]     * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
-        ks_hi_k = (k < nz) ? (let up = value(dmdt[k + 1]) >= 0.0 ? k     : k + 1; dmdt[k + 1] * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
-        dks_k   = ks_hi_k - ks_lo_k
+        dks_k = _kinetic_divergence(dmdt,uθ,k,nz)
         abs_dmz = value(dm_z[k]) >= 0.0 ? dm_z[k] : -dm_z[k]
         Dk_adv  = abs_dmz * (du_k * du_k)
         dks_pos = 0.5 * (dks_k + sqrt(dks_k * dks_k + 1.0e-200))
@@ -758,14 +786,7 @@ end
             if k > 1
                 sL = (uθ[k] - uθ[k - 1]) / (rθ[k] - rθ[k - 1])
                 sR = du_k / (rθ[k + 1] - rθ[k])
-                phi0 = if value(sL) * value(sR) > 0.0
-                    q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
-                    q2 = q * q; opq2 = 1.0 + q2
-                    (2.0 * q2) / (opq2 * opq2)
-                else
-                    zero(T)
-                end
-                phi = 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
+                phi = _momentum_fraction(sL,sR,phi_max)
                 u_z[k] = uθ[k] + phi * du_k
             else
                 u_z[k] = uθ[k]
@@ -774,14 +795,7 @@ end
             if k < nz
                 sL = du_k / (rθ[k + 1] - rθ[k])
                 sR = (uθ[k + 2] - uθ[k + 1]) / (rθ[k + 2] - rθ[k + 1])
-                phi0 = if value(sL) * value(sR) > 0.0
-                    q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
-                    q2 = q * q; opq2 = 1.0 + q2
-                    (2.0 * q2) / (opq2 * opq2)
-                else
-                    zero(T)
-                end
-                phi = 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
+                phi = _momentum_fraction(sL,sR,phi_max)
                 u_z[k] = uθ[k + 1] - phi * du_k
             else
                 u_z[k] = uθ[k + 1]
@@ -875,7 +889,7 @@ end
     proc_z  = diag_out === nothing ? nothing : zeros(Float64, 9, nz)   # sink: ε_nuc by process (NucNet `proc_out`)
     if lnuc
         titan_pfor(nz) do k
-            if pval(Tθ[k]) < 1.0e5
+            if pval(Tθ[k]) < NUCLEAR_MIN_T
                 @inbounds for i in 1:ny
                     Ydot_z[i, k] = zero(T)
                 end
@@ -1336,9 +1350,7 @@ end
         e_kin_adv = if cfg.hydro.hydrostatic || cfg.mesh.mode == :lagrangian
             zero(T)
         else
-            ks_lo = (k > 1)  ? (let up = value(dmdt[k])     >= 0.0 ? k - 1 : k;     dmdt[k]     * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
-            ks_hi = (k < nz) ? (let up = value(dmdt[k + 1]) >= 0.0 ? k     : k + 1; dmdt[k + 1] * 0.125 * (uθ[up + 1] - uθ[up])^2 end) : zero(T)
-            -dm_z[k] * (uθ[k + 1] - uθ[k]) * (0.5 * (uθ[k] + uθ[k + 1]) - u_z[k]) + (ks_hi - ks_lo)
+            -dm_z[k] * (uθ[k + 1] - uθ[k]) * (0.5 * (uθ[k] + uθ[k + 1]) - u_z[k]) + _kinetic_divergence(dmdt,uθ,k,nz)
         end
 
         # In optically thick LTE zones (`sc.rad_therm[k] == true`), row `L.it` represents total
@@ -1626,8 +1638,8 @@ end
         Ys_row = rws.row_z
         Yf_row = rws.row_f1
         fm_row = rws.row_f2
-        joint = cfg.hydro.balanced_isotope_flux
-        if joint
+        faces = nothing
+        if cfg.hydro.balanced_isotope_flux
             # Use the as-yet unwritten nuclear rows for the interior face
             # values. Each species copies its own faces into Yf_row before
             # overwriting that row. No temporary Dual matrix per assembly.
@@ -1636,19 +1648,8 @@ end
         end
         for i in 1:ny
             iy = idx_Y(L, i)
-            @inbounds for k in 1:nz
-                Ys_row[k] = Yθ[i, k]
-            end
-            Yf_row[1] = Ys_row[1]
-            fm_row[1] = zero(T)
-            @inbounds for j in 2:nz
-                Yf_row[j] = joint ? R[(j-1)*neqn+iy] :
-                    cfg.mesh.mode == :lagrangian ? zero(T) : graded_face(Ys_row, rθ, rcθ, ur[j], j, nz)
-                fm_row[j] = ltdc ? (-C_mix[j] * (Ys_row[j] - Ys_row[j - 1])) : zero(T)
-            end
-            Yf_row[nb] = (bc.outer_kind == :inflow && value(ur[nb]) < 0.0 && bc.Y_outer !== nothing && i <= length(bc.Y_outer)) ?
-                         T(bc.Y_outer[i]) : Ys_row[nz]
-            fm_row[nb] = zero(T)
+            _isotope_row!(Ys_row,Yf_row,fm_row,Yθ,i,faces,rws,bc,nz,
+                          cfg.mesh.mode == :lagrangian,ltdc)
             @inbounds for k in 1:nz
                 off = (k - 1) * neqn
                 R[off + iy] = (dmn[k] * Yn[i, k] - old.dm[k] * old.Y_nuc[i, k]) / dt +

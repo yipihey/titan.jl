@@ -1,0 +1,10 @@
+--- a/src/kinetics/H2Formal.jl
++++ b/src/kinetics/H2Formal.jl
+@@ -0,0 +1 @@
++const counts=zeros(Int,5,2,6)
+@@ -85,0 +87 @@
++    counts[1,1+diagnostics,6]+=length(bins)
+@@ -142,0 +145,3 @@
++        t = a+c
++        ix = mode === :variable ? 1 : mode === :thin ? 2 : mode === :unit ? 3 : mode === :continuum ? 4 : 5
++        counts[ix,1+diagnostics,abs(t)<=_UNIT_ROUNDING ? 1 : abs(t)<_THIN_DEPTH ? 2 : t<38 ? 3 : t<746 ? 4 : 5]+=1

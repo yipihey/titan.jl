@@ -58,7 +58,7 @@ using ..MultigroupOpacity: get_opacity_table, eval_multigroup_opacity!, vef_sour
 using ..LyaPressure: lya_sigma0_av, lya_escape_prob
 using ..TDC: TDCPar, _tdc_par, tdc_dmix, TDCGeom, TDCBack, fb_smooth, blob_sup, tdc_ay, tdc_flux,
              tdc_pturb, tdc_F!, tdc_gas_exchange!
-using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, lresp_dJ, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup, lresp_nlookup, lresp_nstore!
+using ..LinearResponse: lresp, lresp_frozen, lresp_eval_lifted, lresp_dJ, _direct_lift!, fe_conv_thermo, LRespCache, LRespEntry, lresp_base!, lresp_lookup, lresp_nlookup, lresp_nstore!
 import ..LinearResponse: lresp_aux
 
 """
@@ -516,13 +516,18 @@ function eval_eos(rho, Tgas, cfg::TitanConfig;
     return (p, u, cs)
 end
 
+# Nuclear mass fractions shared by the EOS, chemistry and column integrals.
+# Keep the historical total hydrogen convention, including deuterium.
+@inline _hydrogen_fraction(yp,yd) = NUC_AA[I_P]*yp + NUC_AA[I_D]*yd
+@inline _helium_fraction(y3,y4) = NUC_AA[I_HE3]*y3 + NUC_AA[I_HE4]*y4
+
 """Compute `(Ye, z2y, X, Y_he)` from `Y_nuc` if present, else primordial config composition."""
 @inline function comp_moments(cfg::TitanConfig, Y_nuc::Union{Nothing,AbstractVector})
     if Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
         Ye  = ye_of(Y_nuc)
         z2y = z2y_of(Y_nuc)
-        X   = NUC_AA[I_P] * Y_nuc[I_P] + NUC_AA[I_D] * Y_nuc[I_D]
-        Yhe = NUC_AA[I_HE3] * Y_nuc[I_HE3] + NUC_AA[I_HE4] * Y_nuc[I_HE4]
+        X   = _hydrogen_fraction(Y_nuc[I_P],Y_nuc[I_D])
+        Yhe = _helium_fraction(Y_nuc[I_HE3],Y_nuc[I_HE4])
         return (Ye, z2y, X, Yhe)
     end
     X   = cfg.microphysics.x_primordial
@@ -536,8 +541,8 @@ end
     if Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
         Ye  = convert(S, ye_of(Y_nuc))
         z2y = convert(S, z2y_of(Y_nuc))
-        X   = convert(S, NUC_AA[I_P] * Y_nuc[I_P] + NUC_AA[I_D] * Y_nuc[I_D])
-        Yhe = convert(S, NUC_AA[I_HE3] * Y_nuc[I_HE3] + NUC_AA[I_HE4] * Y_nuc[I_HE4])
+        X   = convert(S, _hydrogen_fraction(Y_nuc[I_P],Y_nuc[I_D]))
+        Yhe = convert(S, _helium_fraction(Y_nuc[I_HE3],Y_nuc[I_HE4]))
         return (Ye, z2y, X, Yhe)
     end
     X   = cfg.microphysics.x_primordial
@@ -560,8 +565,8 @@ end
     if Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
         Yp  = Y_nuc[I_P]
         Yd  = Y_nuc[I_D]
-        X_c = convert(S, NUC_AA[I_P] * Yp + NUC_AA[I_D] * Yd)
-        Y_c = convert(S, NUC_AA[I_HE3] * Y_nuc[I_HE3] + NUC_AA[I_HE4] * Y_nuc[I_HE4])
+        X_c = convert(S, _hydrogen_fraction(Yp,Yd))
+        Y_c = convert(S, _helium_fraction(Y_nuc[I_HE3],Y_nuc[I_HE4]))
         doh = cfg.microphysics.include_deuterium ?
               convert(S, _doh_from_yp_yd(Yp, Yd)) :
               convert(S, D_OVER_H)
@@ -939,60 +944,35 @@ function accum_lyman_cols!(N_col_H::Vector{T}, N_col_He1::Vector{T}, N_col_He2::
                            Y_nuc::Union{Nothing,AbstractMatrix} = nothing) where {T<:Real}
     nz = length(d)
     has_y = Y_nuc !== nothing && size(Y_nuc, 1) == NNUC_NS
-    if freeze_nonlocal
-        acc_H = 0.0; acc_He1 = 0.0; acc_He2 = 0.0
-        @inbounds for k in nz:-1:1
-            xDp_k = inc_D ? x[I_DP, k] : zero(T)
-            xHD_k = inc_D ? x[I_HD, k] : zero(T)
-            if has_y
-                Yp = Y_nuc[I_P, k]; Yd = Y_nuc[I_D, k]
-                X_k = convert(T, NUC_AA[I_P] * Yp + NUC_AA[I_D] * Yd)
-                Y_k = convert(T, NUC_AA[I_HE3] * Y_nuc[I_HE3, k] + NUC_AA[I_HE4] * Y_nuc[I_HE4, k])
-                doh_k = inc_D ? convert(T, _doh_from_yp_yd(Yp, Yd)) : convert(T, D_OVER_H)
-                sp = species_densities(d[k], X_k, Y_k, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
-                                       xDp = xDp_k, xHD = xHD_k, include_D = inc_D, d_over_h = doh_k)
-            else
-                sp = species_densities(d[k], X, Y, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
-                                       xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
-            end
-            dr_k = r[k + 1] - r[k]
-            N_out_H   !== nothing && (N_out_H[k]   = T(acc_H))
-            N_out_He1 !== nothing && (N_out_He1[k] = T(acc_He1))
-            N_out_He2 !== nothing && (N_out_He2[k] = T(acc_He2))
-            N_col_H[k]   = T(acc_H)   + sp.nH   * dr_k
-            N_col_He1[k] = T(acc_He1) + sp.nHe  * dr_k
-            N_col_He2[k] = T(acc_He2) + sp.nHep * dr_k
-            dr_f = value(dr_k)
-            acc_H   += value(sp.nH)   * dr_f
-            acc_He1 += value(sp.nHe)  * dr_f
-            acc_He2 += value(sp.nHep) * dr_f
+    acc_H = acc_He1 = acc_He2 = zero(T)
+    @inbounds for k in nz:-1:1
+        xDp_k = inc_D ? x[I_DP, k] : zero(T)
+        xHD_k = inc_D ? x[I_HD, k] : zero(T)
+        if has_y
+            Yp = Y_nuc[I_P, k]; Yd = Y_nuc[I_D, k]
+            X_k = convert(T, _hydrogen_fraction(Yp,Yd))
+            Y_k = convert(T, _helium_fraction(Y_nuc[I_HE3,k],Y_nuc[I_HE4,k]))
+            doh_k = inc_D ? convert(T, _doh_from_yp_yd(Yp, Yd)) : convert(T, D_OVER_H)
+        else
+            X_k, Y_k, doh_k = X, Y, D_OVER_H
         end
-    else
-        acc_H = zero(T); acc_He1 = zero(T); acc_He2 = zero(T)
-        @inbounds for k in nz:-1:1
-            xDp_k = inc_D ? x[I_DP, k] : zero(T)
-            xHD_k = inc_D ? x[I_HD, k] : zero(T)
-            if has_y
-                Yp = Y_nuc[I_P, k]; Yd = Y_nuc[I_D, k]
-                X_k = convert(T, NUC_AA[I_P] * Yp + NUC_AA[I_D] * Yd)
-                Y_k = convert(T, NUC_AA[I_HE3] * Y_nuc[I_HE3, k] + NUC_AA[I_HE4] * Y_nuc[I_HE4, k])
-                doh_k = inc_D ? convert(T, _doh_from_yp_yd(Yp, Yd)) : convert(T, D_OVER_H)
-                sp = species_densities(d[k], X_k, Y_k, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
-                                       xDp = xDp_k, xHD = xHD_k, include_D = inc_D, d_over_h = doh_k)
-            else
-                sp = species_densities(d[k], X, Y, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
-                                       xDp = xDp_k, xHD = xHD_k, include_D = inc_D)
-            end
-            dr_k = r[k + 1] - r[k]
-            N_out_H   !== nothing && (N_out_H[k]   = acc_H)
-            N_out_He1 !== nothing && (N_out_He1[k] = acc_He1)
-            N_out_He2 !== nothing && (N_out_He2[k] = acc_He2)
-            acc_H   = acc_H   + sp.nH   * dr_k
-            acc_He1 = acc_He1 + sp.nHe  * dr_k
-            acc_He2 = acc_He2 + sp.nHep * dr_k
-            N_col_H[k]   = acc_H
-            N_col_He1[k] = acc_He1
-            N_col_He2[k] = acc_He2
+        sp = species_densities(d[k], X_k, Y_k, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
+                               xDp=xDp_k, xHD=xHD_k, include_D=inc_D, d_over_h=doh_k)
+        dr_k = r[k + 1] - r[k]
+        N_out_H   !== nothing && (N_out_H[k]   = acc_H)
+        N_out_He1 !== nothing && (N_out_He1[k] = acc_He1)
+        N_out_He2 !== nothing && (N_out_He2[k] = acc_He2)
+        acc_H   += sp.nH   * dr_k
+        acc_He1 += sp.nHe  * dr_k
+        acc_He2 += sp.nHep * dr_k
+        N_col_H[k]   = acc_H
+        N_col_He1[k] = acc_He1
+        N_col_He2[k] = acc_He2
+        # Drop partials only after storing this shell's live diagonal.
+        if freeze_nonlocal
+            acc_H = T(value(acc_H))
+            acc_He1 = T(value(acc_He1))
+            acc_He2 = T(value(acc_He2))
         end
     end
     return nothing
@@ -1177,6 +1157,11 @@ end
 
 include("ZoneResponse.jl")
 include("IRPower.jl")
+# Activation temperature of the existing implicit network (K). Keep the
+# transport correction and the band approximation consistent with the
+# residual. This is a numerical model cutoff, not a physical ignition point.
+const NUCLEAR_MIN_T = 1.0e5
+
 include("IsotopeFlux.jl")
 include("ResidualAssembly.jl")
 """
@@ -1260,7 +1245,7 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
     Ydot_loc = zeros(Float64, ny, nz)
     RY       = Matrix{Float64}(undef, ny, nz)
     RY_cand  = Matrix{Float64}(undef, ny, nz)
-    faces_j  = joint ? Matrix{Float64}(undef, ny, nz) : Matrix{Float64}(undef, 0, 0)
+    faces_j  = joint ? Matrix{Float64}(undef, ny, nz) : nothing
     Ys_row   = Vector{Float64}(undef, nz)
     Yf_row   = Vector{Float64}(undef, nb)
     fm_row   = Vector{Float64}(undef, nb)
@@ -1277,7 +1262,7 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
             for i in 1:ny
                 Yθ_loc[i, k] = θ * Y_in[i, k] + (1.0 - θ) * old.Y_nuc[i, k]
             end
-            if Tθ[k] < 1.0e5
+            if Tθ[k] < NUCLEAR_MIN_T
                 for i in 1:ny
                     Ydot_loc[i, k] = 0.0
                 end
@@ -1287,18 +1272,7 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
         end
         joint && balanced_faces!(faces_j, Yθ_loc, rθ, rcθ, ur, nz)
         @inbounds for i in 1:ny
-            for k in 1:nz
-                Ys_row[k] = Yθ_loc[i, k]
-            end
-            Yf_row[1] = Ys_row[1]
-            fm_row[1] = 0.0
-            for j in 2:nz
-                Yf_row[j] = joint ? faces_j[i, j] : (is_lag ? 0.0 : vanleer_face(Ys_row, rθ, rcθ, ur[j], j, nz))
-                fm_row[j] = ltdc ? (-C_mix[j] * (Ys_row[j] - Ys_row[j - 1])) : 0.0
-            end
-            Yf_row[nb] = (bc.outer_kind == :inflow && ur[nb] < 0.0 && bc.Y_outer !== nothing && i <= length(bc.Y_outer)) ?
-                         Float64(bc.Y_outer[i]) : Ys_row[nz]
-            fm_row[nb] = 0.0
+            _isotope_row!(Ys_row,Yf_row,fm_row,Yθ_loc,i,faces_j,rws,bc,nz,is_lag,ltdc)
             for k in 1:nz
                 out[i, k] = (dmn[k] * Y_in[i, k] - old.dm[k] * old.Y_nuc[i, k]) / dt +
                             (dmdt[k + 1] * Yf_row[k + 1] - dmdt[k] * Yf_row[k]) +
@@ -1373,7 +1347,7 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
                 A_k[i, i] = dk
                 rhs_k[i]  = -RY[i, k]
             end
-            if Tθ[k] >= 1.0e5
+            if Tθ[k] >= NUCLEAR_MIN_T
                 for i in 1:ny
                     Y_du[i] = DType(θ * Y_cur[i, k] + (1.0 - θ) * old.Y_nuc[i, k], unit_p[i])
                 end

@@ -74,7 +74,7 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
         end
         if is_fixed_eul && ρ0 > 0.0 && ρ1 > 0.0
             # Crank–Nicolson Stage-1 (θ = 0.5, γ = 0.5858) fixed-Eulerian mass-draining positivity bound
-            # evaluated with the exact 2nd-order face-monotone `vanleer_face` fluxes used by `Residuals.jl`:
+            # evaluated with the same graded material fluxes as the mass residual.
             # eliminates fictitious O(Δr) donor-cell draining ceilings in quasi-steady power-law infall
             # while catching genuine cell-evacuation steps before Stage-1 density positivity fails.
             uL = st_1.u[k]; uR = st_1.u[k + 1]

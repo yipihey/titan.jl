@@ -12,6 +12,38 @@ function reference_excess(D,Ic,S,a,j,c)
     Float64.(full .- base)
 end
 
+@testset "Opaque H₂ segments retain both mean weights" begin
+    @test ceil(1075*log(big(2))) == 746
+    @test Float64(exp(-big(746))) == 0.0
+    @test H2Lines._weights(745.0)[1] == nextfloat(0.0)
+    @test !H2Lines._opaque_profile(1.,prevfloat(746.),1.)
+    @test !H2Lines._opaque_profile(-2.,747.,1.)
+    @test !H2Lines._opaque_profile(1.,big"746.0",1.)
+    for t in (746.,nextfloat(746.),1e4,2.0^54,floatmax(),Inf)
+        @test H2Lines._opaque_weights(t) === H2Lines._weights(t)
+    end
+    for (α,c) in ((1.,746.),(-1.,747.),(-254.,1000.),(1e5,1e6)), diag in (true,false)
+        @test H2Lines._opaque_profile(α,c,1.)
+        function sweep(mode)
+            I = reshape([0.,1.,3.,0.5],:,1)
+            D = copy(I)
+            moments = H2Lines._bins!(I,D,1,1,4,[0.,0.01,0.9,1.],fill(0.25,4),1.,α,0.3,c,
+                0.2,H2Lines._weights(c)...,1.,0.,0.,Val(diag),mode,0.)
+            (I,D,moments)
+        end
+        @test isequal(sweep(Val(:opaque)),sweep(Val(:variable)))
+    end
+end
+
+@testset "Opaque excess attenuation preserves both differences" begin
+    for x in (745.,746.,1e7,floatmax()), d in (nextfloat(0.),1e-20,0.1,1.,746.,floatmax())
+        e,q,w = H2Lines._weights(x)
+        _,qd,wd = H2Lines._weights(d)
+        reference = (-e*(d*qd),-d/(x+d)*(q-e+e*d*wd))
+        @test H2Lines._attenuation_change(x,d,e,q,w) === reference
+    end
+end
+
 @testset "Tiny signed H₂ depths retain the original arithmetic" begin
     h = H2Lines._UNIT_ROUNDING
     depths = [s*v for s in (-1.,1.) for v in
@@ -33,6 +65,26 @@ end
             end
             @test H2Lines._mean_change(t-c,c,t,p,series(c)[3],0.) === (t-c)*dd
         end
+    end
+end
+
+@testset "Population sweep on a uniformly thin profile" begin
+    h = H2Lines._UNIT_ROUNDING
+    edge = prevfloat(H2Lines._THIN_DEPTH)
+    profile = [0.,nextfloat(0.),h/edge,0.1,0.5,1.]
+    weights = [0.125,0.375,0.5,0.5,0.5,0.25]
+    for c in (-edge,-h,0.,h,edge), α in (-2edge,-edge,-h,0.,h,edge,2edge)
+        abs(c+α) < H2Lines._THIN_DEPTH || continue
+        for t in α .* profile .+ c
+            @test isequal(H2Lines._thin_weights(t),H2Lines._weights(t))
+        end
+        function sweep(mode)
+            I = reshape([0.,1.,3.,0.5,5.,7.],:,1)
+            moments = H2Lines._bins!(I,nothing,1,1,6,profile,weights,1.,α,0.3,c,
+                0.2,H2Lines._weights(c)...,1.,0.,0.,Val(false),mode,0.)
+            (I,moments)
+        end
+        @test isequal(sweep(Val(:thin)),sweep(Val(:variable)))
     end
 end
 

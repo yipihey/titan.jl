@@ -717,16 +717,19 @@ Three-body H₂ formation with He `2 H + He → H₂ + He` [cm⁶ s⁻¹]
 """
 @inline k32_ga08(T) = 6.9e-32 * T^(-0.4)
 
-# Validated v1 Deuterium / HD chemistry & cooling rates (PopIIIMaterial.jl:2054–2068)
-"""`H⁺ + D → H + D⁺` [cm³ s⁻¹] (Savin 2002, ApJ 566, 599; `10–2×10⁵ K`)."""
+# Deuterium and HD rates inherited from v1 (PopIIIMaterial.jl:2054–2068).
+# Savin (2002), Tables 1 and 2, gives separate fits for ground-state
+# charge transfer. Their ratio can cross unity even where the tabulated
+# forward rate is smaller. See docs/verification/graded-start/exchange/charge.md.
+"""`H⁺ + D → H + D⁺` [cm³ s⁻¹]. Savin fit at 2.7–200,000 K, v1 continuation above."""
 @inline hd_k50(T) = pval(T) <= 2.0e5 ? max(zero(T), 2.0e-10 * T^0.402 * exp(-37.1 / T) - 3.31e-17 * T^1.48) :
                                        2.5e-8 * (T / 2.0e5)^0.402
-"""`H + D⁺ → H⁺ + D` [cm³ s⁻¹] (Savin 2002, ApJ 566, 599; `10–2×10⁵ K`)."""
+"""`H + D⁺ → H⁺ + D` [cm³ s⁻¹]. Savin fit at 2.7–200,000 K."""
 @inline hd_k51(T) = 2.06e-10 * T^0.396 * exp(-33.0 / T) + 2.03e-9 * T^(-0.332)
-"""`H₂ + D⁺ → HD + H⁺` [cm³ s⁻¹] (Gerlich 1982; Galli & Palla 2002; `10–10⁴ K`)."""
+"""`H₂ + D⁺ → HD + H⁺` [cm³ s⁻¹]. Galli & Palla (2002), Table 1. Titan holds the fit constant above 10,000 K."""
 @inline hd_k52(T) = pval(T) <= 1.0e4 ? (l = log10(T); max(zero(T), 1.0e-9 * (0.417 + 0.846 * l - 0.137 * l * l))) :
                                        (1.609e-9 + zero(T))
-"""`HD + H⁺ → H₂ + D⁺` [cm³ s⁻¹] (Gerlich 1982; Galli & Palla 2002; `10–10⁴ K`)."""
+"""`HD + H⁺ → H₂ + D⁺` [cm³ s⁻¹]. Galli & Palla (2002), reaction 4. Extrapolated outside 30–600 K."""
 @inline hd_k53(T) = 1.1e-9 * exp(-488.0 / T)
 # The two fits in Glover & Abel (2008), Table A1, reaction 37, differ
 # by 6% at 2000 K. Use their last intersection in the measured overlap

@@ -1,0 +1,7 @@
+grid,field,steps,sonic,molecular
+coarse,compression,197,196,197
+coarse,shear,197,97,67
+fine,compression,197,197,184
+fine,shear,197,112,2
+fine_common,compression,197,197,185
+fine_common,shear,197,164,121

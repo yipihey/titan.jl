@@ -1,0 +1,13 @@
+diff --git a/src/kinetics/H2Lines.jl b/src/kinetics/H2Lines.jl
+index 89b07a89..884da1a5 100644
+--- a/src/kinetics/H2Lines.jl
++++ b/src/kinetics/H2Lines.jl
+@@ -68,0 +69,8 @@ end
++    # Even when the wings are transparent, individual line-centre bins
++    # can saturate. Below half the spacing toward zero at -1, expm1
++    # rounds to -1. Transmission can remain nonzero for much longer.
++    if t isa Float64 && t >= 38.0 # ceil(54 log(2))
++        t >= 746.0 && return _opaque_weights(t)
++        q = 1.0/t
++        return exp(-t),q,(1-q)/t
++    end

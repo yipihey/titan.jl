@@ -20,6 +20,12 @@ end
 # Move away from zero in optical depth. When x and d have the same
 # sign, the two terms in q(x) - exp(-x)*q(d) have that sign too.
 @inline function _attenuation_change(x,d,e,q,w)
+    # Once positive transmission has rounded to zero, both terms
+    # involving weights of the added depth vanish. Keep the original
+    # order of the remaining ratio and product, including signed zero.
+    if e isa Float64 && e == 0.0 && d isa Float64 && isfinite(d) && d > 0.0
+        return -e, -d/(x+d)*q
+    end
     _,qd,wd = _weights(d)
     difference = abs(x) < 1 ? x*(q-w) : q-e
     -e*(d*qd), -d/(x+d)*(difference+e*d*wd)
@@ -115,6 +121,17 @@ end
 @inline _continuum_profile(α,c,maxpath) = c isa Float64 && α isa Float64 &&
     maxpath isa Float64 && isfinite(c) && α*maxpath+c == c
 
+# At 746 = ceil(1075 log(2)), exp(-t) is below half the smallest
+# Float64 subnormal and expm1(-t) rounds to -1. The two mean weights
+# remain finite. Test both endpoints to include lines with gain.
+@inline _opaque_profile(α,c,maxpath) = c isa Float64 && α isa Float64 &&
+    maxpath isa Float64 && c >= 746.0 && α*maxpath+c >= 746.0
+
+@inline function _opaque_weights(t)
+    q = 1.0/t
+    0.0,q,(1-q)/t
+end
+
 # Only J_eff and β_eff enter the population solve. Compute the other
 # two moments with the final populations on the diagnostic pass.
 @inline function _bins!(I,D,i,lo,hi,profile,weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,
@@ -126,7 +143,9 @@ end
         Δv = weights[b]
         a = α*(ϕ*ds)
         j = η*(ϕ*ds)
-        e,q,w = mode === :variable ? _weights(a+c) : (ec,qc,wc)
+        e,q,w = mode === :variable ? _weights(a+c) :
+                mode === :thin ? _thin_weights(a+c) :
+                mode === :opaque ? _opaque_weights(a+c) : (ec,qc,wc)
         incident = I[b,i]
         I[b,i] = incident*e + (j+S)*q
         external = incident*q + S*w
@@ -230,15 +249,20 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             base = Ic[i]
             absorption = power = 0.0
             power,absorption = _wings!(I,D,i,first(active):lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
-            if !diagnostics && _unit_profile(α,c,maxpath)
-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(:unit),unit_beta)
+            # Keep the mode literal in each branch so Julia specializes the
+            # inner loop. Only population sweeps can skip the excess terms.
+            args = (I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,
+                    base,power,absorption,Val(diagnostics))
+            J,L,beta,Je,power,absorption = if !diagnostics && _unit_profile(α,c,maxpath)
+                _bins!(args...,Val(:unit),unit_beta)
             elseif _continuum_profile(α,c,maxpath)
-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:continuum),unit_beta)
+                _bins!(args...,Val(:continuum),unit_beta)
+            elseif _opaque_profile(α,c,maxpath)
+                _bins!(args...,Val(:opaque),unit_beta)
+            elseif !diagnostics && max(abs(c),abs(α*maxpath+c)) < _THIN_DEPTH
+                _bins!(args...,Val(:thin),unit_beta)
             else
-                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
-                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:variable),unit_beta)
+                _bins!(args...,Val(:variable),unit_beta)
             end
             power,absorption = _wings!(I,D,i,hi+1:last(active),grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.β_eff[i,k] += fraction*beta

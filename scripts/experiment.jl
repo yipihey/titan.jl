@@ -155,6 +155,19 @@ function append_row(path, row)
     end
 end
 
+# Keep the row width of histories started before first-refresh diagnostics.
+function stage_history(path)
+    extended = !isfile(path) || filesize(path)==0 ||
+               endswith(readline(path),",first_relative,first_thermal_zone")
+    (;path,extended)
+end
+
+function append_h2_stage(history,step,stage,b)
+    row = (;step,stage,b.solves,held_erg_s=b.held,escaped_erg_s=b.escaped,
+           b.relative,b.thermal,b.newton,b.gmres,b.predictions,b.first_thermal,b.thermal_zone)
+    append_row(history.path,history.extended ? (;row...,b.first_relative,b.first_thermal_zone) : row)
+end
+
 """Unscaled continuum equation errors in a successful coupled H₂ step.
 
 Integrate signed power residuals with the physical quadrature. Also sum
@@ -243,6 +256,11 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
     for name in ("solver","diagnostics","conservation","h2_stages","radiation_budget","radiation_midpoints","step_errors")
         trim_csv(joinpath(dir,name*".csv"),st.step)
     end
+    stages = stage_history(joinpath(dir,"h2_stages.csv"))
+    solver_file = joinpath(dir,"solver.csv")
+    # Preserve the existing column count on restart of a legacy ledger.
+    record_memory = !isfile(solver_file) || filesize(solver_file)==0 ||
+        endswith(readline(solver_file),",step_allocated_bytes,step_gc_s,process_peak_rss_bytes")
     # A crash may leave frames and milestone records ahead of the durable step.
     milestone_dir = joinpath(dir,"milestones")
     if isdir(milestone_dir)
@@ -343,7 +361,11 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             row = (;row...,h2_transfers=lines.transfers-transfers,h2_reuses=lines.reuses-reuses)
         end
         row = (;row..., time_lo_s=st.time_lo)
-        append_row(joinpath(dir,"solver.csv"),row)
+        if record_memory
+            row = (;row..., step_allocated_bytes=timing.bytes, step_gc_s=timing.gctime,
+                   process_peak_rss_bytes=status["process_peak_rss_bytes"])
+        end
+        append_row(solver_file,row)
         for k in keys(row)
             status[string(k)] = row[k]
         end
@@ -353,9 +375,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             append_row(joinpath(dir,"radiation_budget.csv"),radiation_budget(st,L,lines,res))
             for (label,b) in ((:midpoint,h2.midpoint),(:endpoint,h2.endpoint))
                 b === nothing && continue
-                append_row(joinpath(dir,"h2_stages.csv"),(;step=st.step,stage=label,b.solves,
-                    held_erg_s=b.held,escaped_erg_s=b.escaped,b.relative,b.thermal,
-                    b.newton,b.gmres,b.predictions,b.first_thermal,b.thermal_zone))
+                append_h2_stage(stages,st.step,label,b)
             end
         end
         ledger = res.mode == :trbdf2 ? check_trbdf2_energy(prev,stage,st,cfg,bc,res.dt_used;h2) :
@@ -421,19 +441,24 @@ function main(args)
     exchange = "--compensated-exchange" in options
     atomic_lines = "--compensated-atomic-lines" in options
     density = "--compensated-density" in options
-    function count_option(prefix,default)
+    function option(prefix,default,parse_value)
         matches = filter(startswith(prefix),options)
         isempty(matches) && return (default,false)
-        return parse(Int,split(only(matches),'=';limit=2)[2]),true
+        return parse_value(chopprefix(only(matches),prefix)),true
     end
+    count_option(prefix,default) = option(prefix,default,s->parse(Int,s))
     ir_rings,has_rings = count_option("--ir-rings=",1)
     bisect_log,has_splits = count_option("--bisect-log=",0)
-    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits ||
+    refine_log,has_refine = option("--refine-log=",nothing,s->Tuple(parse.(Int,split(s,','))))
+    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits+has_refine ||
         error("Unknown or repeated experiment option")
     exchange |= atomic_lines
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
     has_splits && (action!="run" || bisect_log<1) &&
         error("Logarithmic subdivision requires a fresh run and a positive count")
+    refine_log !== nothing && (action!="run" || has_splits || length(refine_log)!=2 ||
+                               refine_log[1]<1 || refine_log[2]<2) &&
+        error("Logarithmic subdivision requires a fresh run, positive count and at least two parts")
     (exchange || density) && !(action=="branch" || (action=="run" && source in ("eulerian","z19") &&
         mode in ("default","eulerian"))) && error("Storage changes require a new fixed cloud or branch")
     has_rings && (action!="run" || ir_rings<1) && error("IR rings require a fresh run and a positive count")
@@ -464,7 +489,11 @@ function main(args)
     transient_ir = matched_ir || reconstruct_ir || ir_rings>1 || (exchange && action=="run") ||
         (length(args)>=24 && parse(Bool,args[24]))
     iteration = length(args)>=25 ? args[25] : ""
-    isempty(iteration) || !isempty(path) || error("Line iteration requires H₂ tables")
+    change_iteration = !isempty(iteration) || local_start
+    if change_iteration
+        action in ("run","branch") && !isempty(path) ||
+            error("Line iteration changes require a new run or branch with H₂ tables")
+    end
     transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
     red_density = length(args)>=23 && parse(Bool,args[23])
     red_density && !(action=="run" && source=="eulerian") && error("Red density requires fresh eulerian data")
@@ -487,13 +516,17 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,bisect_log,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,bisect_log,refine_log,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
             h2_tables=tables,h2_spectrum,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
     lines = tables === nothing ? nothing : H2Coupling(tables,prob.st.nz)
-    if !isempty(threshold) || !isempty(iteration) || parse(Bool,gravity) || !isempty(diffusion) || cia || precond_lw || correct_groups || local_start || balanced
-        action == "run" || error("Only new clouds accept changes to gravity, convection and line controls")
+    fresh_only = !isempty(threshold) || parse(Bool,gravity) || !isempty(diffusion) ||
+                 cia || precond_lw || correct_groups || balanced
+    fresh_only && action != "run" && error("These physics and tolerance changes require a new cloud")
+    if fresh_only || change_iteration
+        action=="branch" && isempty(prob.cfg.microphysics.h2_tables_sha256) &&
+            error("Cannot introduce coupled H₂ transfer on a branch")
         d = Titan.Config.config_to_dict(prob.cfg)
         precond_lw && (d["solver"]["precond_lw"] = true)
         local_start && (d["solver"]["h2_local_start"] = true)

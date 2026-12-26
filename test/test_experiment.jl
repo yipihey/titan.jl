@@ -3,6 +3,22 @@ using Titan, Test, TOML
 include(joinpath(@__DIR__,"..","scripts","experiment.jl"))
 using .Experiment
 
+@testset "H₂ refresh diagnostics preserve resumed stage columns" begin
+    mktempdir() do dir
+        path = joinpath(dir,"h2_stages.csv")
+        b = (;solves=2,held=1.,escaped=1.,relative=0.,thermal=0.,newton=8,gmres=30,
+             predictions=0,first_thermal=1e-7,thermal_zone=1,first_relative=0.02,first_thermal_zone=9)
+        Experiment.append_h2_stage(Experiment.stage_history(path),1,:midpoint,b)
+        Experiment.append_h2_stage(Experiment.stage_history(path),1,:endpoint,b)
+        header,mid,lastrow = readlines(path)
+        @test endswith(header,",first_relative,first_thermal_zone")
+        @test endswith(mid,",0.02,9") && endswith(lastrow,",0.02,9")
+        write(path,first(split(header,",first_relative"))*"\n")
+        Experiment.append_h2_stage(Experiment.stage_history(path),2,:midpoint,b)
+        @test all(row->length(split(row,','))==12,readlines(path))
+    end
+end
+
 @testset "Record the active Titan load mode on exact resumes" begin
     runtime = Experiment.runtime_signature()
     mode = runtime["titan_load_mode"]
@@ -51,6 +67,7 @@ end
         @test_throws ErrorException Experiment.main([args;"--compensated-density"])
         @test_throws ErrorException Experiment.main([args;"--compensated-atomic-lines"])
         @test_throws "Logarithmic subdivision requires a fresh run" Experiment.main([args;"--bisect-log=3"])
+        @test_throws "Logarithmic subdivision requires a fresh run" Experiment.main([args;"--refine-log=2,4"])
     end
     args = ["run","unused","z19","12","-1","default","0.03","0","1e6","1","1","1e15"]
     # All four options must reach their own checks regardless of order.
@@ -87,6 +104,12 @@ end
         @test isequal(Experiment.restore(split_dir).st.r,grid)
         @test isequal(Experiment.restore(cont).st.r,grid)
         before=read(joinpath(split_dir,"ck","ck_000000001.h5"))
+        ledger = joinpath(split_dir,"solver.csv")
+        counters = ["step_allocated_bytes","step_gc_s","process_peak_rss_bytes"]
+        @test split(readline(ledger),',')[end-2:end]==counters
+        if balanced # also exercise the old schema during a real restart
+            write(ledger,join((join(split(r,',')[1:end-3],',') for r in readlines(ledger)),"\n")*"\n")
+        end
         open(joinpath(split_dir,"solver.csv"),"a") do io
             println(io,"9999,stale")
         end
@@ -115,6 +138,13 @@ end
         status = TOML.parsefile(joinpath(split_dir,"status.toml"))
         @test status["h2_cooling"] == "analytic" && !status["h2_ali_coupled"]
         @test status["step_allocated_bytes"] > 0 && status["process_peak_rss_bytes"] > 0
+        header,first_step,last_step = split.(readlines(ledger),',')
+        @test length(header)==length(first_step)==length(last_step)
+        if balanced
+            @test last(header)=="time_lo_s"
+        else
+            @test last_step[end-2:end]==[string(status[k]) for k in counters]
+        end
     end
 end
 end
@@ -201,7 +231,10 @@ end
     d["solver"]["dterr_rtol"] = eps(Float64)
     strict = Titan.Config.config_from_dict(d)
     error_log = NamedTuple[]
-    r = advance_step!(st,nk,strict,bc,L;error_log)
+    stage_log = NamedTuple[]
+    r = advance_step!(st,nk,strict,bc,L;error_log,stage_log)
+    @test [e.stage for e in stage_log] == [:tr, :bdf]
+    @test all(e -> e.status == :converged && e.attempt == 1, stage_log)
     @test !r.ok && r.mode == :error_floor
     @test !only(error_log).accepted && only(error_log).value==r.err_est
     @test isfinite(r.err_est) && r.err_est > TRBDF2_ACCEPT_LIMIT
@@ -210,9 +243,20 @@ end
     @test NewtonKrylov._BAND_CHUNK == 25 && length(nk.δd_band) == nk.n
 
     stage = copy(st)
+    plain = copy(st)
+    plain_nk = NKWorkspace(L.neqn, st.nz+1)
+    traced_nk = NKWorkspace(L.neqn, st.nz+1)
     for _ in 1:2
         empty!(error_log)
-        step = advance_step!(st,nk,cfg,bc,L;st_g_out=stage,error_log)
+        empty!(stage_log)
+        gm = traced_nk.gmres_total
+        step = advance_step!(st,traced_nk,cfg,bc,L;st_g_out=stage,error_log,stage_log)
+        @test isequal(step,advance_step!(plain,plain_nk,cfg,bc,L))
+        @test isequal(st,plain)
+        @test sum(e.gmres for e in stage_log) == traced_nk.gmres_total - gm
+        @test all(e -> e.wall_s >= 0 && e.dt_s > 0, stage_log)
+        @test last(stage_log).dt_s == step.dt_used
+        @test sum(e.newton for e in stage_log if e.attempt == last(stage_log).attempt) == step.niters
         @test step.ok && step.mode == :trbdf2
         @test count(e->e.accepted,error_log)==1 && last(error_log).accepted
         @test last(error_log).value==step.err_est && last(error_log).dt_s==step.dt_used

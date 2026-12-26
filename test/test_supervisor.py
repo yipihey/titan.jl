@@ -200,6 +200,26 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse(out.exists())
 
+    def test_log_refinement(self):
+        out = self.root/"quarter"
+        base = ["titan","run","z19","--out",str(out),"--nz","209","--core-cells","4"]
+        for n,p in ((0,4),(35,1),(52,4)):
+            argv = base+["--refine-log",str(n),str(p)]
+            with patch.object(sys,"argv",argv),self.assertRaisesRegex(ValueError,"refine-log"):
+                cli.main()
+        self.assertFalse(out.exists())
+        argv = base+["--refine-log","35","4"]
+        with patch.object(sys,"argv",argv+["--bisect-log","35"]),patch.object(sys,"stderr",io.StringIO()), self.assertRaises(SystemExit):
+            cli.main()
+        def worker(script,*args):
+            self.assertIn("--refine-log=35,4",args)
+            (out/"status.toml").write_text('step=1\nstate="target"\n')
+        with (patch.object(sys,"argv",argv),patch.object(cli,"julia",worker),
+              patch.object(cli,"provenance",return_value=({"files":{},"git":"test","args":argv[1:]},b"")),
+              patch.object(sys,"stdout",io.StringIO())):
+            cli.main()
+        self.assertTrue((out/"status.toml").is_file())
+
     def test_red_density_is_a_red_inflow_choice(self):
         for problem,opts in (("z19",["--cloud-msun","20000"]),("abn02",[]),("eulerian",[])):
             argv = ["titan","run",problem,"--out",str(self.root/"unused"),"--red-density",*opts]
@@ -264,16 +284,45 @@ class Supervisor(unittest.TestCase):
         self.assertFalse((self.root / ".writer").exists())
 
     def test_branch_pins_read_only_parent(self):
+        self.check_parent([])
+
+    def test_branch_can_change_iteration_without_changing_parent(self):
+        tables = self.root/"tables"
+        tables.mkdir()
+        options = ["--h2-tables",str(tables),"--h2-iteration","midpoint_secant","--h2-local-start"]
+        original = cli.read
+        def read(path):
+            return {} if path.name=="tables.toml" else original(path)
+        with patch.object(cli,"read",read):
+            self.check_parent(options)
+        with patch.object(sys,"argv",["titan","resume",str(self.root/"src"),*options]), \
+             patch.object(sys,"stderr",io.StringIO()), self.assertRaises(SystemExit):
+            cli.main()
+
+    def test_branch_rejects_prediction_without_fixed_trbdf2(self):
+        (self.root/"latest.toml").touch()
+        out = self.root/"unused"
+        argv = ["titan","branch",str(self.root),"--out",str(out),"--h2-local-start"]
+        for mesh,method in (("lagrangian","trbdf2"),("eulerian","be")):
+            (self.root/"config.toml").write_text(f'[mesh]\nmode="{mesh}"\n[solver]\nintegrator="{method}"\n')
+            with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"TR-BDF2"):
+                cli.main()
+            self.assertFalse(out.exists())
+
+    def check_parent(self,options):
         src = self.root / "src"
         child = self.root / "child"
         (src / "ck").mkdir(parents=True)
         ck = src / "ck/step.h5"
         ck.write_bytes(b"test state")
         (src / "latest.toml").write_text(f'file="step.h5"\nsha256="{cli.sha(ck)}"\n')
-        (src / "config.toml").write_text("[microphysics]\n")
+        config = "[microphysics]\n"
+        if options:
+            config += 'h2_tables_sha256="pinned"\n[mesh]\nmode="eulerian"\n[solver]\nintegrator="trbdf2"\nh2_iteration="secant"\n'
+        (src / "config.toml").write_text(config)
         for name in ("boundary.toml", "provenance.json"):
             (src / name).touch()
-        argv = ["titan", "branch", str(src), "--out", str(child), "--rtol", "0.005"]
+        argv = ["titan", "branch", str(src), "--out", str(child), "--rtol", "0.005", *options]
         meta = {"files": {}, "git": "test", "args": argv}
 
         def fake_julia(script, action, out, source, *args):
@@ -283,6 +332,9 @@ class Supervisor(unittest.TestCase):
                 (Path(source) / "ck/step.h5").read_bytes(), ck.read_bytes()
             )
             self.assertEqual(args[1], 0.005)
+            self.assertEqual(args[21], "midpoint_secant" if options else "")
+            self.assertEqual(args[27], "true" if options else "false")
+            self.assertEqual((Path(source)/"config.toml").read_text(),config)
             (out / "status.toml").write_text('step=1\nstate="target"\nr_ph=nan\n')
 
         with (
@@ -298,6 +350,7 @@ class Supervisor(unittest.TestCase):
             cli.sha(ck),
         )
         self.assertIsNone(cli.info(child)["r_ph"])
+        self.assertEqual((src/"config.toml").read_text(),config)
         self.assertFalse(cli.info(child)["writer_lock"])
 
     def test_coupled_resume_requires_tables_before_launch(self):

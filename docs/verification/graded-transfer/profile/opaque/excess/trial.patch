@@ -1,0 +1,21 @@
+--- a/src/kinetics/H2Formal.jl
++++ b/src/kinetics/H2Formal.jl
+@@ -166 +166,17 @@
+-            Dout,Davg = _excess(D[b,i],base,S,a,j,c,e,q,w,ec,qc,wc)
++            if mode === :opaque && a > 0 && isfinite(a)
++                # Both transmissions are zero. Keep the reference ordering
++                # for the mean weights, including when c+a rounds to c.
++                t = a+c
++                dq = -a/t*qc
++                if S >= c*base
++                    dw = t > c ? (-dq-a*wc)/t : (-dq-a*w)/c
++                    Dout = e*D[b,i] + q*(j-a*base) + dq*(S-c*base)
++                    Davg = q*D[b,i] + w*(j-a*base) + dw*(S-c*base)
++                else
++                    B = S/c
++                    Dout = e*D[b,i] + (-ec)*(base-B) + q*(j-a*B)
++                    Davg = q*D[b,i] + dq*(base-B) + w*(j-a*B)
++                end
++            else
++                Dout,Davg = _excess(D[b,i],base,S,a,j,c,e,q,w,ec,qc,wc)
++            end

@@ -11,6 +11,36 @@ from refinement_cost import check_proposals, interval, interval_end, requested_t
 
 
 class CloudPrefix(unittest.TestCase):
+    def test_explicit_tolerance_trial(self):
+        base = dict(solver=dict(dterr_rtol=.0003125,newton_tol=1e-10),nz=209)
+        trial = dict(base,solver=dict(base["solver"],dterr_rtol=.00125))
+        prefix.check_trial_tolerance(base,trial,.00125)
+        for changed,rtol in [(base,.0003125),(trial,.0025),(dict(trial,nz=137),.00125),
+                             (dict(trial,solver=dict(trial["solver"],newton_tol=1e-9)),.00125)]:
+            with self.assertRaises(ValueError):
+                prefix.check_trial_tolerance(base,changed,rtol)
+        with self.assertRaisesRegex(ValueError,"both"):
+            prefix.continuation_step(None,None,pair={},trial_rtol=.00125)
+
+    def test_pinned_solver_sources(self):
+        roots = (self.run,self.out)
+        pair = {"changed":["src/kernel.jl"]}
+        records = []
+        for root,key in zip(roots,("parent","child")):
+            folder = root/"source/src"
+            folder.mkdir(parents=True)
+            (folder/"kernel.jl").write_text(key)
+            (root/"provenance.json").write_text(key)
+            pair[key] = prefix.file_digest(root/"provenance.json")
+            records.append({"files":{"src/kernel.jl":prefix.file_digest(folder/"kernel.jl")}})
+        prefix.verify_solver_pair(*roots,*records,pair)
+        for bad in (dict(pair,changed=[]),dict(pair,child=pair["parent"])):
+            with self.assertRaises(ValueError):
+                prefix.verify_solver_pair(*roots,*records,bad)
+        (self.out/"source/src/kernel.jl").write_text("modified")
+        with self.assertRaisesRegex(ValueError,"Changed archived"):
+            prefix.verify_solver_pair(*roots,*records,pair)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

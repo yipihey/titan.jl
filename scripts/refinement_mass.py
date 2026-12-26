@@ -11,7 +11,7 @@ import sys
 import tomllib
 
 from compare_cloud_states import read, shell_volume
-from refinement_cost import cost
+from refinement_cost import cost, remaining, stamp
 from refinement_heat import validate_pass
 
 
@@ -68,7 +68,7 @@ def audit(root, out, **kwargs):
                     abs(float(i[k])) for i in sub for k in ("dE_tot","flux_work","src_net"))):
                 raise ValueError("Inconsistent energy ledger")
             yield dict(step=step,bins=n,accepted=len(sub),duration_s=dt,
-                       clock_s=t-float(sub[0]["from_s"]),inflow_g=mdot*dt,**m,
+                       clock_s=remaining(stamp(sub[0],"from"),stamp(sub[-1],"time")),inflow_g=mdot*dt,**m,
                        missing_g=mdot*dt-m["delta_g"],dE_erg=change,work_erg=work,
                        sources_erg=source,imbalance_erg=residual,
                        absolute_imbalance_erg=math.fsum(abs(float(x["imbalance"])) for x in sub))

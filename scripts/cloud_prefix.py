@@ -23,15 +23,82 @@ def file_digest(path):
         return hashlib.file_digest(stream,"sha256").hexdigest()
 
 
-def continuation_step(root,child):
-    """Require identical solver, inputs and all checkpoint datasets at the join."""
+def verify_sources(directory,record):
+    if not record["files"]:
+        raise ValueError("Missing archived source files")
+    for name,digest in record["files"].items():
+        path = directory/"source"/name
+        if (not path.resolve().is_relative_to((directory/"source").resolve())
+                or file_digest(path)!=digest):
+            raise ValueError(f"Changed archived file {name}")
+
+
+def verify_solver_pair(root,child,parent,meta,pair):
+    """Check the two pinned archives and the complete list of changed source files."""
+    for directory,record,key in ((root,parent,"parent"),(child,meta,"child")):
+        if file_digest(directory/"provenance.json")!=pair[key]:
+            raise ValueError("Unrecognized solver provenance")
+        verify_sources(directory,record)
+    a,b = parent["files"],meta["files"]
+    if (a.keys()!=b.keys() or sorted(k for k in a if a[k]!=b[k])!=pair["changed"]
+            or any(not k.startswith("src/") for k in pair["changed"])):
+        raise ValueError("Unexpected solver differences")
+
+
+def verify_trial_tolerance(root,child,name,rtol):
+    """Compare a tolerance branch, including the complete initial state."""
+    from compare_cloud_states import checkpoint_config, read
+    runtime = tomllib.loads((child/"parent/latest.toml").read_text())["runtime"]
+    if runtime!=tomllib.loads((child/"latest.toml").read_text())["runtime"]:
+        raise ValueError("Different runtime on tolerance trial")
+    configs,layouts = [],[]
+    for run in (root,child):
+        path = run/"ck"/name
+        config = tomllib.loads((run/"config.toml").read_text())
+        if checkpoint_config(read(path,include_h2=False)[0])!=config:
+            raise ValueError("Embedded configuration differs from run")
+        # Only the config and format are allowed at the root. h5diff
+        # still checks every nested attribute, including controller state.
+        header = subprocess.check_output(["h5dump","-H",path],text=True)
+        if (sorted(re.findall(r'^   ATTRIBUTE "([^"]+)"',header,re.M))!=["config_toml","format_version"]
+                or attributes(path,"/format_version")!=['"titan-v2.4"']):
+            raise ValueError("Unexpected checkpoint schema")
+        # h5diff can compare only the intersection of two trees. Require
+        # matching layouts except for the length of the TOML string.
+        layouts.append(re.sub(r'(ATTRIBUTE "config_toml"\s*\{\s*DATATYPE\s+H5T_STRING\s*\{\s*STRSIZE )\d+',
+                              r'\1N',header.split("\n",1)[1]))
+        configs.append(config)
+    if layouts[0]!=layouts[1]:
+        raise ValueError("Changed checkpoint layout")
+    check_trial_tolerance(*configs,rtol)
+
+
+def check_trial_tolerance(parent,trial,rtol):
+    original = parent["solver"]["dterr_rtol"]
+    expected = dict(parent,solver=dict(parent["solver"],dterr_rtol=rtol))
+    if (not 0<rtol<math.inf or original==rtol or trial!=expected
+            or type(trial["solver"]["dterr_rtol"]) is not float):
+        raise ValueError("Expected only the specified dterr_rtol change")
+
+
+def continuation_step(root,child,*,pair=None,trial_rtol=None):
+    """Require exact continuation unless a specific comparison is requested."""
+    if pair is not None and trial_rtol is not None:
+        raise ValueError("Cannot change both solver and tolerance")
     parent = json.loads((root/"provenance.json").read_text())
     meta = json.loads((child/"provenance.json").read_text())
     if (meta["args"][0]!="branch" or
-            meta["parent_provenance_sha256"]!=file_digest(root/"provenance.json") or
-            any(meta[k]!=parent[k] for k in ("git","files"))):
+            meta["parent_provenance_sha256"]!=file_digest(root/"provenance.json")):
+        raise ValueError("Different parent or solver")
+    if pair is not None:
+        if not parent["files"] or not pair["changed"]:
+            raise ValueError("Missing solver changes")
+        verify_solver_pair(root,child,parent,meta,pair)
+    elif any(meta[k]!=parent[k] for k in ("git","files")):
         raise ValueError("Different parent or solver")
     for name in ("config.toml","boundary.toml","Manifest.toml","changes.patch"):
+        if name=="config.toml" and trial_rtol is not None:
+            continue
         if file_digest(root/name)!=file_digest(child/name):
             raise ValueError(f"Different continuation input {name}")
     record = meta["parent"]
@@ -42,7 +109,13 @@ def continuation_step(root,child):
         raise ValueError("Changed parent checkpoint")
     # Writing the HDF5 container again can change timestamps. Check every
     # dataset and attribute including angular history and controller state.
-    if subprocess.run(["h5diff","-q",root/"ck"/name,child/"ck"/name]).returncode:
+    flags = []
+    if trial_rtol is not None:
+        verify_sources(root,parent)
+        verify_sources(child,meta)
+        verify_trial_tolerance(root,child,name,trial_rtol)
+        flags = ["--exclude-attribute","/"]
+    if subprocess.run(["h5diff","-q",*flags,root/"ck"/name,child/"ck"/name]).returncode:
         raise ValueError("Continuation checkpoint differs from its parent")
     return step
 
@@ -100,6 +173,18 @@ def clock(path, *, precise=False):
     return (int(step), *map(float,parts))
 
 
+def time_sum(a,b):
+    """TwoSum, with the same separate roundings as solver/TargetTime.jl."""
+    hi = a+b
+    v = hi-a
+    return hi,(a-(hi-v))+(b-v)
+
+
+def clock_after(previous,dt):
+    hi,error = time_sum(previous[0],dt)
+    return time_sum(hi,error+previous[1])
+
+
 def valid_advance(previous, current, dt):
     t, lo = previous
     end, tail = current
@@ -107,14 +192,8 @@ def valid_advance(previous, current, dt):
         return False
     # Reproduce each rounding separately. A requested output may discard
     # only the rounding of its final duration, never a tick at the epoch.
-    hi = t + dt
-    v = hi - t
-    residual = ((t - (hi - v)) + (dt - v)) + lo
-    if hi + residual != end:
-        return False
-    v = end - hi
-    error = (hi - (end - v)) + (residual - v)
-    return tail == error or (tail == 0 and math.fsum((end,-t,-lo)) == dt)
+    hi,error = clock_after(previous,dt)
+    return hi == end and (tail == error or (tail == 0 and math.fsum((end,-t,-lo)) == dt))
 
 
 def collect(run, stop, *, input_files=INPUTS, start=0):
@@ -211,6 +290,11 @@ if __name__ == "__main__":
     parser.add_argument("out", type=Path)
     parser.add_argument("--parent",type=Path,
                         help="Verify a continuation against this parent and use absolute step numbers.")
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument("--solver-pair",type=Path,
+                        help="Require a specific audited parent and child provenance pair and source changes.")
+    comparison.add_argument("--trial-rtol",type=float,
+                        help="Verify a v2.4 trial whose only changed input is this dterr_rtol.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--at-least",action="store_true",
                       help="Verify the entire record, requiring at least STOP steps.")
@@ -220,6 +304,9 @@ if __name__ == "__main__":
            for run in (args.run,args.parent) if run):
         parser.error("Keep the record outside the managed run")
     stop = recorded_stop(args.out,args.stop) if args.at_least else args.stop
-    start = continuation_step(args.parent,args.run) if args.parent else 0
+    if (args.solver_pair or args.trial_rtol is not None) and not args.parent:
+        parser.error("A comparison requires --parent")
+    pair = json.loads(args.solver_pair.read_text()) if args.solver_pair else None
+    start = continuation_step(args.parent,args.run,pair=pair,trial_rtol=args.trial_rtol) if args.parent else 0
     publish(args.out, collect(args.run, stop, start=start), args.extend)
     print(f"Verified through step {stop} ({stop-start+1} checkpoints)")
