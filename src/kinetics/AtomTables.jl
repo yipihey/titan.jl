@@ -35,7 +35,11 @@ struct CRLine
     is_res::Bool       # true for ALL ground-state resonance/Lyman lines (l == 1)
     sigma0_T1::Float64 # derived line-center cross-section factor σ_0(T) * √T [cm² K^{1/2}]
     av_T1::Float64     # derived natural Voigt damping factor a_v(T) * √T = Γ_u / (4π Δν_D(1 K)) [K^{1/2}]
+    dv_idx::Int        # index into `CRAtom.unique_dv_ub`
 end
+
+CRLine(l, u, g_line, ΔE, Aul, g_ratio, dv_ub, is_res, sigma0_T1, av_T1) =
+    CRLine(l, u, g_line, ΔE, Aul, g_ratio, dv_ub, is_res, sigma0_T1, av_T1, 0)
 
 struct CRTwoPhoton
     l::Int
@@ -45,7 +49,11 @@ struct CRTwoPhoton
     A2::Float64       # two-photon decay rate [s⁻¹]
     g_ratio::Float64  # g_u / g_l
     dv_ub::Float64    # v_ub[u] - v_ub[l] [cm³]
+    dv_idx::Int       # index into `CRAtom.unique_dv_ub`
 end
+
+CRTwoPhoton(l, u, g_mid, ΔE, A2, g_ratio, dv_ub) =
+    CRTwoPhoton(l, u, g_mid, ΔE, A2, g_ratio, dv_ub, 0)
 
 struct CRColl
     l::Int
@@ -61,10 +69,11 @@ struct CRColl
     Z::Int                     # kind 2,3
     A_life::Float64            # kind 3: max(A_life[l], A_life[u])
     jidx::Int                  # kind 2: index into `CRAtom.jexc` (shared Johnson factors of equal (ni, nj, Z)); else 0
+    dv_idx::Int                # index into `CRAtom.unique_dv_ub`
 end
 
-CRColl(l, u, kind::UInt8, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life) =
-    CRColl(l, u, kind, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life, 0)
+CRColl(l, u, kind::UInt8, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life, jidx::Int = 0) =
+    CRColl(l, u, kind, ΔE, g_ratio, dv_ub, scups, scale, ni, nj, Z, A_life, jidx, 0)
 
 struct CRIon
     kind::UInt8       # 1=Voronov (1997) ground state (He I 1¹S, H I 1s, He II 1s), 2=Johnson (1972)
@@ -165,6 +174,9 @@ struct CRAtom
     jion::Vector{JohnsonIonPre}         # unique Johnson ionization factor sets, indexed by `CRIon.jidx`
     bf_sets::Vector{CRBFSet}            # unique bound-free node sets, indexed by `CRBFPanel.set`
     n_bf_nodes::Int                     # total number of nodes over `bf_sets`
+    unique_dv_ub::Vector{Float64}       # unique Potekhin `dv_ub` values across lines, 2γ, and collisions (`[1] == 0.0`)
+    unique_v_ub::Vector{Float64}        # unique Potekhin `v_ub` values across resolved bound levels `1..N`
+    lev_v_idx::Vector{Int}              # per-level index into `unique_v_ub`
     uid::Int                            # process-unique id
     ttab_lck::Threads.SpinLock          # lazy init lock for Quintic-Hermite _TRateTable
     ttab::Base.RefValue{Union{Nothing,_TRateTable}}
@@ -495,12 +507,46 @@ function build_cr_atom(atom::AtomModel, ng::Int, edges_ev::Vector{Float64};
         bf_panels[i][k] = CRBFPanel(pan.g, pan.E_lo_erg, pan.hν, pan.w4πσ, pan.w4πσ_hν, pan.Bpref, id)
     end
 
+    # Deduplicate exact IEEE-754 Potekhin excluded-volume differences `dv_ub` (index 1 === 0.0) and level `v_ub`
+    unique_dv_ub = Float64[0.0]
+    dv_map = Dict{UInt64,Int}(reinterpret(UInt64, 0.0) => 1)
+    @inline function _reg_dv!(dv::Float64)
+        dv == 0.0 && return 1
+        return get!(dv_map, reinterpret(UInt64, dv)) do
+            push!(unique_dv_ub, dv)
+            length(unique_dv_ub)
+        end
+    end
+    for (k, ln) in enumerate(lines)
+        lines[k] = CRLine(ln.l, ln.u, ln.g_line, ln.ΔE, ln.Aul, ln.g_ratio, ln.dv_ub,
+                          ln.is_res, ln.sigma0_T1, ln.av_T1, _reg_dv!(ln.dv_ub))
+    end
+    for (k, tp) in enumerate(twoph)
+        twoph[k] = CRTwoPhoton(tp.l, tp.u, tp.g_mid, tp.ΔE, tp.A2, tp.g_ratio, tp.dv_ub, _reg_dv!(tp.dv_ub))
+    end
+    for (k, c) in enumerate(colls)
+        colls[k] = CRColl(c.l, c.u, c.kind, c.ΔE, c.g_ratio, c.dv_ub, c.scups, c.scale,
+                          c.ni, c.nj, c.Z, c.A_life, c.jidx, _reg_dv!(c.dv_ub))
+    end
+    unique_v_ub = Float64[]
+    v_map = Dict{UInt64,Int}()
+    lev_v_idx = Vector{Int}(undef, N)
+    for i in 1:N
+        vi = v_ub[i]
+        lev_v_idx[i] = get!(v_map, reinterpret(UInt64, vi)) do
+            push!(unique_v_ub, vi)
+            length(unique_v_ub)
+        end
+    end
+
     return CRAtom(atom.name, atom.Z, N, ng_in, atom.gplus, mass_lam_ratio,
                   E, g, χ, v_ub, shell_n, lo_ev, hi_ev,
                   lines, twoph, colls, ions, bf_panels,
                   eos_tail, rec_tail, top_indices, g_top, E_top, v_top,
                   hi_bf[1:(end - 1)] .* EV_ERG,
-                  jexc, jion, bf_sets, n_bf_nodes, _new_cratom_uid(),
+                  jexc, jion, bf_sets, n_bf_nodes,
+                  unique_dv_ub, unique_v_ub, lev_v_idx,
+                  _new_cratom_uid(),
                   Threads.SpinLock(), Ref{Union{Nothing,_TRateTable}}(nothing))
 end
 
@@ -565,35 +611,58 @@ function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
     end
     copyto!(Uv, Bv)
     _ldiv_small!(Av, piv, Uv)
-    @inbounds for k in 1:2, i in 1:m
-        sacc = ForwardDiff.partials(B[i, k]).values
-        for j in 1:m
-            u = Uv[j, k]
-            pa = ForwardDiff.partials(A[i, j]).values
-            sacc = _sub_scaled(sacc, pa, u)
-        end
+    u_fin = all(isfinite, Uv)
+    @inbounds for i in 1:m
+        pb1 = ForwardDiff.partials(B[i, 1]).values
+        pb2 = ForwardDiff.partials(B[i, 2]).values
         for c in 1:C
-            Rhs[i, 2 * (c - 1) + k] = sacc[c]
+            col1 = 2 * c - 1
+            Rhs[i, col1]     = pb1[c]
+            Rhs[i, col1 + 1] = pb2[c]
         end
     end
-    @inbounds for c in 1:C
-        c1 = 2 * c - 1
-        c2 = 2 * c
-        nz_col = false
+    # Column-major single-pass contraction B_partials - A_partials * Uv (exact ascending j = 1..m addition order!)
+    @inbounds for j in 1:m
+        u1 = Uv[j, 1]
+        u2 = Uv[j, 2]
         for i in 1:m
-            r1 = Rhs[i, c1]; r2 = Rhs[i, c2]
-            if r1 != 0.0 || r2 != 0.0 || !isfinite(r1) || !isfinite(r2)
-                nz_col = true
-                break
+            aij = A[i, j]
+            u_fin && _is_poszero_partials(aij) && continue
+            pa = ForwardDiff.partials(aij).values
+            for c in 1:C
+                pac  = pa[c]
+                col1 = 2 * c - 1
+                Rhs[i, col1]     -= pac * u1
+                Rhs[i, col1 + 1] -= pac * u2
             end
         end
-        if nz_col
-            _ldiv_small!(Av, piv, view(Rhs, :, c1:c2))
-        else
+    end
+    ncols = 2 * C
+    if ncols <= 64
+        act_mask = UInt64(0)
+        @inbounds for col in 1:ncols
+            nz_col = false
             for i in 1:m
-                Rhs[i, c1] = 0.0
-                Rhs[i, c2] = 0.0
+                rc = Rhs[i, col]
+                if rc != 0.0 || !isfinite(rc)
+                    nz_col = true
+                    break
+                end
             end
+            if nz_col
+                act_mask |= (UInt64(1) << (col - 1))
+            else
+                for i in 1:m
+                    Rhs[i, col] = 0.0
+                end
+            end
+        end
+        act_mask != UInt64(0) && _ldiv_small_cols!(Av, piv, Rhs, act_mask)
+    else
+        @inbounds for c in 1:C
+            c1 = 2 * c - 1
+            c2 = 2 * c
+            _ldiv_small!(Av, piv, view(Rhs, :, c1:c2))
         end
     end
     @inbounds for k in 1:2, i in 1:m
@@ -644,6 +713,8 @@ end
     )
 
 @inline _lift_t(::Type{S}, x::Float64, Ts::S) where {S} = convert(S, x)
+@inline _lift_t(::Type{Float64}, x::ForwardDiff.Dual{Tag1,Float64,1}, ::Float64) where {Tag1} =
+    ForwardDiff.value(x)
 @inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{Tag1,Float64,1},
                          Ts::S) where {Tag,W,S<:ForwardDiff.Dual{Tag,Float64,W},Tag1}
     if _is_poszero_partials(Ts)
@@ -652,6 +723,12 @@ end
     end
     return S(ForwardDiff.value(x), ForwardDiff.partials(x)[1] * ForwardDiff.partials(Ts))
 end
+@inline _lift_t1(::Type{Float64}, x::ForwardDiff.Dual{Tag1,Float64,1}, ::Float64, ::Bool) where {Tag1} =
+    ForwardDiff.value(x)
+@inline _lift_t1(::Type{S}, x::ForwardDiff.Dual{Tag1,Float64,1}, Ts::S,
+                 has_dT::Bool) where {Tag,W,S<:ForwardDiff.Dual{Tag,Float64,W},Tag1} =
+    has_dT ? _lift_t(S, x, Ts) : convert(S, ForwardDiff.value(x))
+@inline _lift_t1(::Type{S}, x, Ts::S, ::Bool) where {S} = _lift_t(S, x, Ts)
 @inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{TagJ,X,1},
                          Ts::S) where {Tag,TagV,W,V<:ForwardDiff.Dual{TagV,Float64,W},C,S<:ForwardDiff.Dual{Tag,V,C},TagJ,X}
     tv = ForwardDiff.value(Ts)
@@ -714,20 +791,31 @@ const _Jet2 = ForwardDiff.Dual{Nothing,_Jet1,1}
 
 mutable struct _TBlock{V}
     last_uid::Int
+    last_tbits::UInt64
     last_t1::V
     use_tab::Bool
     tab_idx::Int
     h00::V; h10::V; h20::V; h01::V; h11::V; h21::V
+    lam_e3::V
     coll_done::Bool
     ion_done::Bool
+    lines_done::Bool
     qd::Vector{V}; qu::Vector{V}     # per collision (kinds 1, 2, 4): q_dn1, q_up1
     qi::Vector{V}; qiu::Vector{V}    # per level: ionization q_ne1 and q_ne1 e^{-χ/kT}
     pan::Vector{V}                   # 6 per bound-free panel: r_p1, a_sp1, a_st1, ie_a1, ie_sp1, ie_st1
     tl::Vector{V}                    # 6 per (tail shell, group): acc_sp1, acc_st1, acc_ph1, ece_sp1, ece_st1, ece_ph1
     tv::Vector{Bool}                 # (tail shell, group) contributes
+    tail_inv::Vector{V}              # per top_indices entry: exp(-(χ[idx] - χ_ref) / kT)
+    line_boltz::Vector{V}            # per line (ng > 0): exp(-(ΔE - E_lo) / kT)
+    line_om::Vector{V}               # per line (ng > 0): 1 - exp(-ΔE / kT)
+    line_eom::Vector{V}              # per line (ng > 0): line_boltz / line_om
+    twoph_boltz::Vector{V}           # per 2-photon transition (ng > 0): exp(-(ΔE - 2 E_lo) / kT)
     function _TBlock{V}() where {V}
         z = zero(V)
-        new{V}(0, z, false, 1, z, z, z, z, z, z, false, false, V[], V[], V[], V[], V[], V[], Bool[])
+        new{V}(0, UInt64(0), z, false, 1, z, z, z, z, z, z, z,
+               false, false, false,
+               V[], V[], V[], V[], V[], V[], Bool[],
+               V[], V[], V[], V[], V[])
     end
 end
 
@@ -746,7 +834,44 @@ function _ensure_tblock!(blk::_TBlock{V}, cr::CRAtom) where {V}
         resize!(blk.tl, 6 * ntl)
         resize!(blk.tv, ntl)
     end
+    ntop = length(cr.top_indices)
+    length(blk.tail_inv) < ntop && resize!(blk.tail_inv, ntop)
+    if cr.ng > 0
+        nl = length(cr.lines)
+        if length(blk.line_eom) < nl
+            resize!(blk.line_boltz, nl)
+            resize!(blk.line_om, nl)
+            resize!(blk.line_eom, nl)
+        end
+        ntp = length(cr.twoph)
+        length(blk.twoph_boltz) < ntp && resize!(blk.twoph_boltz, ntp)
+    end
     return blk
+end
+
+const _TBLK_J1_SHIFT    = 10
+const _TBLK_J1_NBUCKETS = 1 << _TBLK_J1_SHIFT
+const _TBLK_J1_MASK     = UInt64(_TBLK_J1_NBUCKETS - 1)
+const _TBlkJ1Table      = Vector{Union{Nothing,_TBlock{_Jet1}}}
+const _SLOT_TBLK_J1     = Union{Nothing,_TBlkJ1Table}[nothing for _ in 1:TITAN_MAX_SLOTS]
+
+@inline function _get_tblk_j1_table()::_TBlkJ1Table
+    s = titan_slot()
+    if s > 0
+        tab = @inbounds _SLOT_TBLK_J1[s]
+        if tab === nothing
+            ntab = _TBlkJ1Table(undef, _TBLK_J1_NBUCKETS)
+            fill!(ntab, nothing)
+            @inbounds _SLOT_TBLK_J1[s] = ntab
+            return ntab
+        end
+        return tab
+    end
+    return get!(task_local_storage(), :titan_tblk_j1_tab) do
+        ntab = _TBlkJ1Table(undef, _TBLK_J1_NBUCKETS)
+        fill!(ntab, nothing)
+        ntab
+    end::_TBlkJ1Table
 end
 
 mutable struct _AtomWS{S,IWS}
@@ -763,6 +888,9 @@ mutable struct _AtomWS{S,IWS}
     bd2::NTuple{3,_TBlock{_Jet2}}
     bx::Dict{DataType,Any}
     bl::Vector{S}                   # per-line escape factor (shared by the rate and the cooling pass)
+    nbar_line::Vector{S}            # per-line photon occupation factor (shared by the rate and cooling pass)
+    w_dv::Vector{S}                 # per unique `dv_ub` Potekhin factor `exp(-nc * α3 * dv_ub)`
+    w_vub::Vector{S}                # per unique level `v_ub` Potekhin factor `exp(-nc * α3 * v_ub)`
     Av::Matrix{Float64}; Bv::Matrix{Float64}; Uv::Matrix{Float64}; Rhs::Matrix{Float64}   # 1st-order IFT solve scratch
     piv::Vector{LinearAlgebra.BlasInt}
     ift_ws::IWS                     # arbitrary-depth nested IFTWorkspace (concretely typed, zero dynamic dispatch)
@@ -785,7 +913,8 @@ mutable struct _AtomWS{S,IWS}
                    (_TBlock{_Jet1}(), _TBlock{_Jet1}(), _TBlock{_Jet1}()),
                    (_TBlock{_Jet2}(), _TBlock{_Jet2}(), _TBlock{_Jet2}()),
                    Dict{DataType,Any}(),
-                   S[], Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
+                   S[], S[], S[], S[],
+                   Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Matrix{Float64}(undef, m, 2),
                    Matrix{Float64}(undef, m, 2 * C), Vector{LinearAlgebra.BlasInt}(undef, m), nested_ws,
                    Vector{S}(undef, N), Vector{S}(undef, N),
                    Vector{S}(undef, 0), Vector{S}(undef, ng), Vector{S}(undef, ng),
