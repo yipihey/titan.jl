@@ -38,7 +38,7 @@ using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!, vefq, interf
 using ..FermiDirac: pval, electron_pe_derivs
 using ..FreeEnergyEOS: eos_nonlte_dens, eos_lte_nuc, EosLteNucPrecomp, precomp_eos_lte_nuc,
                        thermo_from_up, HI_DATA, HEI_DATA, HEII_DATA, lnZ_atom, DEFAULT_HSPAR, eos_parameters,
-                       HeavyIons, empty_heavy_ions,
+                       HeavyIons, empty_heavy_ions, METAL_Z_TRACE_LO,
                        metal_comp_from_nuc, metal_comp_from_z, metal_ions_fixed_hhe, delta_mu_ex_7
 using ..LteCache: LTETable, get_lte_table, lte_eos
 using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_D, I_HE3, I_HE4, I_N,

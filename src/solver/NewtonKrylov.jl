@@ -689,7 +689,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                                                  tol = tol, trueres = tr_assem,
                                                                  spherical = is_spherical(cfg.mesh))
                 if did_floor_proj
-                    ok_lu = factorize!(nk.penta, nk.E)
+                    ok_lu = isfinite(nk.penta.minpiv) && nk.penta.minpiv > 0.0
                     if !ok_lu
                         nk.have_saved_band = false
                         return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
@@ -785,7 +785,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 rtol_gm = if trueres <= tol
                     cfg.solver.gmres_tol
                 elseif trueres < 1.0e-2
-                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, used_reuse ? 2.0e-5 : 1.0e-5, cfg.solver.gmres_tol))
+                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, min(used_reuse ? 2.0e-5 : 1.0e-5, (used_reuse ? 500.0 : 50.0) * tol), cfg.solver.gmres_tol))
                 else
                     used_reuse ? min(cfg.solver.gmres_tol, 5.0e-4) : cfg.solver.gmres_tol
                 end
@@ -1159,7 +1159,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         rtol_gm = if trueres <= tol
                             cfg.solver.gmres_tol
                         elseif trueres < 1.0e-2
-                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 1.0e-5, cfg.solver.gmres_tol))
+                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, min(1.0e-5, 50.0 * tol), cfg.solver.gmres_tol))
                         else
                             cfg.solver.gmres_tol
                         end
@@ -1384,8 +1384,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
             _restrict_grid_step!(gdir, st, old, cfg, bc, L)
             Jg = nk.Jg; fill!(Jg, 0.0)
+            fast_cauchy = cfg.radiation.closure === :m1 && cfg.solver.precond_first_order_lresp && trueres > max(10.0 * tol, 1.0e-5)
             jv_ad!(Jg, gdir, st, old, sc_it, cfg, bc, L, dt, θ;
-                   u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, nk)
+                   u_grid_prescribed, eos_nuc_pre, lresp_mode = fast_cauchy ? 1 : 3, freeze_nonlocal = fast_cauchy, nk)
             slope = 0.0
             curv = 0.0
             @inbounds for i in 1:n

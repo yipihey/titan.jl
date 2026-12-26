@@ -219,12 +219,12 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
             wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
             e_dd = max(nk.E[3][eq, eq, k], 0.25 * A_esc * C_LIGHT * st.E[g, k])
-            can_wake_e = isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 &&
+            can_wake_e = isfinite(d) && d > 0.0 && d <= 1.0e50 && nk.R0[idx] < 0.0 &&
                          (!has_ext || w_row[idx] > 1.0e-12 || w_row[idx] * d > 1.0e-8) &&
                          !(e_dd > 0.0 && d > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
             if (st.E[g, k] <= q_thr && d < 0.0) ||
                (has_ext && !can_wake_e && nk.R0[idx] > 0.0 && d < -2.0 && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-               (has_ext && !can_wake_e && w_row[idx] <= w_tr_cap && abs(d) > 50.0 && wr <= res_cap * rm)
+               (has_ext && !can_wake_e && w_row[idx] <= w_tr_cap && (abs(d) > 50.0 || w_row[idx] <= 1.0e-150) && wr <= res_cap * rm)
                 fmask[idx] = true; added = true
             end
         end
@@ -245,7 +245,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
             e_dd = nk.E[3][eq, eq, k]
             qss_wake = nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && d > 50.0)
-            can_wake = !dead_trace && xs <= 0.9999 && isfinite(d) && d > 0.0 && qss_wake &&
+            can_wake = !dead_trace && xs <= 0.9999 && isfinite(d) && d > 0.0 && d <= 1.0e50 && qss_wake &&
                        (!has_ext || w_row[idx] > 1.0e-12 || w_row[idx] * d > 1.0e-8)
             if (xs <= q_thr && d < 0.0) ||
                ceil_push ||
@@ -262,7 +262,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
                 e_dd = nk.E[3][eq, eq, k]
-                can_wake_y = isfinite(d) && d > 0.0 && nk.R0[idx] < 0.0 &&
+                can_wake_y = isfinite(d) && d > 0.0 && d <= 1.0e50 && nk.R0[idx] < 0.0 &&
                              (!has_ext || w_row[idx] > 1.0e-12 || w_row[idx] * d > 1.0e-8) &&
                              !(e_dd > 0.0 && d > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                 deep_y = has_ext && w_row[idx] <= 1.0e-12
@@ -376,12 +376,12 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
                 e_dd = max(nk.E[3][eq, eq, k], 0.25 * A_esc * C_LIGHT * st.E[g, k])
-                can_wake_e = isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 &&
+                can_wake_e = isfinite(gd) && gd > 0.0 && gd <= 1.0e50 && nk.R0[idx] < 0.0 &&
                              (!has_ext || w_row[idx] > 1.0e-12 || w_row[idx] * gd > 1.0e-8) &&
                              !(e_dd > 0.0 && gd > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                 if (st.E[g, k] <= q_thr && (d_neg || gd <= 0.0)) ||
                    (has_ext && !can_wake_e && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext && !can_wake_e && w_row[idx] <= w_tr_cap && (d_bad || abs(gd) > 50.0) && wr <= res_cap * rm)
+                   (has_ext && !can_wake_e && w_row[idx] <= w_tr_cap && (d_bad || abs(gd) > 50.0 || w_row[idx] <= 1.0e-150) && wr <= res_cap * rm)
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
             end
@@ -405,7 +405,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
                 e_dd = nk.E[3][eq, eq, k]
                 qss_wake = nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && gd > 50.0)
-                can_wake = !dead_trace && xs <= 0.9999 && isfinite(gd) && gd > 0.0 && qss_wake &&
+                can_wake = !dead_trace && xs <= 0.9999 && isfinite(gd) && gd > 0.0 && gd <= 1.0e50 && qss_wake &&
                            (!has_ext || w_row[idx] > 1.0e-12 || w_row[idx] * gd > 1.0e-8)
                 if (xs <= q_thr && (d_neg || gd <= 0.0)) ||
                    ceil_push ||
@@ -424,7 +424,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                     rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                     wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
                     e_dd = nk.E[3][eq, eq, k]
-                    can_wake_y = isfinite(gd) && gd > 0.0 && nk.R0[idx] < 0.0 &&
+                    can_wake_y = isfinite(gd) && gd > 0.0 && gd <= 1.0e50 && nk.R0[idx] < 0.0 &&
                                  (!has_ext || w_row[idx] > 1.0e-12 || w_row[idx] * gd > 1.0e-8) &&
                                  !(e_dd > 0.0 && gd > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                     deep_y = has_ext && w_row[idx] <= 1.0e-12
@@ -438,9 +438,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         end
         n_added == 0 && break
         _decouple_floor_mask_band!(nk, L)
-        if pass < 5
-            factorize!(nk.penta, nk.E) || break
-        end
+        factorize!(nk.penta, nk.E) || break
     end
     return n_proj > 0
 end

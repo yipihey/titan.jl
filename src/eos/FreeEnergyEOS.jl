@@ -169,6 +169,7 @@ include("Equilibrium.jl")
 include("EquilibriumLifts.jl")
 include("NonLTE.jl")
 export EOSConvergenceError, DEFAULT_HSPAR, HSPar, MetalAtomData, METAL_BY_Z, HeavyIons, GasComp,
+       METAL_Z_TRACE_LO, METAL_Z_TRACE_HI,
        empty_heavy_ions, eval_metal_stages, metal_comp_from_nuc, metal_comp_from_z, metal_ions_fixed_hhe,
        HI_DATA, HEI_DATA, HEII_DATA, H2_BOUND_LEVELS,
        u_offset, lnZ_atom, lnZ_H2, potekhin_ln_w_ratio,

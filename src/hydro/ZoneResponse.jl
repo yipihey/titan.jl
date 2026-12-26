@@ -422,29 +422,35 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                                       entry::Union{Nothing,LRespEntry} = nothing,
                                       freeze_nonlocal::Bool = false,
                                       lresp_mode::Int = 0,
-                                      rad_wt::T = (lrad ? one(T) : zero(T))) where {T<:Real}
+                                      rad_wt::T = (lrad ? one(T) : zero(T)),
+                                      pe_pre::Union{Nothing,Tuple{T,T}} = nothing) where {T<:Real}
     dr_k   = r_hi - r_lo
     f_local, ins, ex = _lresp_setup(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
                                     dr_k, cfg, ng, ns, lrad, Y_nuc)
     # Inputs n_in-4:n_in-1 are the column densities (N_H2, N_out_{H,He1,He2}); with `freeze_nonlocal` they are Float64 constants
     # of the Newton unknowns (see `_accum_h2_col!`, `accum_lyman_cols!`), so the response Hessian has no column for them.
     n_in   = length(ins)
-    d_lr = if T <: ForwardDiff.Dual && Y_nuc !== nothing && length(Y_nuc) == NNUC_NS && !_const_in(Y_nuc)
+    d_lr = if T <: ForwardDiff.Dual && Y_nuc !== nothing && length(Y_nuc) == NNUC_NS && (_ynuc_eos_lane_mask(Y_nuc, cfg) != UInt64(0))
         m_resp = 2 + ns
         v_base = Float64[pval(ins[l]) for l in 1:n_in]
         y_val, J_resp, _ = lresp_base!(entry, f_local, v_base, m_resp, ex, cfg)
-        X_T, Y_T, doh_T, _ = _chem_comp_from_nuc(T, rho, cfg, Y_nuc)
-        xDp_k = f_local.inc_D ? x_col[5] : zero(T)
-        xHD_k = f_local.inc_D ? x_col[6] : zero(T)
-        sp_T = species_densities(rho, X_T, Y_T, x_col[1], x_col[2], x_col[3], x_col[4];
-                                 xDp = xDp_k, xHD = xHD_k, include_D = f_local.inc_D, d_over_h = doh_T, straight_through = true)
-        NcH_T   = N_out_H_k   + sp_T.nH   * dr_k
-        NcHe1_T = N_out_He1_k + sp_T.nHe  * dr_k
-        NcHe2_T = N_out_He2_k + sp_T.nHep * dr_k
-        p_raw, u_raw, _, _ = _eval_eos_cr(rho, Tgas, cfg; Y_nuc = Y_nuc, x_chem = x_col,
-                                          E_g = lrad ? E_col : T[], dr = dr_k,
-                                          N_col_H = NcH_T, N_col_He1 = NcHe1_T, N_col_He2 = NcHe2_T,
-                                          straight_through = true, need_opac = false)
+        p_raw, u_raw = if pe_pre !== nothing && lresp_mode == 1
+            pe_pre
+        else
+            X_T, Y_T, doh_T, _ = _chem_comp_from_nuc(T, rho, cfg, Y_nuc)
+            xDp_k = f_local.inc_D ? x_col[5] : zero(T)
+            xHD_k = f_local.inc_D ? x_col[6] : zero(T)
+            sp_T = species_densities(rho, X_T, Y_T, x_col[1], x_col[2], x_col[3], x_col[4];
+                                     xDp = xDp_k, xHD = xHD_k, include_D = f_local.inc_D, d_over_h = doh_T, straight_through = true)
+            NcH_T   = N_out_H_k   + sp_T.nH   * dr_k
+            NcHe1_T = N_out_He1_k + sp_T.nHe  * dr_k
+            NcHe2_T = N_out_He2_k + sp_T.nHep * dr_k
+            pr, ur, _, _ = _eval_eos_cr(rho, Tgas, cfg; Y_nuc = Y_nuc, x_chem = x_col,
+                                        E_g = lrad ? E_col : T[], dr = dr_k,
+                                        N_col_H = NcH_T, N_col_He1 = NcHe1_T, N_col_He2 = NcHe2_T,
+                                        straight_through = true, need_opac = false)
+            (pr, ur)
+        end
         p_D = T(y_val[1], ForwardDiff.partials(p_raw))
         u_D = T(y_val[2], ForwardDiff.partials(u_raw))
         zero_p = zero(ForwardDiff.partials(rho))
@@ -461,7 +467,11 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
             n_ext = n_in + NNUC_NS
             ins_ext = Vector{T}(undef, n_ext)
             @inbounds for l in 1:n_in; ins_ext[l] = ins[l]; end
-            @inbounds for i in 1:NNUC_NS; ins_ext[n_in + i] = convert(T, Y_nuc[i]); end
+            @inbounds for i in 1:NNUC_NS
+                yi = Y_nuc[i]
+                ins_ext[n_in + i] = (NUC_ZZ[i] > 2.5 && NUC_AA[i] * pval(yi) <= METAL_Z_TRACE_LO) ?
+                                    convert(T, pval(yi)) : convert(T, yi)
+            end
             act = Int[]
             @inbounds for c in 1:C_p
                 for l in 1:n_ext
@@ -598,12 +608,14 @@ function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                      cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
                                      ext_halo::Union{Nothing,ExternalHalo},
                                      Y_nuc, entry, freeze_nonlocal::Bool,
-                                     lresp_mode::Int = 0) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
+                                     lresp_mode::Int = 0,
+                                     pe_pre::Union{Nothing,Tuple{T,T}} = nothing) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
     Dsub = ForwardDiff.Dual{Tag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
     x_s = Dsub[_proj_dual(Dsub, z, lanes) for z in x_col]
     E_s = lrad ? Dsub[_proj_dual(Dsub, z, lanes) for z in E_col] : Vector{Dsub}(undef, 0)
     Y_s = (Y_nuc === nothing || isempty(Y_nuc)) ? Y_nuc : _proj_any(Dsub, Y_nuc, lanes)
+    pe_s = pe_pre === nothing ? nothing : (_proj_dual(Dsub, pe_pre[1], lanes), _proj_dual(Dsub, pe_pre[2], lanes))
     g1s, dls, cps, Ps, css = _zone_conv_thermo_lresp_core(
         _proj_dual(Dsub, rho, lanes), _proj_dual(Dsub, Tgas, lanes), x_s, E_s,
         _proj_dual(Dsub, N_H2_k, lanes), _proj_dual(Dsub, N_out_H_k, lanes),
@@ -611,7 +623,7 @@ function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
         _proj_dual(Dsub, r_lo, lanes), _proj_dual(Dsub, r_hi, lanes),
         _proj_dual(Dsub, m_c, lanes), _proj_dual(Dsub, w_c, lanes),
         cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Y_s, entry, freeze_nonlocal, lresp_mode,
-        rad_wt = _proj_dual(Dsub, rad_wt, lanes)
+        rad_wt = _proj_dual(Dsub, rad_wt, lanes), pe_pre = pe_s
     )
     return (_scat_dual(T, g1s, inv_map), _scat_dual(T, dls, inv_map), _scat_dual(T, cps, inv_map),
             _scat_dual(T, Ps, inv_map), _scat_dual(T, css, inv_map))
@@ -626,13 +638,14 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                                  entry::Union{Nothing,LRespEntry} = nothing,
                                  freeze_nonlocal::Bool = false,
                                  lresp_mode::Int = 0,
-                                 rad_wt::T = (lrad ? one(T) : zero(T))) where {T<:Real}
+                                 rad_wt::T = (lrad ? one(T) : zero(T)),
+                                 pe_pre::Union{Nothing,Tuple{T,T}} = nothing) where {T<:Real}
     if (T <: ForwardDiff.Dual) && (ForwardDiff.valtype(T) === Float64) && (20 < ForwardDiff.npartials(T) <= 64)
         mask = _lane_mask(rho) | _lane_mask(Tgas) | _lane_mask(x_col) |
                (lrad ? (_lane_mask(E_col) | _lane_mask(rad_wt)) : UInt64(0)) |
                _lane_mask(N_H2_k) | _lane_mask(N_out_H_k) | _lane_mask(N_out_He1_k) | _lane_mask(N_out_He2_k) |
                _lane_mask(r_lo) | _lane_mask(r_hi) | _lane_mask(m_c) | _lane_mask(w_c) |
-               _lane_mask(Y_nuc)
+               _ynuc_eos_lane_mask(Y_nuc, cfg)
         n_act = count_ones(mask)
         if n_act == 0
             ckey = _get_key_buf()
@@ -670,24 +683,28 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
         elseif n_act <= 3
             return _zone_conv_thermo_lresp_sub(T, Val(3), mask, rho, Tgas, x_col, E_col,
                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
+        elseif n_act <= 7
+            return _zone_conv_thermo_lresp_sub(T, Val(7), mask, rho, Tgas, x_col, E_col,
+                                               N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
+                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
         elseif n_act <= 20
             return _zone_conv_thermo_lresp_sub(T, Val(20), mask, rho, Tgas, x_col, E_col,
                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
         else
             rem_mask = mask
             sub1 = _peel_submask(rem_mask, 20)
             rem_mask ⊻= sub1
             g1a, dla, cpa, Pa, csa = _zone_conv_thermo_lresp_sub(T, Val(20), sub1, rho, Tgas, x_col, E_col,
                                                                  N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                                                 r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                                                 r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
             while rem_mask != UInt64(0)
                 sub = _peel_submask(rem_mask, 20)
                 rem_mask ⊻= sub
                 g1b, dlb, cpb, Pb, csb = _zone_conv_thermo_lresp_sub(T, Val(20), sub, rho, Tgas, x_col, E_col,
                                                                      N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                                                     r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode)
+                                                                     r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
                 g1a = _merge_dual_sub(g1a, g1b, sub)
                 dla = _merge_dual_sub(dla, dlb, sub)
                 cpa = _merge_dual_sub(cpa, cpb, sub)
@@ -698,7 +715,7 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
         end
     end
     return _zone_conv_thermo_lresp_core(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal, lresp_mode, rad_wt)
+                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal, lresp_mode, rad_wt, pe_pre)
 end
 
 # ---- Active-lane Dual compression helpers (100% IEEE-754 bit-identical on 1st-order Dual{Tag,Float64,C}) ----
@@ -720,6 +737,41 @@ end
         m |= _lane_mask(z)
     end
     return m
+end
+
+# Exact active Dual lane masks of `Y_nuc` for coupled non-LTE microphysics (`_eval_eos_cr`, `_zone_conv_thermo_lresp`,
+# `_eval_chem_rad_zone`): trace heavy metals with `A_i * Y_i <= METAL_Z_TRACE_LO` are skipped identically in `_comp_from_nuc`
+# (`0.0` value and `0.0` partial), so excluding their Dual lanes compresses Pass 2 of `BandAssembly` from 19 lanes (`2× Val(16)`)
+# down to 4–5 lanes (`1× Val(4)` / `1× Val(5)`) with 100% bit-identical partials across all 25 lanes.
+@inline function _ynuc_eos_lane_mask(Y_nuc, cfg::TitanConfig)::UInt64
+    (Y_nuc === nothing || isempty(Y_nuc)) && return UInt64(0)
+    if cfg.microphysics.kinetics == :primordial_coupled && length(Y_nuc) == NNUC_NS
+        m = _lane_mask(Y_nuc[I_P]) | _lane_mask(Y_nuc[I_D]) |
+            _lane_mask(Y_nuc[I_HE3]) | _lane_mask(Y_nuc[I_HE4]) |
+            _lane_mask(Y_nuc[I_N])
+        @inbounds for i in 1:NNUC_NS
+            if NUC_ZZ[i] > 2.5 && NUC_AA[i] * pval(Y_nuc[i]) > METAL_Z_TRACE_LO
+                m |= _lane_mask(Y_nuc[i])
+            end
+        end
+        return m
+    end
+    return _lane_mask(Y_nuc)
+end
+
+@inline function _ynuc_chem_lane_mask(Y_nuc, cfg::TitanConfig)::UInt64
+    (Y_nuc === nothing || isempty(Y_nuc)) && return UInt64(0)
+    if cfg.microphysics.kinetics == :primordial_coupled && length(Y_nuc) == NNUC_NS
+        m = _lane_mask(Y_nuc[I_P]) | _lane_mask(Y_nuc[I_D]) |
+            _lane_mask(Y_nuc[I_HE3]) | _lane_mask(Y_nuc[I_HE4])
+        @inbounds for i in 1:NNUC_NS
+            if NUC_ZZ[i] > 2.5 && NUC_AA[i] * pval(Y_nuc[i]) > METAL_Z_TRACE_LO
+                m |= _lane_mask(Y_nuc[i])
+            end
+        end
+        return m
+    end
+    return _lane_mask(Y_nuc)
 end
 @inline function _lane_mask(cr::CRTripletSummary)::UInt64
     m = UInt64(0)
@@ -990,7 +1042,7 @@ function _eval_eos_cr_compressed(rho::T, Tgas::T, cfg::TitanConfig,
            _lane_mask(x_chem) | _lane_mask(E_g) |
            _lane_mask(N_col_H) | _lane_mask(N_col_He1) | _lane_mask(N_col_He2)
     if Y_nuc !== nothing && length(Y_nuc) == NNUC_NS
-        mask |= _lane_mask(Y_nuc)
+        mask |= _ynuc_eos_lane_mask(Y_nuc, cfg)
     end
     n_act = count_ones(mask)
     if n_act == 0
@@ -1010,6 +1062,12 @@ function _eval_eos_cr_compressed(rho::T, Tgas::T, cfg::TitanConfig,
         return (nd, nd, nd, nothing)
     elseif n_act == 1
         return _eval_eos_cr_sub(T, Val(1), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
+    elseif n_act <= 4
+        return _eval_eos_cr_sub(T, Val(4), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
+    elseif n_act == 5
+        return _eval_eos_cr_sub(T, Val(5), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
+    elseif n_act <= 8
+        return _eval_eos_cr_sub(T, Val(8), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
     elseif n_act <= 16
         return _eval_eos_cr_sub(T, Val(16), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
     else
@@ -1185,12 +1243,13 @@ end
             else
                 lresp_mode
             end
+            pe_pre_k = (rws !== nothing && mode_k == 1) ? (rws.p_eos_θ[k], rws.u_eos_θ[k]) : nothing
             g1k, dk, cpk_raw, _, csk = _zone_conv_thermo_lresp(
                 dθ[k], Tθ[k], view(xθ, :, k), Ek, N_H2_col[k], NoH, NoHe1, NoHe2,
                 rθ[k], rθ[k + 1], m_ck, 0.5 * (wθ[k] + wθ[k + 1]),
                 cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yk,
                 entry = lcache === nothing ? nothing : lcache.entries[k], freeze_nonlocal, lresp_mode = mode_k,
-                rad_wt = rad_wt_k,
+                rad_wt = rad_wt_k, pe_pre = pe_pre_k,
             )
             # Smooth C∞ positive heat capacity floor `c_{V,ideal} = 1.5 P_gas / (ρ T)` and physical latent-heat ceiling
             # `50 (c_{V,ideal} + 4 w_rad c_{V,rad})` when `lchem` is active so non-LTE chemically cooling/bleaching zones
@@ -1534,7 +1593,7 @@ end
         if is_band_dual
             mask = _lane_mask(dθ[k]) | _lane_mask(Tθ[k]) | _lane_mask(dr_k) |
                    _lane_mask(N_H2_col[k]) | _lane_mask(X_z[k]) | _lane_mask(Y_z[k]) |
-                   _lane_mask(Y_nuc_k) |
+                   _ynuc_chem_lane_mask(Y_nuc_k, cfg) |
                    (lrad ? _lane_mask(E_k) : UInt64(0)) | _lane_mask(x_k) |
                    _lane_mask(NcH_k) | _lane_mask(NcHe1_k) | _lane_mask(NcHe2_k)
             if cr_k !== nothing && !(cr_k.H.E_exc isa Float64)
@@ -1590,6 +1649,12 @@ end
                 return nothing
             elseif n_act == 1
                 res = _eval_chem_rad_zone_sub(T, Val(1), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
+                                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
+            elseif n_act <= 4
+                res = _eval_chem_rad_zone_sub(T, Val(4), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
+                                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
+            elseif n_act <= 8
+                res = _eval_chem_rad_zone_sub(T, Val(8), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
                                               NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
             elseif n_act <= 18
                 res = _eval_chem_rad_zone_sub(T, Val(18), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
@@ -1734,6 +1799,7 @@ struct _ResidWS{T,CR}
     a_if::Vector{T}; U_if::Vector{T}; sup_if::Vector{T}; ell_if::Vector{T}; eps_if::Vector{T}; inv_cs2_if::Vector{T}; F_tdc::Vector{T}
     has_g_tdc::Vector{Bool}
     row_z::Vector{T}; row_f1::Vector{T}; row_f2::Vector{T}
+    p_eos_θ::Vector{T}; u_eos_θ::Vector{T}
 end
 
 function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
@@ -1772,6 +1838,7 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{Bool}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nb), Vector{T}(undef, nb),
+        Vector{T}(undef, nz), Vector{T}(undef, nz),
     )
 end
 
