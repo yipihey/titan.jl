@@ -137,32 +137,15 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
             end
         end
         if row_mer !== nothing
+            # Keep the inner product fixed throughout the Arnoldi iteration.
             res_flr = 0.05 * rtol * β
-            masked_k1 = false
             @inbounds for i in 1:n
-                ωe[i] == 0.0 && (Z[i, k] = 0.0; continue)
                 zik = Z[i, k]
                 w_eff_i = ω[i] * max(row_mer[i], 1.0e-300)
-                if w_eff_i <= 1.0e-12 &&
-                   (!isfinite(zik) || abs(zik) > 1.0e50 || (abs(zik) > 1.0e8 && w_eff_i * abs(zik) <= 1.0e-8)) &&
-                   (ω[i] * abs(nk.R0[i]) <= res_flr) &&
-                   (k == 1 || ωe[i] * abs(V[i, k]) <= 1.0e-4)
+                if (((!isfinite(zik) || abs(zik) > 1.0e100) && w_eff_i <= 1.0e-50) ||
+                    (nk.R0[i] >= 0.0 && (!isfinite(zik) || abs(zik) > 1.0e11) && w_eff_i <= 1.0e-12)) &&
+                   (ω[i] * abs(nk.R0[i]) <= res_flr)
                     Z[i, k] = 0.0
-                    ωe[i] = 0.0
-                    if k == 1 && V[i, 1] != 0.0
-                        V[i, 1] = 0.0
-                        masked_k1 = true
-                    end
-                end
-            end
-            if masked_k1
-                β_new = sqrt(dotω(view(V, :, 1), view(V, :, 1)))
-                if β_new > 0.0 && isfinite(β_new)
-                    sc_b = β / β_new
-                    @. V[:, 1] *= sc_b
-                    @. Z[:, 1] *= sc_b
-                    β = β_new
-                    g[1] = β_new
                 end
             end
         end
