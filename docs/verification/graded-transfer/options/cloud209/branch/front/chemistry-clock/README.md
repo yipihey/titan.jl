@@ -12,6 +12,8 @@ The [checkpointed controller](controller.md) reproduces the core replay
 under the normal branch and resume commands.
 The [radiation comparison](fluence/README.md) integrates flux differences
 across the same interval for the trial and the tighter run.
+The [later comparison](later/README.md) branches at step 1725 and
+checks the next 15 shock transitions through Run 110 step 2631.
 
 ## Controlled change
 
