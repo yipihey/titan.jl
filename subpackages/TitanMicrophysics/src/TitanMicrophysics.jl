@@ -113,7 +113,6 @@ export DualIFT, FermiDirac, FreeEnergyEOS, LteCache,
         foreach(empty!, ModelAtom._SLOT_TRIP_RAD_WS)
         foreach(empty!, ModelAtom._SLOT_CR_SUM_RING)
         foreach(empty!, MultigroupOpacity._SLOT_OPAC_SH_WS)
-        fill!(MultigroupOpacity._SLOT_OPAC_J1, nothing)
         foreach(empty!, FreeEnergyEOS._SLOT_METAL_LIST_RING)
         foreach(empty!, FreeEnergyEOS._SLOT_METAL_LIN5)
         FreeEnergyEOS._DEFAULT_METAL_SPLINE[] = nothing
