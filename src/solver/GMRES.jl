@@ -131,8 +131,8 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                 ωe[i] == 0.0 && (Z[i, k] = 0.0; continue)
                 zik = Z[i, k]
                 w_eff_i = ω[i] * max(row_mer[i], 1.0e-300)
-                if (((!isfinite(zik) || abs(zik) > 1.0e100) && w_eff_i <= 1.0e-50) ||
-                    ((!isfinite(zik) || abs(zik) > 1.0e8)  && w_eff_i <= 1.0e-12 && w_eff_i * abs(zik) <= 1.0e-8)) &&
+                if w_eff_i <= 1.0e-12 &&
+                   (!isfinite(zik) || abs(zik) > 1.0e50 || (abs(zik) > 1.0e8 && w_eff_i * abs(zik) <= 1.0e-8)) &&
                    (ω[i] * abs(nk.R0[i]) <= res_flr) &&
                    (k == 1 || ωe[i] * abs(V[i, k]) <= 1.0e-4)
                     Z[i, k] = 0.0
@@ -208,7 +208,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         # Guard against Arnoldi rank collapse after achieving >= 10^3 residual drop:
         # continuing into a near-null column (`r_g << H[1, 1]` with `|cs| << 1`) explodes `cond(H)` and
         # destroys Float64 mantissa precision in `δ = Z * y` on stiff 10^11-conditioned simplex pairs.
-        if k >= 2 && abs(g[k]) <= 1.0e-3 * β &&
+        if k >= 2 && abs(g[k]) <= min(1.0e-3, 1.0e9 * (cfg.solver.newton_tol * cfg.solver.newton_tol)) * β &&
            (r_g < 1.0e-2 * max(H[1, 1], 1.0e-30) || abs(H[k, k]) < 1.0e-3 * r_g)
             k_used = k - 1
             relres = abs(g[k]) / β
