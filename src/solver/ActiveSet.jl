@@ -305,8 +305,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                                          row_mer::Union{Nothing,Vector{Float64}} = nothing,
                                          tol::Float64 = 0.0,
                                          trueres::Float64 = 0.0,
-                                         spherical::Bool = true,
-                                         use_krylov::Bool = false)
+                                         spherical::Bool = true)
     fmask = nk.floor_mask
     fill!(fmask, false)
     n_proj = 0
@@ -428,7 +427,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
         end
         n_added == 0 && break
         _decouple_floor_mask_band!(nk, L)
-        factorize!(nk.penta, nk.E; precond = use_krylov, warm = (pass >= 2), fmask = fmask) || break
+        factorize!(nk.penta, nk.E; warm = (pass >= 2), fmask = fmask) || break
     end
     return n_proj > 0
 end

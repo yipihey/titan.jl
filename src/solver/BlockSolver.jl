@@ -638,7 +638,7 @@ end
 
 """Equilibrate and block-LU factorize `E = (Em2, Em1, E00, Ep1, Ep2)`. Returns `ok::Bool`."""
 function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}};
-                    precond::Bool = false, warm::Bool = false,
+                    warm::Bool = false,
                     fmask::Union{Nothing,AbstractVector{Bool}} = nothing)
     neqn, nb = S.neqn, S.nb
     em2, em1, e00, ep1, ep2 = E
@@ -655,8 +655,7 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}};
         end
     end
 
-    # Detect decoupled lower-triangular scalar columns `p` (`E[i, p, kb] == 0` for all `i != p`, all `kb, o`,
-    # or `<= 5e-8` dimensionless row-relative & loop-gain coupling in right-preconditioner mode `precond == true`).
+    # Detect decoupled lower-triangular scalar columns `p` (`E[i, p, kb] == 0` for all `i != p`, all `kb, o`).
     # Check `o = 0` (`E[3]`) first so coupled core columns exit on `kb = 1` immediately.
     mc = 0
     np = 0
@@ -664,7 +663,6 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}};
     resize!(S.pass_idx, neqn)
     @inbounds for j in 1:neqn
         is_pass = true
-        col_rel_max = 0.0
         for o_idx in (3, 2, 4, 1, 5)
             o = o_idx - 3
             M = E[o_idx]
@@ -672,57 +670,14 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}};
             kb_hi = min(nb, nb - o)
             for kb in kb_lo:kb_hi
                 for i in 1:neqn
-                    i == j && continue
-                    v = M[i, j, kb]
-                    v == 0.0 && continue
-                    if !precond
+                    if i != j && M[i, j, kb] != 0.0
                         is_pass = false
                         break
                     end
-                    d_ii = abs(e00[i, i, kb])
-                    if !(isfinite(v) && isfinite(d_ii) && d_ii > 0.0) || abs(v) > 5.0e-8 * d_ii
-                        is_pass = false
-                        break
-                    end
-                    rel = abs(v) / d_ii
-                    rel > col_rel_max && (col_rel_max = rel)
                 end
                 is_pass || break
             end
             is_pass || break
-        end
-        if is_pass && precond && col_rel_max > 0.0
-            row_j_gain = 1.0
-            for o_idx in (3, 2, 4, 1, 5)
-                o = o_idx - 3
-                M = E[o_idx]
-                kb_lo = max(1, 1 - o)
-                kb_hi = min(nb, nb - o)
-                for kb in kb_lo:kb_hi
-                    d_jj = abs(e00[j, j, kb])
-                    if !(isfinite(d_jj) && d_jj > 0.0)
-                        is_pass = false
-                        break
-                    end
-                    inv_djj = 1.0 / d_jj
-                    for c in 1:neqn
-                        c == j && continue
-                        vc = M[j, c, kb]
-                        vc == 0.0 && continue
-                        if !isfinite(vc)
-                            is_pass = false
-                            break
-                        end
-                        rg = abs(vc) * inv_djj
-                        rg > row_j_gain && (row_j_gain = rg)
-                    end
-                    if !is_pass || col_rel_max * row_j_gain > 5.0e-7
-                        is_pass = false
-                        break
-                    end
-                end
-                is_pass || break
-            end
         end
         if is_pass
             np += 1
