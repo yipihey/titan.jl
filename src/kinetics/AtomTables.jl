@@ -589,6 +589,12 @@ end
 
 @inline _sub_scaled(s::NTuple{C,Float64}, p::NTuple{C,Float64}, u::Float64) where {C} =
     ntuple(c -> @inbounds(s[c] - p[c] * u), Val(C))
+@inline _add_tup(a::NTuple{C,Float64}, b::NTuple{C,Float64}) where {C} =
+    ntuple(c -> @inbounds(a[c] + b[c]), Val(C))
+@inline _neg_tup(a::NTuple{C,Float64}) where {C} =
+    ntuple(c -> -@inbounds(a[c]), Val(C))
+@inline _all_poszero_tup(a::NTuple{C,Float64}) where {C} =
+    all(x -> x === 0.0, a)
 
 # Dual IFT solve with caller-provided scratch (U: m×2; Av, Bv, Uv: m×m, m×2, m×2; Rhs: m×2C; piv: m).
 # Lock-free pure-Julia `_lu_small!` / `_ldiv_small!` avoids OpenBLAS FFI and `blas_memory_alloc` mutex locks
@@ -599,13 +605,16 @@ function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                           B::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                           piv::Vector{LinearAlgebra.BlasInt} = Vector{LinearAlgebra.BlasInt}(undef, size(A, 1))) where {Tag,C}
     m = size(A, 1)
+    av_fin = true
     @inbounds for j in 1:m, i in 1:m
-        Av[i, j] = ForwardDiff.value(A[i, j])
+        v = ForwardDiff.value(A[i, j])
+        Av[i, j] = v
+        av_fin &= isfinite(v)
     end
     @inbounds for k in 1:2, i in 1:m
         Bv[i, k] = ForwardDiff.value(B[i, k])
     end
-    if !all(isfinite, Av) || !_lu_small!(Av, piv)
+    if !av_fin || !_lu_small!(Av, piv)
         fill!(U, _nan_of(ForwardDiff.Dual{Tag,Float64,C}))
         return U
     end
@@ -613,28 +622,19 @@ function _solve_mmat_ift!(U::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
     _ldiv_small!(Av, piv, Uv)
     u_fin = all(isfinite, Uv)
     @inbounds for i in 1:m
-        pb1 = ForwardDiff.partials(B[i, 1]).values
-        pb2 = ForwardDiff.partials(B[i, 2]).values
-        for c in 1:C
-            col1 = 2 * c - 1
-            Rhs[i, col1]     = pb1[c]
-            Rhs[i, col1 + 1] = pb2[c]
-        end
-    end
-    # Column-major single-pass contraction B_partials - A_partials * Uv (exact ascending j = 1..m addition order!)
-    @inbounds for j in 1:m
-        u1 = Uv[j, 1]
-        u2 = Uv[j, 2]
-        for i in 1:m
+        s1 = ForwardDiff.partials(B[i, 1]).values
+        s2 = ForwardDiff.partials(B[i, 2]).values
+        for j in 1:m
             aij = A[i, j]
             u_fin && _is_poszero_partials(aij) && continue
             pa = ForwardDiff.partials(aij).values
-            for c in 1:C
-                pac  = pa[c]
-                col1 = 2 * c - 1
-                Rhs[i, col1]     -= pac * u1
-                Rhs[i, col1 + 1] -= pac * u2
-            end
+            s1 = _sub_scaled(s1, pa, Uv[j, 1])
+            s2 = _sub_scaled(s2, pa, Uv[j, 2])
+        end
+        for c in 1:C
+            col1 = 2 * c - 1
+            Rhs[i, col1]     = s1[c]
+            Rhs[i, col1 + 1] = s2[c]
         end
     end
     ncols = 2 * C
@@ -729,6 +729,60 @@ end
                  has_dT::Bool) where {Tag,W,S<:ForwardDiff.Dual{Tag,Float64,W},Tag1} =
     has_dT ? _lift_t(S, x, Ts) : convert(S, ForwardDiff.value(x))
 @inline _lift_t1(::Type{S}, x, Ts::S, ::Bool) where {S} = _lift_t(S, x, Ts)
+
+@inline _t_lane_info(::Float64) = (0, 0.0)
+@inline function _t_lane_info(Ts::ForwardDiff.Dual{Tag,Float64,C}) where {Tag,C}
+    p = ForwardDiff.partials(Ts).values
+    c_found = 0
+    dT = 0.0
+    @inbounds for c in 1:C
+        pc = p[c]
+        if pc != 0.0 || !isfinite(pc)
+            c_found != 0 && return (-1, 0.0)
+            c_found = c
+            dT = pc
+        end
+    end
+    return (c_found, dT)
+end
+@inline _t_lane_info(Ts) = (_hasder(Ts) ? -1 : 0, 0.0)
+
+@inline _lift_t1_fast(::Type{Float64}, x::ForwardDiff.Dual{Tag1,Float64,1}, ::Float64, ::Int, ::Float64) where {Tag1} =
+    ForwardDiff.value(x)
+@inline function _lift_t1_fast(::Type{S}, x::ForwardDiff.Dual{Tag1,Float64,1}, Ts::S,
+                               c_T::Int, dT::Float64) where {Tag,C,S<:ForwardDiff.Dual{Tag,Float64,C},Tag1}
+    xv = ForwardDiff.value(x)
+    xd = ForwardDiff.partials(x)[1]
+    (!isfinite(xd) || c_T < 0) && return _lift_t1(S, x, Ts, c_T != 0)
+    if c_T == 0
+        return S(xv, ForwardDiff.Partials{C,Float64}(ntuple(_ -> 0.0, Val(C))))
+    end
+    pT = xd * dT
+    return S(xv, ForwardDiff.Partials{C,Float64}(ntuple(c -> ifelse(c == c_T, pT, 0.0), Val(C))))
+end
+@inline _lift_t1_fast(::Type{S}, x, Ts::S, c_T::Int, ::Float64) where {S} = _lift_t1(S, x, Ts, c_T != 0)
+
+@inline _mul_lift_t1_fast(a::Float64, x::ForwardDiff.Dual{Tag1,Float64,1}, ::Float64, ::Int, ::Float64) where {Tag1} =
+    a * ForwardDiff.value(x)
+@inline function _mul_lift_t1_fast(a::S, x::ForwardDiff.Dual{Tag1,Float64,1}, Ts::S,
+                                   c_T::Int, dT::Float64) where {Tag,C,S<:ForwardDiff.Dual{Tag,Float64,C},Tag1}
+    xv = ForwardDiff.value(x)
+    xd = ForwardDiff.partials(x)[1]
+    av = ForwardDiff.value(a)
+    if !(isfinite(xv) && isfinite(xd) && isfinite(av)) || c_T < 0
+        return a * _lift_t1(S, x, Ts, c_T != 0)
+    end
+    pa = ForwardDiff.partials(a).values
+    if c_T == 0
+        return S(av * xv, ForwardDiff.Partials{C,Float64}(ntuple(c -> @inbounds(pa[c]) * xv, Val(C))))
+    end
+    pT_add = av * (xd * dT)
+    return S(av * xv, ForwardDiff.Partials{C,Float64}(ntuple(c -> begin
+        base = @inbounds(pa[c]) * xv
+        ifelse(c == c_T, base + pT_add, base)
+    end, Val(C))))
+end
+@inline _mul_lift_t1_fast(a::S, x, Ts::S, c_T::Int, ::Float64) where {S} = a * _lift_t1(S, x, Ts, c_T != 0)
 @inline function _lift_t(::Type{S}, x::ForwardDiff.Dual{TagJ,X,1},
                          Ts::S) where {Tag,TagV,W,V<:ForwardDiff.Dual{TagV,Float64,W},C,S<:ForwardDiff.Dual{Tag,V,C},TagJ,X}
     tv = ForwardDiff.value(Ts)
@@ -849,29 +903,172 @@ function _ensure_tblock!(blk::_TBlock{V}, cr::CRAtom) where {V}
     return blk
 end
 
-const _TBLK_J1_SHIFT    = 10
-const _TBLK_J1_NBUCKETS = 1 << _TBLK_J1_SHIFT
-const _TBLK_J1_MASK     = UInt64(_TBLK_J1_NBUCKETS - 1)
-const _TBlkJ1Table      = Vector{Union{Nothing,_TBlock{_Jet1}}}
-const _SLOT_TBLK_J1     = Union{Nothing,_TBlkJ1Table}[nothing for _ in 1:TITAN_MAX_SLOTS]
+const _TBLK_J1_SHIFT    = 11
+const _TBLK_J1_NSETS    = 1 << _TBLK_J1_SHIFT
+const _TBLK_J1_MASK     = UInt64(_TBLK_J1_NSETS - 1)
+const _TBlkJ1Vec        = Vector{Union{Nothing,_TBlock{_Jet1}}}
+const _TBlkJ1Set        = Tuple{NTuple{3,_TBlkJ1Vec}, NTuple{3,Vector{UInt8}}}
+const _SLOT_TBLK_J1     = Union{Nothing,_TBlkJ1Set}[nothing for _ in 1:TITAN_MAX_SLOTS]
 
-@inline function _get_tblk_j1_table()::_TBlkJ1Table
+@inline function _new_tblk_j1_set()::_TBlkJ1Set
+    tabs = ntuple(_ -> fill!(_TBlkJ1Vec(undef, 2 * _TBLK_J1_NSETS), nothing), Val(3))
+    lrus = ntuple(_ -> zeros(UInt8, _TBLK_J1_NSETS), Val(3))
+    return (tabs, lrus)
+end
+
+@inline function _get_tblk_j1_table()::_TBlkJ1Set
     s = titan_slot()
     if s > 0
         tab = @inbounds _SLOT_TBLK_J1[s]
         if tab === nothing
-            ntab = _TBlkJ1Table(undef, _TBLK_J1_NBUCKETS)
-            fill!(ntab, nothing)
+            ntab = _new_tblk_j1_set()
             @inbounds _SLOT_TBLK_J1[s] = ntab
             return ntab
         end
         return tab
     end
-    return get!(task_local_storage(), :titan_tblk_j1_tab) do
-        ntab = _TBlkJ1Table(undef, _TBLK_J1_NBUCKETS)
-        fill!(ntab, nothing)
-        ntab
-    end::_TBlkJ1Table
+    return get!(_new_tblk_j1_set, task_local_storage(), :titan_tblk_j1_set)::_TBlkJ1Set
+end
+
+# Per-slot, per-atom (`zslot = 1..3`) bit-exact primal IFT LU cache (`(Av_lu, piv, Uv, ok, u_fin)`).
+# Eliminates redundant `Float64` `25×25` / `34×34` LU factorizations across the ~20 `BandAssembly` color passes,
+# `Y_nuc` passes, `LinearResponse` columns, and `GMRES` `jv_ad!` products evaluated at identical `δ = 0` primal states.
+mutable struct _PrimalAtomLU
+    uid::Int
+    ng::Int
+    k_T::UInt64
+    k_ne::UInt64
+    k_nc::UInt64
+    k_dm::UInt64
+    k_Ncol::UInt64
+    k_a3::UInt64
+    k_rsc::NTuple{8,UInt64}
+    ok::Bool
+    u_fin::Bool
+    Av::Matrix{Float64}
+    Uv::Matrix{Float64}
+    piv::Vector{LinearAlgebra.BlasInt}
+    _PrimalAtomLU(m::Int) = new(
+        0, -1, UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0),
+        ntuple(_ -> UInt64(0), Val(8)), false, false,
+        Matrix{Float64}(undef, m, m), Matrix{Float64}(undef, m, 2), Vector{LinearAlgebra.BlasInt}(undef, m),
+    )
+end
+
+const _PLU_SHIFT = 9
+const _PLU_NSETS = 1 << _PLU_SHIFT
+const _PLU_MASK  = UInt64(_PLU_NSETS - 1)
+const _PLUVec    = Vector{Union{Nothing,_PrimalAtomLU}}
+const _PLUSet    = NTuple{3,_PLUVec}
+const _SLOT_PLU  = Union{Nothing,_PLUSet}[nothing for _ in 1:TITAN_MAX_SLOTS]
+
+@inline _new_plu_set()::_PLUSet = ntuple(_ -> fill!(_PLUVec(undef, _PLU_NSETS), nothing), Val(3))
+
+@inline function _get_plu_table()::_PLUSet
+    s = titan_slot()
+    if s > 0
+        tab = @inbounds _SLOT_PLU[s]
+        if tab === nothing
+            ntab = _new_plu_set()
+            @inbounds _SLOT_PLU[s] = ntab
+            return ntab
+        end
+        return tab
+    end
+    return get!(_new_plu_set, task_local_storage(), :titan_atom_plu_set)::_PLUSet
+end
+
+@inline function _primal_lu_from_P!(ws, P::Matrix{S}, cr::CRAtom,
+                                    Ts, nes, ncs, dm, Ncol, α3::Float64,
+                                    r_sc_g::AbstractVector) where {S}
+    N  = cr.N
+    m  = N - 1
+    ng = cr.ng
+    if ng <= 8
+        k_T    = reinterpret(UInt64, Float64(pval(Ts)))
+        k_ne   = reinterpret(UInt64, Float64(pval(nes)))
+        k_nc   = reinterpret(UInt64, Float64(pval(ncs)))
+        k_dm   = reinterpret(UInt64, Float64(pval(dm)))
+        k_Ncol = reinterpret(UInt64, Float64(pval(Ncol)))
+        k_a3   = reinterpret(UInt64, α3)
+        k_rsc  = ntuple(g -> g <= ng ? reinterpret(UInt64, Float64(pval(@inbounds(r_sc_g[g])))) : UInt64(0), Val(8))
+        h = (k_T * 0xbf58476d1ce4e5b9) ⊻ (k_ne * 0x94d049bb133111eb) ⊻ (k_nc * 0x9e3779b97f4a7c15) ⊻
+            (k_Ncol * 0x517cc1b727220a95) ⊻ (k_rsc[1] * 0x2545f4914f6cdd1d) ⊻ k_dm
+        bidx = Int(((h >> 32) ⊻ h) & _PLU_MASK) + 1
+        zslot = clamp(cr.Z + 1, 1, 3)
+        tab = @inbounds _get_plu_table()[zslot]
+        ent = @inbounds tab[bidx]
+        if ent !== nothing && ent.uid == cr.uid && ent.ng == ng &&
+           ent.k_T == k_T && ent.k_ne == k_ne && ent.k_nc == k_nc &&
+           ent.k_dm == k_dm && ent.k_Ncol == k_Ncol && ent.k_a3 == k_a3 &&
+           ent.k_rsc === k_rsc && size(ent.Av, 1) == m
+            return (ent.Av, ent.piv, ent.Uv, ent.ok, ent.u_fin)
+        end
+        if ent === nothing || size(ent.Av, 1) != m
+            ent = _PrimalAtomLU(m)
+            @inbounds tab[bidx] = ent
+        end
+        Av = ent.Av; Uv = ent.Uv; piv = ent.piv
+        av_fin = true
+        @inbounds for r in 1:m
+            i = r + 1
+            s_out = 0.0
+            for j in 1:(N + 1)
+                j == i && continue
+                s_out += Float64(pval(P[i, j]))
+            end
+            Av[r, r] = s_out
+            av_fin &= isfinite(s_out)
+            for q in 1:m
+                q == r && continue
+                v = -Float64(pval(P[q + 1, i]))
+                Av[r, q] = v
+                av_fin &= isfinite(v)
+            end
+            Uv[r, 1] = Float64(pval(P[1, i]))
+            Uv[r, 2] = Float64(pval(P[N + 1, i]))
+        end
+        ok = av_fin && _lu_small!(Av, piv)
+        if ok
+            _ldiv_small!(Av, piv, Uv)
+            u_fin = all(isfinite, Uv)
+        else
+            u_fin = false
+        end
+        ent.uid = cr.uid; ent.ng = ng
+        ent.k_T = k_T; ent.k_ne = k_ne; ent.k_nc = k_nc
+        ent.k_dm = k_dm; ent.k_Ncol = k_Ncol; ent.k_a3 = k_a3; ent.k_rsc = k_rsc
+        ent.ok = ok; ent.u_fin = u_fin
+        return (Av, piv, Uv, ok, u_fin)
+    end
+    Av = ws.Av; Uv = ws.Uv; piv = ws.piv
+    av_fin = true
+    @inbounds for r in 1:m
+        i = r + 1
+        s_out = 0.0
+        for j in 1:(N + 1)
+            j == i && continue
+            s_out += Float64(pval(P[i, j]))
+        end
+        Av[r, r] = s_out
+        av_fin &= isfinite(s_out)
+        for q in 1:m
+            q == r && continue
+            v = -Float64(pval(P[q + 1, i]))
+            Av[r, q] = v
+            av_fin &= isfinite(v)
+        end
+        Uv[r, 1] = Float64(pval(P[1, i]))
+        Uv[r, 2] = Float64(pval(P[N + 1, i]))
+    end
+    ok = av_fin && _lu_small!(Av, piv)
+    if ok
+        _ldiv_small!(Av, piv, Uv)
+        u_fin = all(isfinite, Uv)
+    else
+        u_fin = false
+    end
+    return (Av, piv, Uv, ok, u_fin)
 end
 
 mutable struct _AtomWS{S,IWS}
@@ -939,6 +1136,99 @@ end
 @inline _solve_mmat_ift_ws(ws::_AtomWS{ForwardDiff.Dual{Tag,Float64,C},Nothing}, A::Matrix{ForwardDiff.Dual{Tag,Float64,C}},
                            B::Matrix{ForwardDiff.Dual{Tag,Float64,C}}) where {Tag,C} =
     _solve_mmat_ift!(ws.U_out, ws.Av, ws.Bv, ws.Uv, ws.Rhs, A, B, ws.piv)
+
+function _solve_mmat_from_P_ws!(ws::_AtomWS{Float64,Nothing}, P::Matrix{Float64}, cr::CRAtom,
+                                Ts::Float64, nes::Float64, ncs::Float64, dm::Float64, Ncol::Float64,
+                                α3::Float64, r_sc_g::AbstractVector)
+    U = ws.U_out
+    _, _, Uv, ok, _ = _primal_lu_from_P!(ws, P, cr, Ts, nes, ncs, dm, Ncol, α3, r_sc_g)
+    if !ok
+        fill!(U, NaN)
+        return U
+    end
+    copyto!(U, Uv)
+    return U
+end
+
+function _solve_mmat_from_P_ws!(ws::_AtomWS{ForwardDiff.Dual{Tag,Float64,C},Nothing},
+                                P::Matrix{ForwardDiff.Dual{Tag,Float64,C}}, cr::CRAtom,
+                                Ts, nes, ncs, dm, Ncol, α3::Float64,
+                                r_sc_g::AbstractVector) where {Tag,C}
+    S   = ForwardDiff.Dual{Tag,Float64,C}
+    U   = ws.U_out
+    Rhs = ws.Rhs
+    N   = cr.N
+    m   = N - 1
+    Av, piv, Uv, ok, u_fin = _primal_lu_from_P!(ws, P, cr, Ts, nes, ncs, dm, Ncol, α3, r_sc_g)
+    if !ok
+        fill!(U, _nan_of(S))
+        return U
+    end
+    z_tup = ntuple(_ -> 0.0, Val(C))
+    @inbounds for r in 1:m
+        i  = r + 1
+        s1 = ForwardDiff.partials(P[1, i]).values
+        s2 = ForwardDiff.partials(P[N + 1, i]).values
+        p_diag = z_tup
+        for j in 1:(N + 1)
+            j == i && continue
+            p_diag = _add_tup(p_diag, ForwardDiff.partials(P[i, j]).values)
+        end
+        # Walk contiguously down column `i` of `P` (`P[q + 1, i] = -A_exc[r, q]`) in exact ascending `q = 1..m` order
+        for q in 1:m
+            u1 = Uv[q, 1]
+            u2 = Uv[q, 2]
+            if q == r
+                (u_fin && _all_poszero_tup(p_diag)) && continue
+                s1 = _sub_scaled(s1, p_diag, u1)
+                s2 = _sub_scaled(s2, p_diag, u2)
+            else
+                pq = P[q + 1, i]
+                (u_fin && _is_poszero_partials(pq)) && continue
+                npa = _neg_tup(ForwardDiff.partials(pq).values)
+                s1 = _sub_scaled(s1, npa, u1)
+                s2 = _sub_scaled(s2, npa, u2)
+            end
+        end
+        for c in 1:C
+            col1 = 2 * c - 1
+            Rhs[r, col1]     = s1[c]
+            Rhs[r, col1 + 1] = s2[c]
+        end
+    end
+    ncols = 2 * C
+    if ncols <= 64
+        act_mask = UInt64(0)
+        @inbounds for col in 1:ncols
+            nz_col = false
+            for r in 1:m
+                rc = Rhs[r, col]
+                if rc != 0.0 || !isfinite(rc)
+                    nz_col = true
+                    break
+                end
+            end
+            if nz_col
+                act_mask |= (UInt64(1) << (col - 1))
+            else
+                for r in 1:m
+                    Rhs[r, col] = 0.0
+                end
+            end
+        end
+        act_mask != UInt64(0) && _ldiv_small_cols!(Av, piv, Rhs, act_mask)
+    else
+        @inbounds for c in 1:C
+            c1 = 2 * c - 1
+            c2 = 2 * c
+            _ldiv_small!(Av, piv, view(Rhs, :, c1:c2))
+        end
+    end
+    @inbounds for k in 1:2, r in 1:m
+        U[r, k] = S(Uv[r, k], ForwardDiff.Partials{C,Float64}(ntuple(c -> Rhs[r, 2 * (c - 1) + k], Val(C))))
+    end
+    return U
+end
 
 @inline _scr(ws::_AtomWS, ::Float64) = ws.s64
 @inline _scr(ws::_AtomWS, ::_Jet1) = ws.sd1

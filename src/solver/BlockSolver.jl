@@ -45,12 +45,23 @@ mutable struct PentaSolver
     dc_c::Vector{Float64}
     inv_d::Vector{Float64}
     cm_tls::Matrix{Float64}
+    # Preallocated per-worker sparse CSC buffers for bit-exact zero-skipping Ruiz sweeps + per-block LU active spans
+    rz_col_ptr::Matrix{Int32}
+    rz_row::Vector{Vector{Int32}}
+    rz_val::Vector{Vector{Float64}}
+    lu_llo::Matrix{Int}
+    lu_lhi::Matrix{Int}
+    lu_ulo::Matrix{Int}
+    lu_uhi::Matrix{Int}
+    lu_lpiv::Vector{Int}
+    lus_cols::Vector{Int}
 end
 
 function PentaSolver(neqn::Int, nb::Int)
     n = neqn * nb
     empty_E = ntuple(_ -> Array{Float64,3}(undef, 0, 0, 0), 5)
-    nt0 = max(Threads.nthreads(), 4)
+    nt0 = max(Threads.nthreads(), 8)
+    init_cap = max(64, cld(5 * neqn * n, max(nt0, 1) * 4))
     return PentaSolver(
         neqn, nb,
         ones(n), ones(n), zeros(n), zeros(n),
@@ -65,12 +76,28 @@ function PentaSolver(neqn::Int, nb::Int)
         ones(n), ones(n),
         zeros(neqn),
         zeros(n, nt0),
+        zeros(Int32, n + 2, nt0),
+        [Vector{Int32}(undef, init_cap) for _ in 1:nt0],
+        [Vector{Float64}(undef, init_cap) for _ in 1:nt0],
+        zeros(Int, neqn, nb),
+        zeros(Int, neqn, nb),
+        zeros(Int, neqn, nb),
+        zeros(Int, neqn, nb),
+        zeros(Int, nb),
+        zeros(Int, neqn),
     )
 end
 
 @inline function _ensure_cm_tls!(S::PentaSolver, n::Int, nw::Int)
     if size(S.cm_tls, 1) < n || size(S.cm_tls, 2) < nw
         S.cm_tls = zeros(Float64, max(n, size(S.cm_tls, 1)), max(nw, size(S.cm_tls, 2)))
+    end
+    if size(S.rz_col_ptr, 1) < n + 2 || size(S.rz_col_ptr, 2) < nw
+        S.rz_col_ptr = zeros(Int32, max(n + 2, size(S.rz_col_ptr, 1)), max(nw, size(S.rz_col_ptr, 2)))
+    end
+    while length(S.rz_row) < nw
+        push!(S.rz_row, Vector{Int32}(undef, 1024))
+        push!(S.rz_val, Vector{Float64}(undef, 1024))
     end
     return S.cm_tls
 end
@@ -85,56 +112,110 @@ end
 end
 
 @inline function _scale_rc(v::Float64, sr::Float64, sc::Float64)
+    v == 0.0 && return 0.0
     av = abs(v)
     s_min = min(sr, sc)
     s_max = max(sr, sc)
     s1 = ifelse(av >= 1.0, s_min, s_max)
     s2 = ifelse(av >= 1.0, s_max, s_min)
-    return ifelse(v == 0.0, 0.0, (v * s1) * s2)
+    return (v * s1) * s2
 end
 
-function _ruiz_pfor_sweep!(rm::Vector{Float64}, cm_tls::Matrix{Float64},
-                           dr::Vector{Float64}, dc::Vector{Float64},
-                           E::NTuple{5,Array{Float64,3}}, neqn::Int, nb::Int, nw::Int)
-    titan_pfor(nw) do w
-        kb1  = ((w - 1) * nb) ÷ nw + 1
-        kb2  = (w * nb) ÷ nw
-        r_lo = (kb1 - 1) * neqn + 1
-        r_hi = kb2 * neqn
-        cb1  = max(1, kb1 - 2)
-        cb2  = min(nb, kb2 + 2)
-        c_lo = (cb1 - 1) * neqn + 1
-        c_hi = cb2 * neqn
-        @inbounds @simd for r in r_lo:r_hi
-            rm[r] = 0.0
-        end
-        @inbounds @simd for c in c_lo:c_hi
-            cm_tls[c, w] = 0.0
-        end
-        @inbounds for b_idx in 1:5
-            o    = b_idx - 3
-            M    = E[b_idx]
-            k_lo = max(kb1, max(1, 1 - o))
-            k_hi = min(kb2, min(nb, nb - o))
-            for kb in k_lo:k_hi
-                cb = kb + o
-                r0 = (kb - 1) * neqn
-                c0 = (cb - 1) * neqn
-                for j in 1:neqn
-                    c   = c0 + j
-                    dcj = dc[c]
-                    cmx = cm_tls[c, w]
-                    @simd for i in 1:neqn
-                        r = r0 + i
-                        v = M[i, j, kb]
-                        a = ifelse(isfinite(v), _scale_rc_abs(abs(v), dr[r], dcj), 0.0)
-                        rm[r] = ifelse(a > rm[r], a, rm[r])
-                        cmx   = ifelse(a > cmx, a, cmx)
+@inline function _pack_ruiz_worker_csc!(col_ptr::Matrix{Int32}, rz_row_all::Vector{Vector{Int32}},
+                                        rz_val_all::Vector{Vector{Float64}},
+                                        E::NTuple{5,Array{Float64,3}}, m::Int, nb::Int, nw::Int, w::Int)
+    kb1 = ((w - 1) * nb) ÷ nw + 1
+    kb2 = (w * nb) ÷ nw
+    cb1 = max(1, kb1 - 2)
+    cb2 = min(nb, kb2 + 2)
+    rvec = @inbounds rz_row_all[w]
+    vvec = @inbounds rz_val_all[w]
+    cap  = length(rvec)
+    ptr  = 1
+    cloc = 0
+    @inbounds for cb in cb1:cb2
+        for j in 1:m
+            cloc += 1
+            col_ptr[cloc, w] = Int32(ptr)
+            # Ensure capacity for at most 5 * m entries in this column before the inner loop
+            if ptr + 5 * m - 1 > cap
+                cap = max(2 * cap, ptr + 5 * m * max(cb2 - cb + 1, 1))
+                resize!(rvec, cap)
+                resize!(vvec, cap)
+            end
+            for b_idx in 1:5
+                kb = cb - (b_idx - 3)
+                (kb1 <= kb <= kb2) || continue
+                M  = E[b_idx]
+                r0 = Int32((kb - 1) * m)
+                for i in 1:m
+                    v = M[i, j, kb]
+                    if v != 0.0 && isfinite(v)
+                        rvec[ptr] = r0 + Int32(i)
+                        vvec[ptr] = abs(v)
+                        ptr += 1
                     end
-                    cm_tls[c, w] = cmx
                 end
             end
         end
+    end
+    @inbounds col_ptr[cloc + 1, w] = Int32(ptr)
+    return nothing
+end
+
+function _pack_ruiz_csc_pfor!(col_ptr::Matrix{Int32}, rz_row_all::Vector{Vector{Int32}},
+                              rz_val_all::Vector{Vector{Float64}},
+                              E::NTuple{5,Array{Float64,3}}, m::Int, nb::Int, nw::Int)
+    titan_pfor(nw) do w
+        _pack_ruiz_worker_csc!(col_ptr, rz_row_all, rz_val_all, E, m, nb, nw, w)
+    end
+    return nothing
+end
+
+@inline function _ruiz_csc_worker_sweep!(rm::Vector{Float64}, cm_out::AbstractMatrix{Float64}, cm_col::Int,
+                                         dr::Vector{Float64}, dc::Vector{Float64},
+                                         col_ptr::Matrix{Int32}, rvec::Vector{Int32}, vvec::Vector{Float64},
+                                         m::Int, nb::Int, nw::Int, w::Int)
+    kb1  = ((w - 1) * nb) ÷ nw + 1
+    kb2  = (w * nb) ÷ nw
+    r_lo = (kb1 - 1) * m + 1
+    r_hi = kb2 * m
+    cb1  = max(1, kb1 - 2)
+    cb2  = min(nb, kb2 + 2)
+    c_lo = (cb1 - 1) * m + 1
+    ncols_w = (cb2 - cb1 + 1) * m
+    @inbounds @simd for r in r_lo:r_hi
+        rm[r] = 0.0
+    end
+    @inbounds for cloc in 1:ncols_w
+        c  = c_lo + cloc - 1
+        p1 = Int(col_ptr[cloc, w])
+        p2 = Int(col_ptr[cloc + 1, w]) - 1
+        if p1 > p2
+            cm_out[c, cm_col] = 0.0
+            continue
+        end
+        dcj = dc[c]
+        cmx = 0.0
+        for p in p1:p2
+            r = Int(rvec[p])
+            a = _scale_rc_abs(vvec[p], dr[r], dcj)
+            rm[r] = ifelse(a > rm[r], a, rm[r])
+            cmx   = ifelse(a > cmx, a, cmx)
+        end
+        cm_out[c, cm_col] = cmx
+    end
+    return nothing
+end
+
+function _ruiz_csc_pfor_sweep!(rm::Vector{Float64}, cm_tls::Matrix{Float64},
+                               dr::Vector{Float64}, dc::Vector{Float64},
+                               col_ptr::Matrix{Int32}, rz_row_all::Vector{Vector{Int32}},
+                               rz_val_all::Vector{Vector{Float64}}, m::Int, nb::Int, nw::Int)
+    titan_pfor(nw) do w
+        rvec = @inbounds rz_row_all[w]
+        vvec = @inbounds rz_val_all[w]
+        _ruiz_csc_worker_sweep!(rm, cm_tls, w, dr, dc, col_ptr, rvec, vvec, m, nb, nw, w)
     end
     return nothing
 end
@@ -155,38 +236,22 @@ function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}};
         fill!(dc, 1.0)
     end
     nw = (Threads.nthreads() > 1 && nb >= 32) ? min(Threads.nthreads(), 8, cld(nb, 16)) : 1
-    cm_tls = nw > 1 ? _ensure_cm_tls!(S, n, nw) : S.cm_tls
+    cm_tls  = _ensure_cm_tls!(S, n, max(nw, 1))
+    col_ptr = S.rz_col_ptr
+    rz_row  = S.rz_row
+    rz_val  = S.rz_val
+    if nw == 1
+        _pack_ruiz_worker_csc!(col_ptr, rz_row, rz_val, E, neqn, nb, 1, 1)
+    else
+        _pack_ruiz_csc_pfor!(col_ptr, rz_row, rz_val, E, neqn, nb, nw)
+    end
+    cm_mat = reshape(cm, n, 1)
     used = 0
     for sw in 1:sweeps
         if nw == 1
-            fill!(rm, 0.0)
-            fill!(cm, 0.0)
-            @inbounds for b_idx in 1:5
-                o = b_idx - 3
-                M = E[b_idx]
-                kb_lo = max(1, 1 - o)
-                kb_hi = min(nb, nb - o)
-                for kb in kb_lo:kb_hi
-                    cb = kb + o
-                    r0 = (kb - 1) * neqn
-                    c0 = (cb - 1) * neqn
-                    for j in 1:neqn
-                        c   = c0 + j
-                        dcj = dc[c]
-                        cmx = cm[c]
-                        @simd for i in 1:neqn
-                            r = r0 + i
-                            v = M[i, j, kb]
-                            a = ifelse(isfinite(v), _scale_rc_abs(abs(v), dr[r], dcj), 0.0)
-                            rm[r] = ifelse(a > rm[r], a, rm[r])
-                            cmx   = ifelse(a > cmx, a, cmx)
-                        end
-                        cm[c] = cmx
-                    end
-                end
-            end
+            _ruiz_csc_worker_sweep!(rm, cm_mat, 1, dr, dc, col_ptr, rz_row[1], rz_val[1], neqn, nb, 1, 1)
         else
-            _ruiz_pfor_sweep!(rm, cm_tls, dr, dc, E, neqn, nb, nw)
+            _ruiz_csc_pfor_sweep!(rm, cm_tls, dr, dc, col_ptr, rz_row, rz_val, neqn, nb, nw)
             fill!(cm, 0.0)
             @inbounds for w in 1:nw
                 kb1  = ((w - 1) * nb) ÷ nw + 1
@@ -216,9 +281,13 @@ function ruiz!(S::PentaSolver, E::NTuple{5,Array{Float64,3}};
     return used
 end
 
-# In-place dense LU with partial pivoting on A[:, :, kb]
-@inline function _lu_block!(A::Array{Float64,3}, piv::Matrix{Int}, kb::Int, m::Int)
+# In-place dense LU with partial pivoting on A[:, :, kb], recording active non-zero L and U column spans
+@inline function _lu_block!(A::Array{Float64,3}, piv::Matrix{Int},
+                            llo::Matrix{Int}, lhi::Matrix{Int},
+                            ulo::Matrix{Int}, uhi::Matrix{Int},
+                            lpiv::Vector{Int}, kb::Int, m::Int)
     mn = Inf
+    last_p = 0
     @inbounds for j in 1:m
         ip = j
         amax = abs(A[j, j, kb])
@@ -231,48 +300,90 @@ end
         end
         piv[j, kb] = ip
         if ip != j
+            last_p = j
             for c in 1:m
                 A[j, c, kb], A[ip, c, kb] = A[ip, c, kb], A[j, c, kb]
             end
         end
+        u_lo = 0
+        u_hi = 0
+        for i in 1:(j - 1)
+            if A[i, j, kb] != 0.0
+                u_lo == 0 && (u_lo = i)
+                u_hi = i
+            end
+        end
+        ulo[j, kb] = u_lo
+        uhi[j, kb] = u_hi
+
         d = A[j, j, kb]
         mn = min(mn, abs(d))
         (d == 0.0 || !isfinite(d)) && return 0.0
-        id = inv(d)
-        for i in (j + 1):m
-            A[i, j, kb] *= id
+        if abs(d) < floatmin(Float64)
+            @simd for i in (j + 1):m
+                A[i, j, kb] /= d
+            end
+        else
+            id = inv(d)
+            @simd for i in (j + 1):m
+                A[i, j, kb] *= id
+            end
         end
+        i_lo = 0
+        i_hi = 0
+        for i in (j + 1):m
+            if A[i, j, kb] != 0.0
+                i_lo == 0 && (i_lo = i)
+                i_hi = i
+            end
+        end
+        llo[j, kb] = i_lo
+        lhi[j, kb] = i_hi
+        i_lo == 0 && continue
         for c in (j + 1):m
             ajc = A[j, c, kb]
             ajc == 0.0 && continue
-            @simd for i in (j + 1):m
+            @simd for i in i_lo:i_hi
                 A[i, c, kb] -= A[i, j, kb] * ajc
             end
         end
     end
+    # Later row swaps `piv[j'] != j'` for `j' > j` permute `L` rows `(j+1):m` in columns `j < last_p`:
+    # refresh post-pivoting `(llo, lhi)` spans for `1:(last_p - 1)`.
+    @inbounds for j in 1:(last_p - 1)
+        i_lo = 0
+        i_hi = 0
+        for i in (j + 1):m
+            if A[i, j, kb] != 0.0
+                i_lo == 0 && (i_lo = i)
+                i_hi = i
+            end
+        end
+        llo[j, kb] = i_lo
+        lhi[j, kb] = i_hi
+    end
+    @inbounds lpiv[kb] = last_p
     return mn
 end
 
-# Solve L U X = X in place for m × m block X[:, :, kb], skipping empty off-diagonal columns
-@inline function _lus_mat!(X::Array{Float64,3}, A::Array{Float64,3}, inv_d::Vector{Float64},
-                           piv::Matrix{Int}, kb::Int, m::Int)
-    @inbounds for c in 1:m
-        nz_col = false
-        for i in 1:m
-            if X[i, c, kb] != 0.0
-                nz_col = true
-                break
-            end
-        end
-        nz_col || continue
-        for j in 1:m
+@inline _pivot_ratio(x, d, reciprocal) = iszero(reciprocal) ? x / d : x * reciprocal
+
+@inline function _lus_mat_1col!(X::Array{Float64,3}, A::Array{Float64,3}, inv_d::Vector{Float64},
+                                piv::Matrix{Int}, llo::Matrix{Int}, lhi::Matrix{Int},
+                                ulo::Matrix{Int}, uhi::Matrix{Int}, last_piv::Int,
+                                kb::Int, c::Int, m::Int)
+    @inbounds begin
+        for j in 1:last_piv
             ip = piv[j, kb]
             ip != j && ((X[j, c, kb], X[ip, c, kb]) = (X[ip, c, kb], X[j, c, kb]))
         end
-        for j in 1:m
+        for j in 1:(m - 1)
             xj = X[j, c, kb]
             xj == 0.0 && continue
-            @simd for i in (j + 1):m
+            il = llo[j, kb]
+            il == 0 && continue
+            ih = lhi[j, kb]
+            @simd for i in il:ih
                 X[i, c, kb] -= A[i, j, kb] * xj
             end
         end
@@ -280,9 +391,12 @@ end
             xj = X[j, c, kb]
             xj == 0.0 && continue
             id = inv_d[j]
-            xj = iszero(id) ? xj / A[j, j, kb] : xj * id
+            xj = _pivot_ratio(xj, A[j, j, kb], id)
             X[j, c, kb] = xj
-            @simd for i in 1:(j - 1)
+            ul = ulo[j, kb]
+            ul == 0 && continue
+            uh = uhi[j, kb]
+            @simd for i in ul:uh
                 X[i, c, kb] -= A[i, j, kb] * xj
             end
         end
@@ -290,17 +404,116 @@ end
     return nothing
 end
 
-# Solve L U y = y in place for column y[:, kb]
-@inline function _lus_vec!(y::Matrix{Float64}, A::Array{Float64,3}, piv::Matrix{Int}, kb::Int, m::Int)
+@inline function _lus_mat_4cols!(X::Array{Float64,3}, A::Array{Float64,3}, inv_d::Vector{Float64},
+                                 piv::Matrix{Int}, llo::Matrix{Int}, lhi::Matrix{Int},
+                                 ulo::Matrix{Int}, uhi::Matrix{Int}, last_piv::Int,
+                                 kb::Int, c1::Int, c2::Int, c3::Int, c4::Int, m::Int)
     @inbounds begin
-        for j in 1:m
+        for j in 1:last_piv
+            ip = piv[j, kb]
+            if ip != j
+                X[j, c1, kb], X[ip, c1, kb] = X[ip, c1, kb], X[j, c1, kb]
+                X[j, c2, kb], X[ip, c2, kb] = X[ip, c2, kb], X[j, c2, kb]
+                X[j, c3, kb], X[ip, c3, kb] = X[ip, c3, kb], X[j, c3, kb]
+                X[j, c4, kb], X[ip, c4, kb] = X[ip, c4, kb], X[j, c4, kb]
+            end
+        end
+        for j in 1:(m - 1)
+            il = llo[j, kb]
+            il == 0 && continue
+            x1 = X[j, c1, kb]; x2 = X[j, c2, kb]; x3 = X[j, c3, kb]; x4 = X[j, c4, kb]
+            ih = lhi[j, kb]
+            if (x1 != 0.0) & (x2 != 0.0) & (x3 != 0.0) & (x4 != 0.0)
+                @simd for i in il:ih
+                    aij = A[i, j, kb]
+                    X[i, c1, kb] -= aij * x1
+                    X[i, c2, kb] -= aij * x2
+                    X[i, c3, kb] -= aij * x3
+                    X[i, c4, kb] -= aij * x4
+                end
+            elseif (x1 != 0.0) | (x2 != 0.0) | (x3 != 0.0) | (x4 != 0.0)
+                x1 != 0.0 && @simd for i in il:ih; X[i, c1, kb] -= A[i, j, kb] * x1; end
+                x2 != 0.0 && @simd for i in il:ih; X[i, c2, kb] -= A[i, j, kb] * x2; end
+                x3 != 0.0 && @simd for i in il:ih; X[i, c3, kb] -= A[i, j, kb] * x3; end
+                x4 != 0.0 && @simd for i in il:ih; X[i, c4, kb] -= A[i, j, kb] * x4; end
+            end
+        end
+        for j in m:-1:1
+            idj = inv_d[j]
+            x1 = X[j, c1, kb]; x1 != 0.0 && (x1 = _pivot_ratio(x1, A[j, j, kb], idj); X[j, c1, kb] = x1)
+            x2 = X[j, c2, kb]; x2 != 0.0 && (x2 = _pivot_ratio(x2, A[j, j, kb], idj); X[j, c2, kb] = x2)
+            x3 = X[j, c3, kb]; x3 != 0.0 && (x3 = _pivot_ratio(x3, A[j, j, kb], idj); X[j, c3, kb] = x3)
+            x4 = X[j, c4, kb]; x4 != 0.0 && (x4 = _pivot_ratio(x4, A[j, j, kb], idj); X[j, c4, kb] = x4)
+            ul = ulo[j, kb]
+            ul == 0 && continue
+            uh = uhi[j, kb]
+            if (x1 != 0.0) & (x2 != 0.0) & (x3 != 0.0) & (x4 != 0.0)
+                @simd for i in ul:uh
+                    aij = A[i, j, kb]
+                    X[i, c1, kb] -= aij * x1
+                    X[i, c2, kb] -= aij * x2
+                    X[i, c3, kb] -= aij * x3
+                    X[i, c4, kb] -= aij * x4
+                end
+            elseif (x1 != 0.0) | (x2 != 0.0) | (x3 != 0.0) | (x4 != 0.0)
+                x1 != 0.0 && @simd for i in ul:uh; X[i, c1, kb] -= A[i, j, kb] * x1; end
+                x2 != 0.0 && @simd for i in ul:uh; X[i, c2, kb] -= A[i, j, kb] * x2; end
+                x3 != 0.0 && @simd for i in ul:uh; X[i, c3, kb] -= A[i, j, kb] * x3; end
+                x4 != 0.0 && @simd for i in ul:uh; X[i, c4, kb] -= A[i, j, kb] * x4; end
+            end
+        end
+    end
+    return nothing
+end
+
+# Solve L U X = X in place for m × m block X[:, :, kb], skipping empty off-diagonal columns & empty L/U spans
+@inline function _lus_mat!(X::Array{Float64,3}, A::Array{Float64,3}, inv_d::Vector{Float64},
+                           piv::Matrix{Int}, llo::Matrix{Int}, lhi::Matrix{Int},
+                           ulo::Matrix{Int}, uhi::Matrix{Int}, lpiv::Vector{Int},
+                           cols_buf::Vector{Int}, kb::Int, m::Int)
+    nc = 0
+    @inbounds for c in 1:m
+        for i in 1:m
+            if X[i, c, kb] != 0.0
+                nc += 1
+                cols_buf[nc] = c
+                break
+            end
+        end
+    end
+    nc == 0 && return nothing
+    last_piv = @inbounds lpiv[kb]
+    k = 1
+    @inbounds while k + 3 <= nc
+        _lus_mat_4cols!(X, A, inv_d, piv, llo, lhi, ulo, uhi, last_piv, kb,
+                        cols_buf[k], cols_buf[k + 1], cols_buf[k + 2], cols_buf[k + 3], m)
+        k += 4
+    end
+    @inbounds while k <= nc
+        _lus_mat_1col!(X, A, inv_d, piv, llo, lhi, ulo, uhi, last_piv, kb, cols_buf[k], m)
+        k += 1
+    end
+    return nothing
+end
+
+# Solve L U y = y in place for column y[:, kb] using recorded L/U active spans
+@inline function _lus_vec!(y::Matrix{Float64}, A::Array{Float64,3}, piv::Matrix{Int},
+                           llo::Matrix{Int}, lhi::Matrix{Int},
+                           ulo::Matrix{Int}, uhi::Matrix{Int}, lpiv::Vector{Int},
+                           kb::Int, m::Int)
+    @inbounds begin
+        last_piv = lpiv[kb]
+        for j in 1:last_piv
             ip = piv[j, kb]
             ip != j && ((y[j, kb], y[ip, kb]) = (y[ip, kb], y[j, kb]))
         end
-        for j in 1:m
+        for j in 1:(m - 1)
             yj = y[j, kb]
             yj == 0.0 && continue
-            @simd for i in (j + 1):m
+            il = llo[j, kb]
+            il == 0 && continue
+            ih = lhi[j, kb]
+            @simd for i in il:ih
                 y[i, kb] -= A[i, j, kb] * yj
             end
         end
@@ -309,7 +522,10 @@ end
             yj == 0.0 && continue
             yj /= A[j, j, kb]
             y[j, kb] = yj
-            @simd for i in 1:(j - 1)
+            ul = ulo[j, kb]
+            ul == 0 && continue
+            uh = uhi[j, kb]
+            @simd for i in ul:uh
                 y[i, kb] -= A[i, j, kb] * yj
             end
         end
@@ -317,52 +533,7 @@ end
     return nothing
 end
 
-function _ruiz_core_pfor_sweep!(rm::Vector{Float64}, cm_tls::Matrix{Float64},
-                                drc::Vector{Float64}, dcc::Vector{Float64},
-                                bands::NTuple{5,Array{Float64,3}}, mc::Int, nb::Int, nw::Int)
-    titan_pfor(nw) do w
-        kb1  = ((w - 1) * nb) ÷ nw + 1
-        kb2  = (w * nb) ÷ nw
-        r_lo = (kb1 - 1) * mc + 1
-        r_hi = kb2 * mc
-        cb1  = max(1, kb1 - 2)
-        cb2  = min(nb, kb2 + 2)
-        c_lo = (cb1 - 1) * mc + 1
-        c_hi = cb2 * mc
-        @inbounds @simd for r in r_lo:r_hi
-            rm[r] = 0.0
-        end
-        @inbounds @simd for c in c_lo:c_hi
-            cm_tls[c, w] = 0.0
-        end
-        @inbounds for b_idx in 1:5
-            o    = b_idx - 3
-            M    = bands[b_idx]
-            k_lo = max(kb1, max(1, 1 - o))
-            k_hi = min(kb2, min(nb, nb - o))
-            for kb in k_lo:k_hi
-                cb  = kb + o
-                r0  = (kb - 1) * mc
-                c0  = (cb - 1) * mc
-                for jc in 1:mc
-                    c   = c0 + jc
-                    dcj = dcc[c]
-                    cmx = cm_tls[c, w]
-                    @simd for ic in 1:mc
-                        r = r0 + ic
-                        a = _scale_rc_abs(abs(M[ic, jc, kb]), drc[r], dcj)
-                        rm[r] = ifelse(a > rm[r], a, rm[r])
-                        cmx   = ifelse(a > cmx, a, cmx)
-                    end
-                    cm_tls[c, w] = cmx
-                end
-            end
-        end
-    end
-    return nothing
-end
-
-# Fast contiguous SIMD Ruiz equilibration on packed mc × mc core blocks (L2, L1, D, U1, U2)
+# Fast sparse CSC Ruiz equilibration on packed mc × mc core blocks (L2, L1, D, U1, U2)
 function _ruiz_core!(S::PentaSolver, mc::Int; sweeps::Int = 15, tol::Float64 = 1e-3, warm::Bool = false)
     nb = S.nb
     nc = mc * nb
@@ -379,39 +550,22 @@ function _ruiz_core!(S::PentaSolver, mc::Int; sweeps::Int = 15, tol::Float64 = 1
         end
     end
     nw = (Threads.nthreads() > 1 && nb >= 32) ? min(Threads.nthreads(), 8, cld(nb, 16)) : 1
-    cm_tls = nw > 1 ? _ensure_cm_tls!(S, nc, nw) : S.cm_tls
-    bands = (S.L2, S.L1, S.D, S.U1, S.U2)
+    cm_tls  = _ensure_cm_tls!(S, nc, max(nw, 1))
+    col_ptr = S.rz_col_ptr
+    rz_row  = S.rz_row
+    rz_val  = S.rz_val
+    bands   = (S.L2, S.L1, S.D, S.U1, S.U2)
+    if nw == 1
+        _pack_ruiz_worker_csc!(col_ptr, rz_row, rz_val, bands, mc, nb, 1, 1)
+    else
+        _pack_ruiz_csc_pfor!(col_ptr, rz_row, rz_val, bands, mc, nb, nw)
+    end
+    cm_mat = reshape(view(cm, 1:nc), nc, 1)
     for _ in 1:sweeps
         if nw == 1
-            @inbounds @simd for i in 1:nc
-                rm[i] = 0.0
-                cm[i] = 0.0
-            end
-            @inbounds for b_idx in 1:5
-                o = b_idx - 3
-                M = bands[b_idx]
-                kb_lo = max(1, 1 - o)
-                kb_hi = min(nb, nb - o)
-                for kb in kb_lo:kb_hi
-                    cb  = kb + o
-                    r0  = (kb - 1) * mc
-                    c0  = (cb - 1) * mc
-                    for jc in 1:mc
-                        c   = c0 + jc
-                        dcj = dcc[c]
-                        cmx = cm[c]
-                        @simd for ic in 1:mc
-                            r = r0 + ic
-                            a = _scale_rc_abs(abs(M[ic, jc, kb]), drc[r], dcj)
-                            rm[r] = ifelse(a > rm[r], a, rm[r])
-                            cmx   = ifelse(a > cmx, a, cmx)
-                        end
-                        cm[c] = cmx
-                    end
-                end
-            end
+            _ruiz_csc_worker_sweep!(rm, cm_mat, 1, drc, dcc, col_ptr, rz_row[1], rz_val[1], mc, nb, 1, 1)
         else
-            _ruiz_core_pfor_sweep!(rm, cm_tls, drc, dcc, bands, mc, nb, nw)
+            _ruiz_csc_pfor_sweep!(rm, cm_tls, drc, dcc, col_ptr, rz_row, rz_val, mc, nb, nw)
             @inbounds @simd for i in 1:nc
                 cm[i] = 0.0
             end
@@ -561,10 +715,13 @@ end
 function _elim_penta_blocks!(D::Array{Float64,3}, L1::Array{Float64,3}, L2::Array{Float64,3},
                              U1::Array{Float64,3}, U2::Array{Float64,3},
                              piv::Matrix{Int}, inv_d::Vector{Float64},
+                             llo::Matrix{Int}, lhi::Matrix{Int},
+                             ulo::Matrix{Int}, uhi::Matrix{Int},
+                             lpiv::Vector{Int}, cols_buf::Vector{Int},
                              nb::Int, mc::Int, mn_init::Float64)::Float64
     mn = mn_init
     @inbounds for kb in 1:nb
-        mp = _lu_block!(D, piv, kb, mc)
+        mp = _lu_block!(D, piv, llo, lhi, ulo, uhi, lpiv, kb, mc)
         mn = min(mn, mp)
         if mp == 0.0 || !isfinite(mp)
             return 0.0
@@ -575,8 +732,8 @@ function _elim_penta_blocks!(D::Array{Float64,3}, L1::Array{Float64,3}, L2::Arra
             d = D[j, j, kb]
             inv_d[j] = abs(d) < floatmin(Float64) ? 0.0 : inv(d)
         end
-        kb < nb     && _lus_mat!(U1, D, inv_d, piv, kb, mc)
-        kb < nb - 1 && _lus_mat!(U2, D, inv_d, piv, kb, mc)
+        kb < nb     && _lus_mat!(U1, D, inv_d, piv, llo, lhi, ulo, uhi, lpiv, cols_buf, kb, mc)
+        kb < nb - 1 && _lus_mat!(U2, D, inv_d, piv, llo, lhi, ulo, uhi, lpiv, cols_buf, kb, mc)
 
         if kb + 1 <= nb
             has_u2_1 = kb + 1 < nb
@@ -773,7 +930,10 @@ function factorize!(S::PentaSolver, E::NTuple{5,Array{Float64,3}};
 
     inv_d = S.inv_d
     length(inv_d) < mc && resize!(inv_d, mc)
-    mn = _elim_penta_blocks!(D, L1, L2, U1, U2, piv, inv_d, nb, mc, mn_pass)
+    length(S.lus_cols) < mc && resize!(S.lus_cols, mc)
+    mn = _elim_penta_blocks!(D, L1, L2, U1, U2, piv, inv_d,
+                             S.lu_llo, S.lu_lhi, S.lu_ulo, S.lu_uhi, S.lu_lpiv, S.lus_cols,
+                             nb, mc, mn_pass)
     if mn == 0.0 || !isfinite(mn)
         S.minpiv = 0.0
         return false
@@ -798,8 +958,9 @@ function solve!(x::AbstractVector{Float64}, S::PentaSolver, b::AbstractVector{Fl
     end
 
     # Forward substitution on mc × mc core
+    llo, lhi, ulo, uhi, lpiv = S.lu_llo, S.lu_lhi, S.lu_ulo, S.lu_uhi, S.lu_lpiv
     @inbounds for kb in 1:nb
-        _lus_vec!(y, D, piv, kb, mc)
+        _lus_vec!(y, D, piv, llo, lhi, ulo, uhi, lpiv, kb, mc)
         if kb + 1 <= nb
             for l in 1:mc
                 yl = y[l, kb]

@@ -25,7 +25,8 @@ module Residuals
 using LinearAlgebra: lu!, ldiv!, issuccess
 using ForwardDiff
 using ForwardDiff: value
-using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_MAX_SLOTS, titan_slot, titan_pfor
+using ..Constants: C_LIGHT, K_BOLTZ, M_H, M_HE, A_RAD, SIGMA_SB, N_AVOG, TITAN_MAX_SLOTS, titan_slot, titan_pfor,
+                   _MicroTag, _NKJvDual
 using ..Config: TitanConfig
 using ..State: SimState, SimWorkspace, n_coupled_species, n_coupled_nuc
 using ..State: density_tail, density_length
@@ -261,7 +262,7 @@ Dispatches cleanly between:
 const _ATOM_SOLVES_F64  = Threads.Atomic{Int}(0)
 const _ATOM_SOLVES_DUAL = Threads.Atomic{Int}(0)
 
-function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
+@noinline function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
                       Y_nuc::Union{Nothing,AbstractVector} = nothing,
                       x_chem::Union{Nothing,AbstractVector} = nothing,
                       lte_tab::Union{Nothing,LTETable} = nothing,
@@ -398,7 +399,7 @@ function _eval_eos_cr(rho, Tgas, cfg::TitanConfig;
     return (p_s, u_s, cs_s, nothing)
 end
 
-function _eval_eos_cr_thermo(rho, Tgas, cfg::TitanConfig;
+@noinline function _eval_eos_cr_thermo(rho, Tgas, cfg::TitanConfig;
                              Y_nuc::Union{Nothing,AbstractVector} = nothing,
                              x_chem::Union{Nothing,AbstractVector} = nothing,
                              lte_tab::Union{Nothing,LTETable} = nothing,

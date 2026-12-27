@@ -8,12 +8,15 @@ module Constants
 
 using ForwardDiff
 
-# Shared ForwardDiff Dual tags & chunk size across TitanMicrophysics and TitanSolver
+# Shared ForwardDiff Dual tags & canonical Layer-2 microphysics Dual widths
 struct _NKJvTag end
 struct _NKBandTag end
-const _BAND_CHUNK = 25
-const _NKJvDual   = ForwardDiff.Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
-const _NKBandDual = ForwardDiff.Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
+const _BAND_CHUNK  = 25
+const _MicroTag    = ForwardDiff.Tag{_NKJvTag,Float64}
+const _NKJvDual    = ForwardDiff.Dual{_MicroTag,Float64,1}
+const _MicroDual8  = ForwardDiff.Dual{_MicroTag,Float64,8}
+const _MicroDual18 = ForwardDiff.Dual{_MicroTag,Float64,18}
+const _NKBandDual  = ForwardDiff.Dual{ForwardDiff.Tag{_NKBandTag,Float64},Float64,_BAND_CHUNK}
 
 # Fundamental physical constants (CODATA 2018, CGS)
 const C_LIGHT   = 2.99792458e10          # cm s⁻¹

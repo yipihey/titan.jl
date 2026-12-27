@@ -23,6 +23,7 @@ Upgrades from Titan v1 validation & cross-module consistency pass:
 """
 module MultigroupOpacity
 
+using ForwardDiff
 using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, EV_ERG, SIGMA_T, SIGMA_SB, A_RAD, M_E, M_H, M_HE, M_AMU,
                    CHI_HM_ERG, CHI_H_ERG, CHI_HE1_ERG, CHI_HE2_ERG, DEFAULT_MG6_EDGES_EV,
                    TITAN_MAX_SLOTS, titan_slot
@@ -44,16 +45,18 @@ const _RY_ERG     = 13.605693122994 * EV_ERG
 const _NLEV_BF    = 16 # H I & He II bound–free levels matching FreeEnergyEOS HI_DATA/HEII_DATA
 const _LWSTRIDE   = 8
 const _SLOT_OPAC_SH_WS = [Dict{DataType,Any}() for _ in 1:TITAN_MAX_SLOTS]
-@inline function _get_opac_sh_ws(::Type{T}) where {T}
+@inline function _get_opac_sh_ws(::Type{T}, n_lw::Int = 0) where {T}
     s = titan_slot()
     d = s > 0 ? (@inbounds _SLOT_OPAC_SH_WS[s]) :
         get!(() -> Dict{DataType,Any}(), task_local_storage(), :titan_opac_sh_ws)::Dict{DataType,Any}
     p = get(d, T, nothing)
     if p === nothing
-        p = (Vector{T}(undef, _NLEV_BF), Vector{T}(undef, _NLEV_BF))
+        p = (Vector{T}(undef, _NLEV_BF), Vector{T}(undef, _NLEV_BF), Vector{T}(undef, max(n_lw, 64)))
         d[T] = p
     end
-    return p::Tuple{Vector{T},Vector{T}}
+    tup = p::Tuple{Vector{T},Vector{T},Vector{T}}
+    length(tup[3]) < n_lw && resize!(tup[3], n_lw)
+    return tup
 end
 
 """Harmonic Kokubo (2024) H(1s) Rayleigh + 5-branch Raman subgrid for an LW group (v1 `G2Opacity.lwsub`)."""
@@ -87,6 +90,19 @@ struct GroupOpacityTable
     dis_he2::Vector{Vector{DissolvedEntry}} # per-group He II HHL94 dissolved-level entries
     lw_sub::Vector{Union{Nothing,LWSubgrid}}
     cia::Union{Nothing,CIA.Projection}
+    # Flat CSR per-node dissolved-level pointers & active bound-free shell ceilings (zero-scan lookup)
+    nh_max::Vector{Int}
+    nhe2_max::Vector{Int}
+    dis_h_ptr::Vector{Int}
+    dis_h_n::Vector{Int}
+    dis_h_dv::Vector{Float64}
+    dis_h_sig::Vector{Float64}
+    dis_he2_ptr::Vector{Int}
+    dis_he2_n::Vector{Int}
+    dis_he2_dv::Vector{Float64}
+    dis_he2_sig::Vector{Float64}
+    n_lw_tot::Int
+    lw_g_off::Vector{Int}
 end
 
 function _build_lw_subgrid(pt::GroupPhotoTable)
@@ -130,6 +146,10 @@ function _build_lw_subgrid(pt::GroupPhotoTable)
     end
     return sub
 end
+
+# Potekhin unbounding volume for arbitrary continuous effective quantum number n_eff (HHL94)
+@inline _potekhin_v_cont(n_eff::Float64, Z::Int) =
+    (4.0 * π / 3.0) * (((n_eff * n_eff) * 5.29177210903e-9 / Z)^3)
 
 function build_opacity_table(ng::Int, edges_ev::Vector{Float64};cia=nothing)
     pt   = get_photo_table(ng, edges_ev)
@@ -197,8 +217,59 @@ function build_opacity_table(ng::Int, edges_ev::Vector{Float64};cia=nothing)
     end
 
     lw_sub = _build_lw_subgrid(pt)
+    nh_max   = ones(Int, N)
+    nhe2_max = ones(Int, N)
+    for q in 1:N
+        mh = 1; mhe = 1
+        for n in 2:_NLEV_BF
+            σ_h_bf[n, q] > 0.0 && (mh = n)
+            σ_he2_bf[n, q] > 0.0 && (mhe = n)
+        end
+        nh_max[q]   = mh
+        nhe2_max[q] = mhe
+    end
+    dis_h_ptr = Vector{Int}(undef, N + 1); dis_h_n = Int[]; dis_h_dv = Float64[]; dis_h_sig = Float64[]
+    dis_he2_ptr = Vector{Int}(undef, N + 1); dis_he2_n = Int[]; dis_he2_dv = Float64[]; dis_he2_sig = Float64[]
+    for g in 1:ng
+        i1 = pt.g_start[g]; i2 = pt.g_start[g + 1] - 1
+        dh_g = dis_h[g]; dhe_g = dis_he2[g]
+        kh = 1; khe = 1
+        for q in i1:i2
+            dis_h_ptr[q] = length(dis_h_n) + 1
+            while kh <= length(dh_g) && dh_g[kh].q == q
+                de = dh_g[kh]
+                push!(dis_h_n, de.n)
+                push!(dis_h_dv, max(_potekhin_v_cont(de.n_eff, 1) - HI_DATA[de.n][3], 0.0))
+                push!(dis_h_sig, de.σ_edge)
+                kh += 1
+            end
+            dis_he2_ptr[q] = length(dis_he2_n) + 1
+            while khe <= length(dhe_g) && dhe_g[khe].q == q
+                de = dhe_g[khe]
+                push!(dis_he2_n, de.n)
+                push!(dis_he2_dv, max(_potekhin_v_cont(de.n_eff, 2) - HEII_DATA[de.n][3], 0.0))
+                push!(dis_he2_sig, de.σ_edge)
+                khe += 1
+            end
+        end
+    end
+    dis_h_ptr[N + 1]   = length(dis_h_n) + 1
+    dis_he2_ptr[N + 1] = length(dis_he2_n) + 1
+    lw_g_off = zeros(Int, ng)
+    n_lw_tot = 0
+    for g in 1:ng
+        lws = lw_sub[g]
+        if lws !== nothing
+            lw_g_off[g] = n_lw_tot
+            n_lw_tot += length(lws.ν)
+        end
+    end
     return GroupOpacityTable(pt, σ_h_bf, σ_he1_1, σ_he1_2, σ_he2_bf,
-                             σ_ray_h, σ_ray_he, σ_ray_h2, dis_h, dis_he2, lw_sub, cia)
+                             σ_ray_h, σ_ray_he, σ_ray_h2, dis_h, dis_he2, lw_sub, cia,
+                             nh_max, nhe2_max,
+                             dis_h_ptr, dis_h_n, dis_h_dv, dis_h_sig,
+                             dis_he2_ptr, dis_he2_n, dis_he2_dv, dis_he2_sig,
+                             n_lw_tot, lw_g_off)
 end
 
 const _OPAC_LOCK  = ReentrantLock()
@@ -286,9 +357,150 @@ end
     return planck_frac_scaled(x_lo, x_hi)
 end
 
-# Potekhin unbounding volume for arbitrary continuous effective quantum number n_eff (HHL94)
-@inline _potekhin_v_cont(n_eff::Float64, Z::Int) =
-    (4.0 * π / 3.0) * (((n_eff * n_eff) * 5.29177210903e-9 / Z)^3)
+# Per-slot 2-way 1024-set Float64 temperature-node cache (0-ULP bit-exact for `Float64` and zero-T-partial `Dual` calls)
+mutable struct _OpNodeF64
+    ot_id::UInt
+    tbits::UInt64
+    stim::Vector{Float64}
+    khmff::Vector{Float64}
+    arg_hm_ok::Vector{Bool}
+    arg_hm::Vector{Float64}
+    exp_hm::Vector{Float64}
+    gff1::Vector{Float64}
+    gff2::Vector{Float64}
+    wP::Vector{Float64}
+    wR::Vector{Float64}
+    lw_dB::Vector{Float64}
+    _OpNodeF64(N::Int, nlw::Int) = new(
+        UInt(0), UInt64(0),
+        Vector{Float64}(undef, N), Vector{Float64}(undef, N),
+        Vector{Bool}(undef, N), Vector{Float64}(undef, N), Vector{Float64}(undef, N),
+        Vector{Float64}(undef, N), Vector{Float64}(undef, N),
+        Vector{Float64}(undef, N), Vector{Float64}(undef, N),
+        Vector{Float64}(undef, nlw),
+    )
+end
+
+const _OPF64_NSETS = 1024
+const _OPF64_MASK  = UInt64(_OPF64_NSETS - 1)
+const _OpF64Tab    = Tuple{Vector{Union{Nothing,_OpNodeF64}}, Vector{UInt8}}
+const _SLOT_OPF64  = Union{Nothing,_OpF64Tab}[nothing for _ in 1:TITAN_MAX_SLOTS]
+
+@inline _new_opf64_tab()::_OpF64Tab = (fill!(Vector{Union{Nothing,_OpNodeF64}}(undef, 2 * _OPF64_NSETS), nothing), zeros(UInt8, _OPF64_NSETS))
+
+@inline function _get_opf64_tab()::_OpF64Tab
+    s = titan_slot()
+    if s > 0
+        tab = @inbounds _SLOT_OPF64[s]
+        if tab === nothing
+            ntab = _new_opf64_tab()
+            @inbounds _SLOT_OPF64[s] = ntab
+            return ntab
+        end
+        return tab
+    end
+    return get!(_new_opf64_tab, task_local_storage(), :titan_opac_f64_tab)::_OpF64Tab
+end
+
+function _fill_opf64!(ent::_OpNodeF64, ot::GroupOpacityTable, Tf::Float64, gff_t1, gff_t2)
+    pt = ot.pt
+    ng = pt.ng
+    kT = K_BOLTZ * Tf
+    @inbounds for g in 1:ng
+        i1 = pt.g_start[g]
+        i2 = pt.g_start[g + 1] - 1
+        ν_ref    = pt.ν_nodes[i1]
+        E_lo_erg = pt.lo_ev[g] * EV_ERG
+        for q in i1:i2
+            ν  = pt.ν_nodes[q]
+            dw = pt.w_dν[q]
+            xt = (H_PLANCK * ν) / kT
+            ent.stim[q]  = xt > 50.0 ? 1.0 : -expm1(-xt)
+            ent.khmff[q] = k_hm_ff(ν, Tf)
+            s_hm_q = pt.σ_hm[q]
+            ok_hm  = false
+            arg_hm = 0.0
+            exp_hm = 0.0
+            if s_hm_q > 0.0
+                dE_hm = H_PLANCK * ν - CHI_HM_ERG
+                if dE_hm >= 0.0
+                    arg_hm = -dE_hm / kT
+                    if arg_hm > -700.0
+                        ok_hm = true
+                        if E_lo_erg < 0.99 * CHI_HM_ERG
+                            exp_hm = exp(arg_hm)
+                        end
+                    end
+                end
+            end
+            ent.arg_hm_ok[q] = ok_hm
+            ent.arg_hm[q]    = arg_hm
+            ent.exp_hm[q]    = exp_hm
+            ent.gff1[q]      = gaunt_ff_eval(gff_t1, 1, Tf, ν)
+            ent.gff2[q]      = gaunt_ff_eval(gff_t2, 2, Tf, ν)
+            BP, dBE          = _planck_B_dB_shifted(ν, ν_ref, Tf)
+            ent.wP[q]        = BP * dw
+            ent.wR[q]        = dBE * dw
+        end
+        lws = ot.lw_sub[g]
+        if lws !== nothing
+            off_lw = ot.lw_g_off[g]
+            ν_sub_ref = lws.ν[1]
+            for m in eachindex(lws.ν)
+                _, dB_m = _planck_B_dB_shifted(lws.ν[m], ν_sub_ref, Tf)
+                ent.lw_dB[off_lw + m] = dB_m
+            end
+        end
+    end
+    ent.ot_id = objectid(ot)
+    ent.tbits = reinterpret(UInt64, Tf)
+    return ent
+end
+
+@inline function _lookup_opf64(ot::GroupOpacityTable, Tf::Float64, gff_t1, gff_t2)::_OpNodeF64
+    oid   = objectid(ot)
+    tbits = reinterpret(UInt64, Tf)
+    h     = ((tbits * 0xbf58476d1ce4e5b9) ⊻ (tbits >> 32) ⊻ (UInt64(oid) * 0x9e3779b97f4a7c15))
+    sidx  = Int(h & _OPF64_MASK)
+    i0    = (sidx << 1) + 1
+    i1    = i0 + 1
+    vec, lru = _get_opf64_tab()
+    e0 = @inbounds vec[i0]
+    if e0 !== nothing && e0.ot_id == oid && e0.tbits == tbits
+        @inbounds lru[sidx + 1] = UInt8(1)
+        return e0
+    end
+    e1 = @inbounds vec[i1]
+    if e1 !== nothing && e1.ot_id == oid && e1.tbits == tbits
+        @inbounds lru[sidx + 1] = UInt8(0)
+        return e1
+    end
+    N   = length(ot.pt.ν_nodes)
+    nlw = ot.n_lw_tot
+    if e0 === nothing || length(e0.stim) != N || length(e0.lw_dB) != nlw
+        ent = _OpNodeF64(N, nlw)
+        @inbounds vec[i0] = ent
+        @inbounds lru[sidx + 1] = UInt8(1)
+    elseif e1 === nothing || length(e1.stim) != N || length(e1.lw_dB) != nlw
+        ent = _OpNodeF64(N, nlw)
+        @inbounds vec[i1] = ent
+        @inbounds lru[sidx + 1] = UInt8(0)
+    else
+        if @inbounds(lru[sidx + 1]) == UInt8(0)
+            ent = e0
+            @inbounds lru[sidx + 1] = UInt8(1)
+        else
+            ent = e1
+            @inbounds lru[sidx + 1] = UInt8(0)
+        end
+    end
+    return _fill_opf64!(ent, ot, Tf, gff_t1, gff_t2)
+end
+
+@inline _has_zero_t_partials(::Float64) = true
+@inline _has_zero_t_partials(x::ForwardDiff.Dual{Tag,Float64,C}) where {Tag,C} =
+    all(p -> p === 0.0, ForwardDiff.partials(x).values)
+@inline _has_zero_t_partials(::Any) = false
 
 @inline function _vef_extinction(κP, σS, ρ, T)
     den = κP + σS
@@ -397,7 +609,11 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                              dmu_H = dmu_H, dmu_He1 = dmu_He1, dmu_He2 = dmu_He2)
         end
     end
-    nH_sh, nHe2_sh = _get_opac_sh_ws(T)
+    max_lw = 0
+    @inbounds for g in 1:ng
+        ot.lw_sub[g] !== nothing && (max_lw = max(max_lw, pt.g_start[g + 1] - pt.g_start[g]))
+    end
+    nH_sh, nHe2_sh, xo_lw_buf = _get_opac_sh_ws(T, max_lw)
     nHe1_1_cr, nHe1_2_cr = if cr isa CRTripletSummary
         @inbounds for s in 1:_NLEV_BF
             nH_sh[s]   = convert(T, cr.H.n_sh[s])
@@ -446,7 +662,11 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
     gff_t1 = gaunt_ff_table(1)
     gff_t2 = gaunt_ff_table(2)
 
-    # Scratch for LW harmonic subgrid smooth extinction (only allocated if LW group present)
+    same_Tspec = T_spec === Tgas
+    use_f64_cache = same_Tspec && _has_zero_t_partials(Tgas) && isfinite(Float64(pval(Tgas))) && Float64(pval(Tgas)) > 0.0
+    op_f64 = use_f64_cache ? _lookup_opf64(ot, Float64(pval(Tgas)), gff_t1, gff_t2) : nothing
+
+    # Scratch for LW harmonic subgrid smooth extinction (reused from per-slot workspace)
     @inbounds for g in 1:ng
         i1 = pt.g_start[g]
         i2 = pt.g_start[g + 1] - 1
@@ -458,88 +678,98 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
         wE_sum  = zero(T); aE_sum  = zero(T); aSc_sum = zero(T)
         wR_sum  = zero(T); iR_sum  = zero(T)
 
-        lws   = ot.lw_sub[g]
-        xo_lw = lws === nothing ? nothing : Vector{T}(undef, i2 - i1 + 1)
-
-        # Pre-accumulate HHL94 dissolved-level bound–free opacity on this group's nodes
-        dh_list  = ot.dis_h[g]
-        dhe_list = ot.dis_he2[g]
+        lws    = ot.lw_sub[g]
+        has_lw = lws !== nothing
 
         for q in i1:i2
             ν  = pt.ν_nodes[q]
             dw = pt.w_dν[q]
-            x_t  = (H_PLANCK * ν) / kT
-            stim = pval(x_t) > 50.0 ? one(T) : -expm1(-x_t)
-            # CIA here enters only the harmonic total extinction. The
-            # thermal averages use a separate, resolved frequency grid.
             α_cia = cia === nothing ? zero(T) : CIA.absorption(cia.spectrum,q,binary,nH2,nHe,nH)
 
-            # 2. H⁻ free–free (thermal) vs H⁻ bound–free (non-LTE absorption + exact Milne emission)
-            α_hm_ff = nH * Pe * k_hm_ff(ν, Tgas)
-            s_hm_q  = pt.σ_hm[q]
-            s_hm_st = s_hm_q > 0.0 ? (s_hm_q * stim) : zero(T)
-            # Net absorption σ (n(H⁻) - n*(H⁻) e^{-hν/kT}): the induced attachment term uses the SAHA population n* = n(H 1s) n_e / K
-            # of the actual n_e, n_H (the same n* that sets the Milne spontaneous emission below, ∝ n* σ e^{-(hν-χ)/kT} with
-            # c_Hm = n* e^{-χ/kT}), not the non-LTE n(H⁻): κ_net = n*σ(1-e^{-x}) = η/(4πB) exactly when n(H⁻) = n*.
-            st_hm = zero(T)
-            if s_hm_q > 0.0
-                dE_hm = H_PLANCK * ν - CHI_HM_ERG
-                if dE_hm >= 0.0
-                    arg_hm = -dE_hm / kT
-                    if pval(arg_hm) > -700.0
-                        st_hm = s_hm_q * _scx(-lnK_Hm1_val + arg_hm, nH_sh[1], ne_pos)
-                        if E_lo_erg < 0.99 * CHI_HM_ERG
-                            em_hm_sum += (8.0 * π * H_PLANCK / (C_LIGHT * C_LIGHT)) * (ν * ν * ν) * s_hm_q * exp(arg_hm) * dw
+            s_hm_q = pt.σ_hm[q]
+            inv_ν3 = 1.0 / (ν * ν * ν)
+            if op_f64 !== nothing
+                stim    = op_f64.stim[q]
+                α_hm_ff = nH * Pe * op_f64.khmff[q]
+                s_hm_st = s_hm_q > 0.0 ? convert(T, s_hm_q * stim) : zero(T)
+                st_hm   = zero(T)
+                if op_f64.arg_hm_ok[q]
+                    st_hm = s_hm_q * _scx(-lnK_Hm1_val + op_f64.arg_hm[q], nH_sh[1], ne_pos)
+                    if E_lo_erg < 0.99 * CHI_HM_ERG
+                        em_hm_sum += convert(T, (8.0 * π * H_PLANCK / (C_LIGHT * C_LIGHT)) * (ν * ν * ν) * s_hm_q * op_f64.exp_hm[q] * dw)
+                    end
+                end
+                α_hm_bf = s_hm_q > 0.0 ? (nHm * s_hm_q - st_hm) : zero(T)
+                α_ff    = (FF_KRAMERS * ne_pos / sqrtT) * inv_ν3 * stim * f_ff_deg *
+                          (n_z1 * op_f64.gff1[q] + (4.0 * nHepp + n_z2_I) * op_f64.gff2[q])
+                wP = convert(T, op_f64.wP[q])
+                wE = wP
+                wR = convert(T, op_f64.wR[q])
+            else
+                x_t  = (H_PLANCK * ν) / kT
+                stim = pval(x_t) > 50.0 ? one(T) : -expm1(-x_t)
+                α_hm_ff = nH * Pe * k_hm_ff(ν, Tgas)
+                s_hm_st = s_hm_q > 0.0 ? (s_hm_q * stim) : zero(T)
+                st_hm = zero(T)
+                if s_hm_q > 0.0
+                    dE_hm = H_PLANCK * ν - CHI_HM_ERG
+                    if dE_hm >= 0.0
+                        arg_hm = -dE_hm / kT
+                        if pval(arg_hm) > -700.0
+                            st_hm = s_hm_q * _scx(-lnK_Hm1_val + arg_hm, nH_sh[1], ne_pos)
+                            if E_lo_erg < 0.99 * CHI_HM_ERG
+                                em_hm_sum += (8.0 * π * H_PLANCK / (C_LIGHT * C_LIGHT)) * (ν * ν * ν) * s_hm_q * exp(arg_hm) * dw
+                            end
                         end
                     end
                 end
+                α_hm_bf = s_hm_q > 0.0 ? (nHm * s_hm_q - st_hm) : zero(T)
+                gff1 = gaunt_ff_eval(gff_t1, 1, Tgas, ν)
+                gff2 = gaunt_ff_eval(gff_t2, 2, Tgas, ν)
+                α_ff = (FF_KRAMERS * ne_pos / sqrtT) * inv_ν3 * stim * f_ff_deg *
+                       (n_z1 * gff1 + (4.0 * nHepp + n_z2_I) * gff2)
+                if same_Tspec
+                    BP, dBE = _planck_B_dB_shifted(ν, ν_ref, Tgas)
+                    BE = BP
+                else
+                    BP, _   = _planck_B_dB_shifted(ν, ν_ref, Tgas)
+                    BE, dBE = _planck_B_dB_shifted(ν, ν_ref, T_spec)
+                end
+                wP = BP * dw
+                wE = BE * dw
+                wR = dBE * dw
             end
-            α_hm_bf = s_hm_q > 0.0 ? (nHm * s_hm_q - st_hm) : zero(T)
 
-            # 3. Ion–electron free–free bremsstrahlung (exact van Hoof 2014 Gaunt + degeneracy + ionized Z>2 metals)
-            inv_ν3 = 1.0 / (ν * ν * ν)
-            gff1 = gaunt_ff_eval(gff_t1, 1, Tgas, ν)
-            gff2 = gaunt_ff_eval(gff_t2, 2, Tgas, ν)
-            α_ff = (FF_KRAMERS * ne_pos / sqrtT) * inv_ν3 * stim * f_ff_deg *
-                   (n_z1 * gff1 + (4.0 * nHepp + n_z2_I) * gff2)
-
-            # 4. Excited-state bound–free (for harmonic Rosseland extinction; Planck/energy bf comes from unified CR)
+            # 4. Excited-state bound–free (bounded by precomputed active shell ceilings)
             σH_exc   = zero(T)
             σHe2_exc = zero(T)
-            for n in 2:_NLEV_BF
-                sH  = ot.σ_h_bf[n, q]
-                sH  > 0.0 && (σH_exc   += nH_sh[n]   * sH)
+            for n in 2:ot.nh_max[q]
+                sH = ot.σ_h_bf[n, q]
+                sH > 0.0 && (σH_exc += nH_sh[n] * sH)
+            end
+            for n in 2:ot.nhe2_max[q]
                 sHe = ot.σ_he2_bf[n, q]
                 sHe > 0.0 && (σHe2_exc += nHe2_sh[n] * sHe)
             end
-            # Add HHL94 dissolved-level bound–free continuation below thresholds (plus undissolved n_eff >= 40
-            # Doppler-merged series-limit quasi-continuum resonant scattering so low-density Lyman/He II groups
-            # have continuous extinction across [1 - 1/1600, 1] χ without spurious sub-threshold Rosseland windows).
+
+            # HHL94 dissolved-level bound–free continuation via CSR node pointers (zero linear scan!)
             α_dis = zero(T)
             α_qcont_scat = zero(T)
-            if !isempty(dh_list)
-                for de in dh_list
-                    de.q == q || continue
-                    dv = _potekhin_v_cont(de.n_eff, 1) - HI_DATA[de.n][3]
-                    arg_ub = -nc * αH3 * max(dv, 0.0)
-                    d_frac = -expm1(arg_ub)
-                    b_frac = exp(arg_ub)
-                    α_tot_de = nH_sh[de.n] * de.σ_edge
-                    α_dis += d_frac * α_tot_de
-                    α_qcont_scat += b_frac * α_tot_de * stim
-                end
+            for idx_d in ot.dis_h_ptr[q]:(ot.dis_h_ptr[q + 1] - 1)
+                arg_ub   = -nc * αH3 * ot.dis_h_dv[idx_d]
+                d_frac   = -expm1(arg_ub)
+                b_frac   = exp(arg_ub)
+                α_tot_de = nH_sh[ot.dis_h_n[idx_d]] * ot.dis_h_sig[idx_d]
+                α_dis += d_frac * α_tot_de
+                α_qcont_scat += b_frac * α_tot_de * stim
             end
-            if !isempty(dhe_list)
-                for de in dhe_list
-                    de.q == q || continue
-                    dv = _potekhin_v_cont(de.n_eff, 2) - HEII_DATA[de.n][3]
-                    arg_ub = -nc * αHe3 * max(dv, 0.0)
-                    d_frac = -expm1(arg_ub)
-                    b_frac = exp(arg_ub)
-                    α_tot_de = nHe2_sh[de.n] * de.σ_edge
-                    α_dis += d_frac * α_tot_de
-                    α_qcont_scat += b_frac * α_tot_de * stim
-                end
+            for idx_d in ot.dis_he2_ptr[q]:(ot.dis_he2_ptr[q + 1] - 1)
+                arg_ub   = -nc * αHe3 * ot.dis_he2_dv[idx_d]
+                d_frac   = -expm1(arg_ub)
+                b_frac   = exp(arg_ub)
+                α_tot_de = nHe2_sh[ot.dis_he2_n[idx_d]] * ot.dis_he2_sig[idx_d]
+                α_dis += d_frac * α_tot_de
+                α_qcont_scat += b_frac * α_tot_de * stim
             end
             α_dis_st = α_dis * stim
             α_bf_exc = (σH_exc + nHe1_2_cr * ot.σ_he1_2[q] + σHe2_exc) * stim
@@ -549,11 +779,6 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
                         nHe1_1_cr * ot.σ_he1_1[q] * stim +
                         nHe2_sh[1] * ot.σ_he2_bf[1, q] * stim
 
-            # Note: H₂ Lyman–Werner line self-shielding f_sh(N_H2, T) is applied once in
-            # PrimordialNet's photodissociation rate (not duplicated into continuum opacity).
-            # H⁻ bound–free absorption (α_hm_bf) is non-LTE and emits via exact Milne radiative
-            # attachment (cHm_rec * ...), NEVER via thermal LTE nHm * 4π B_ν(T)!
-            # All H I, He I, He II bound–free absorption/stimulated/recombination come from the unified CR atom.
             α_cont_th  = α_hm_ff + α_ff + α_dis_st
             α_cont_abs = α_cont_th + α_hm_bf
             α_th    = α_cont_th
@@ -562,18 +787,11 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
 
             # 7. Smooth scattering (KN+degen Thomson + He I Rayleigh + H₂ Rayleigh + series-limit quasi-continuum [+ H(1s) if non-LW])
             α_scat_smooth = ne_pos * SIGMA_T * f_kn_deg + nHe * ot.σ_ray_he[q] + nH2 * ot.σ_ray_h2[q] + α_qcont_scat
-            if xo_lw !== nothing
-                xo_lw[q - i1 + 1] = α_abs_R + α_scat_smooth
+            if has_lw
+                xo_lw_buf[q - i1 + 1] = α_abs_R + α_scat_smooth
             end
-            α_scat_tot = α_scat_smooth + (lws === nothing ? nH_sh[1] * ot.σ_ray_h[q] : zero(T))
+            α_scat_tot = α_scat_smooth + (!has_lw ? nH_sh[1] * ot.σ_ray_h[q] : zero(T))
             α_ext = α_abs_R + α_scat_tot
-
-            BP, _   = _planck_B_dB_shifted(ν, ν_ref, Tgas)
-            BE, dBE = _planck_B_dB_shifted(ν, ν_ref, T_spec)
-
-            wP = BP * dw
-            wE = BE * dw
-            wR = dBE * dw
 
             wP_sum   += wP
             aTh_sum  += wP * α_th
@@ -582,7 +800,7 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             wE_sum   += wE
             aE_sum   += wE * α_abs_P
             aSc_sum  += wE * α_scat_tot
-            if lws === nothing && pval(α_ext) > 0.0
+            if !has_lw && pval(α_ext) > 0.0
                 wR_sum += wR
                 iR_sum += wR / α_ext
             end
@@ -599,13 +817,15 @@ function eval_multigroup_opacity!(chi_R::AbstractVector{T}, kap_P::AbstractVecto
             n1s = nH_sh[1]
             sd = zero(T); sr_acc = zero(T)
             ν_sub_ref = lws.ν[1]
+            off_lw = ot.lw_g_off[g]
             for m in eachindex(lws.ν)
                 loc0 = lws.q0[m] - i1 + 1
                 w_m  = lws.wa[m]
-                χ_sm = (1.0 - w_m) * xo_lw[loc0] + w_m * xo_lw[loc0 + 1]
+                χ_sm = (1.0 - w_m) * xo_lw_buf[loc0] + w_m * xo_lw_buf[loc0 + 1]
                 χ_ν  = χ_sm + n1s * lws.st[m]
                 pval(χ_ν) > 0.0 || continue
-                _, dB_m = _planck_B_dB_shifted(lws.ν[m], ν_sub_ref, T_spec)
+                dB_m = op_f64 !== nothing ? convert(T, op_f64.lw_dB[off_lw + m]) :
+                       _planck_B_dB_shifted(lws.ν[m], ν_sub_ref, T_spec)[2]
                 sd     += dB_m
                 sr_acc += dB_m / χ_ν
             end

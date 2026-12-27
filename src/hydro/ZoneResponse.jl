@@ -418,7 +418,7 @@ for `:primordial_coupled` mode via the exact nested-AD Dual lift of the Float64 
 calling the EXACT SAME `_eval_eos_cr` (with unified CR atom) as the value path. `entry` is the zone's
 exact memo of the Float64 base pass (value, response Jacobian, CR triplet, response Hessian).
 """
-function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
+@noinline function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
                                       N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
                                       r_lo::T, r_hi::T, m_c::T, w_c::T,
                                       cfg::TitanConfig, ng::Int, ns::Int, sph::Bool, lrad::Bool,
@@ -530,6 +530,7 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
                     end
                 end
                 all(isfinite,dJ_full) || _direct_lift!(dJ_full,f_dyn,ins_ext,act)
+                entry.nlift += 1
             elseif !isempty(act)
                 _direct_lift!(dJ_full,f_dyn,ins_ext,act)
             end
@@ -580,7 +581,7 @@ function _zone_conv_thermo_lresp_core(rho::T, Tgas::T, x_col::AbstractVector{T},
     return (gam1_pos, del_pos, th.cp, th.P, cs)
 end
 
-function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
+@noinline function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                      rho::T, Tgas::T, x_col::AbstractVector{T}, E_col::AbstractVector{T},
                                      N_H2_k::T, N_out_H_k::T, N_out_He1_k::T, N_out_He2_k::T,
                                      r_lo::T, r_hi::T, m_c::T, w_c::T, rad_wt::T,
@@ -589,7 +590,7 @@ function _zone_conv_thermo_lresp_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                      Y_nuc, entry, freeze_nonlocal::Bool,
                                      lresp_mode::Int = 0,
                                      pe_pre::Union{Nothing,Tuple{T,T}} = nothing) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
-    Dsub = ForwardDiff.Dual{Tag,Float64,K}
+    Dsub = ForwardDiff.Dual{_MicroTag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
     x_s = Dsub[_proj_dual(Dsub, z, lanes) for z in x_col]
     E_s = lrad ? Dsub[_proj_dual(Dsub, z, lanes) for z in E_col] : Vector{Dsub}(undef, 0)
@@ -619,82 +620,89 @@ function _zone_conv_thermo_lresp(rho::T, Tgas::T, x_col::AbstractVector{T}, E_co
                                  lresp_mode::Int = 0,
                                  rad_wt::T = (lrad ? one(T) : zero(T)),
                                  pe_pre::Union{Nothing,Tuple{T,T}} = nothing) where {T<:Real}
-    if (T <: ForwardDiff.Dual) && (ForwardDiff.valtype(T) === Float64) && (20 < ForwardDiff.npartials(T) <= 64)
-        mask = _lane_mask(rho) | _lane_mask(Tgas) | _lane_mask(x_col) |
-               (lrad ? (_lane_mask(E_col) | _lane_mask(rad_wt)) : UInt64(0)) |
-               _lane_mask(N_H2_k) | _lane_mask(N_out_H_k) | _lane_mask(N_out_He1_k) | _lane_mask(N_out_He2_k) |
-               _lane_mask(r_lo) | _lane_mask(r_hi) | _lane_mask(m_c) | _lane_mask(w_c) |
-               _ynuc_eos_lane_mask(Y_nuc, cfg)
-        n_act = count_ones(mask)
-        if n_act == 0
-            ckey = _get_key_buf()
-            _key_push!(ckey, rho); _key_push!(ckey, Tgas); _key_push!(ckey, N_H2_k)
-            _key_push!(ckey, N_out_H_k); _key_push!(ckey, N_out_He1_k); _key_push!(ckey, N_out_He2_k)
-            _key_push!(ckey, r_lo); _key_push!(ckey, r_hi); _key_push!(ckey, m_c); _key_push!(ckey, w_c)
-            _key_push!(ckey, x_col)
-            if lrad
-                _key_push!(ckey, E_col)
-                _key_push!(ckey, rad_wt)
-            end
-            _key_push!(ckey, Y_nuc)
-            if entry !== nothing && entry.conv_owner === cfg && entry.conv_key == ckey
-                g1f, dlf, cpf, Pf, csf = entry.conv_val
-            else
-                ckey_saved = entry === nothing ? ckey : copy(ckey)
-                xf = Float64[pval(z) for z in x_col]
-                Ef = lrad ? Float64[pval(z) for z in E_col] : Float64[]
-                Yf = (Y_nuc === nothing || isempty(Y_nuc)) ? nothing : Float64[pval(z) for z in Y_nuc]
-                g1f, dlf, cpf, Pf, csf = _zone_conv_thermo_lresp_core(
-                    Float64(pval(rho)), Float64(pval(Tgas)), xf, Ef,
-                    Float64(pval(N_H2_k)), Float64(pval(N_out_H_k)), Float64(pval(N_out_He1_k)), Float64(pval(N_out_He2_k)),
-                    Float64(pval(r_lo)), Float64(pval(r_hi)), Float64(pval(m_c)), Float64(pval(w_c)),
-                    cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yf, entry, rad_wt = Float64(pval(rad_wt))
-                )
-                if entry !== nothing && isfinite(g1f) && isfinite(dlf) && isfinite(cpf) && isfinite(Pf) && isfinite(csf)
-                    entry.conv_key = ckey_saved; entry.conv_owner = cfg; entry.conv_val = (g1f, dlf, cpf, Pf, csf)
-                end
-            end
-            if isfinite(g1f) && isfinite(dlf) && isfinite(cpf) && isfinite(Pf) && isfinite(csf)
-                return (convert(T, g1f), convert(T, dlf), convert(T, cpf), convert(T, Pf), convert(T, csf))
-            end
-            nd = _nan_dual(T)
-            return (nd, nd, nd, nd, nd)
-        elseif n_act <= 3
-            return _zone_conv_thermo_lresp_sub(T, Val(3), mask, rho, Tgas, x_col, E_col,
-                                               N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
-        elseif n_act <= 7
-            return _zone_conv_thermo_lresp_sub(T, Val(7), mask, rho, Tgas, x_col, E_col,
-                                               N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
-        elseif n_act <= 20
-            return _zone_conv_thermo_lresp_sub(T, Val(20), mask, rho, Tgas, x_col, E_col,
-                                               N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                               r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
+    if !(T <: ForwardDiff.Dual) || !(ForwardDiff.valtype(T) === Float64) || ForwardDiff.npartials(T) > 64
+        return _zone_conv_thermo_lresp_core(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
+                                            r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo;
+                                            Y_nuc, entry, freeze_nonlocal, lresp_mode, rad_wt, pe_pre)
+    end
+    mask = _lane_mask(rho) | _lane_mask(Tgas) | _lane_mask(x_col) |
+           (lrad ? (_lane_mask(E_col) | _lane_mask(rad_wt)) : UInt64(0)) |
+           _lane_mask(N_H2_k) | _lane_mask(N_out_H_k) | _lane_mask(N_out_He1_k) | _lane_mask(N_out_He2_k) |
+           _lane_mask(r_lo) | _lane_mask(r_hi) | _lane_mask(m_c) | _lane_mask(w_c) |
+           _ynuc_eos_lane_mask(Y_nuc, cfg)
+    n_act = count_ones(mask)
+    if n_act == 0
+        ckey = _get_key_buf()
+        _key_push!(ckey, rho); _key_push!(ckey, Tgas); _key_push!(ckey, N_H2_k)
+        _key_push!(ckey, N_out_H_k); _key_push!(ckey, N_out_He1_k); _key_push!(ckey, N_out_He2_k)
+        _key_push!(ckey, r_lo); _key_push!(ckey, r_hi); _key_push!(ckey, m_c); _key_push!(ckey, w_c)
+        _key_push!(ckey, x_col)
+        if lrad
+            _key_push!(ckey, E_col)
+            _key_push!(ckey, rad_wt)
+        end
+        _key_push!(ckey, Y_nuc)
+        if entry !== nothing && entry.conv_owner === cfg && entry.conv_key == ckey
+            g1f, dlf, cpf, Pf, csf = entry.conv_val
         else
-            rem_mask = mask
-            sub1 = _peel_submask(rem_mask, 20)
-            rem_mask ⊻= sub1
-            g1a, dla, cpa, Pa, csa = _zone_conv_thermo_lresp_sub(T, Val(20), sub1, rho, Tgas, x_col, E_col,
+            ckey_saved = entry === nothing ? ckey : copy(ckey)
+            xf = Float64[pval(z) for z in x_col]
+            Ef = lrad ? Float64[pval(z) for z in E_col] : Float64[]
+            Yf = (Y_nuc === nothing || isempty(Y_nuc)) ? nothing : Float64[pval(z) for z in Y_nuc]
+            g1f, dlf, cpf, Pf, csf = _zone_conv_thermo_lresp_core(
+                Float64(pval(rho)), Float64(pval(Tgas)), xf, Ef,
+                Float64(pval(N_H2_k)), Float64(pval(N_out_H_k)), Float64(pval(N_out_He1_k)), Float64(pval(N_out_He2_k)),
+                Float64(pval(r_lo)), Float64(pval(r_hi)), Float64(pval(m_c)), Float64(pval(w_c)),
+                cfg, ng, ns, sph, lrad, ext_halo; Y_nuc = Yf, entry, rad_wt = Float64(pval(rad_wt))
+            )
+            if entry !== nothing && isfinite(g1f) && isfinite(dlf) && isfinite(cpf) && isfinite(Pf) && isfinite(csf)
+                entry.conv_key = ckey_saved; entry.conv_owner = cfg; entry.conv_val = (g1f, dlf, cpf, Pf, csf)
+            end
+        end
+        if isfinite(g1f) && isfinite(dlf) && isfinite(cpf) && isfinite(Pf) && isfinite(csf)
+            return (convert(T, g1f), convert(T, dlf), convert(T, cpf), convert(T, Pf), convert(T, csf))
+        end
+        nd = _nan_dual(T)
+        return (nd, nd, nd, nd, nd)
+    elseif ForwardDiff.npartials(T) == 1 || n_act == 1
+        if T === _NKJvDual
+            return _zone_conv_thermo_lresp_core(rho, Tgas, x_col, E_col,
+                                                N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
+                                                r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo;
+                                                Y_nuc, entry, freeze_nonlocal, lresp_mode, rad_wt, pe_pre)
+        end
+        return _zone_conv_thermo_lresp_sub(T, Val(1), mask, rho, Tgas, x_col, E_col,
+                                           N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
+                                           r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
+    elseif n_act <= 8
+        return _zone_conv_thermo_lresp_sub(T, Val(8), mask, rho, Tgas, x_col, E_col,
+                                           N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
+                                           r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
+    elseif n_act <= 18
+        return _zone_conv_thermo_lresp_sub(T, Val(18), mask, rho, Tgas, x_col, E_col,
+                                           N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
+                                           r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
+    else
+        rem_mask = mask
+        sub1 = _peel_submask(rem_mask, 18)
+        rem_mask ⊻= sub1
+        g1a, dla, cpa, Pa, csa = _zone_conv_thermo_lresp_sub(T, Val(18), sub1, rho, Tgas, x_col, E_col,
+                                                             N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
+                                                             r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
+        while rem_mask != UInt64(0)
+            sub = _peel_submask(rem_mask, 18)
+            rem_mask ⊻= sub
+            g1b, dlb, cpb, Pb, csb = _zone_conv_thermo_lresp_sub(T, Val(18), sub, rho, Tgas, x_col, E_col,
                                                                  N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
                                                                  r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
-            while rem_mask != UInt64(0)
-                sub = _peel_submask(rem_mask, 20)
-                rem_mask ⊻= sub
-                g1b, dlb, cpb, Pb, csb = _zone_conv_thermo_lresp_sub(T, Val(20), sub, rho, Tgas, x_col, E_col,
-                                                                     N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                                                     r_lo, r_hi, m_c, w_c, rad_wt, cfg, ng, ns, sph, lrad, ext_halo, Y_nuc, entry, freeze_nonlocal, lresp_mode, pe_pre)
-                g1a = _merge_dual_sub(g1a, g1b, sub)
-                dla = _merge_dual_sub(dla, dlb, sub)
-                cpa = _merge_dual_sub(cpa, cpb, sub)
-                Pa  = _merge_dual_sub(Pa,  Pb,  sub)
-                csa = _merge_dual_sub(csa, csb, sub)
-            end
-            return (g1a, dla, cpa, Pa, csa)
+            g1a = _merge_dual_sub(g1a, g1b, sub)
+            dla = _merge_dual_sub(dla, dlb, sub)
+            cpa = _merge_dual_sub(cpa, cpb, sub)
+            Pa  = _merge_dual_sub(Pa,  Pb,  sub)
+            csa = _merge_dual_sub(csa, csb, sub)
         end
+        return (g1a, dla, cpa, Pa, csa)
     end
-    return _zone_conv_thermo_lresp_core(rho, Tgas, x_col, E_col, N_H2_k, N_out_H_k, N_out_He1_k, N_out_He2_k,
-                                        r_lo, r_hi, m_c, w_c, cfg, ng, ns, sph, lrad, ext_halo; Y_nuc, entry, freeze_nonlocal, lresp_mode, rad_wt, pe_pre)
 end
 
 # ---- Active-lane Dual compression helpers (100% IEEE-754 bit-identical on 1st-order Dual{Tag,Float64,C}) ----
@@ -763,11 +771,11 @@ end
 @inline _lane_mask_tup()::UInt64 = UInt64(0)
 @inline _lane_mask_tup(z, rest...)::UInt64 = _lane_mask(z) | _lane_mask_tup(rest...)
 
-@inline function _proj_dual(::Type{ForwardDiff.Dual{Tag,Float64,K}},
-                            x::ForwardDiff.Dual{Tag,Float64,C},
-                            lanes::NTuple{K,Int}) where {Tag,C,K}
+@inline function _proj_dual(::Type{ForwardDiff.Dual{TagSub,Float64,K}},
+                            x::ForwardDiff.Dual{TagOut,Float64,C},
+                            lanes::NTuple{K,Int}) where {TagSub,TagOut,C,K}
     p = ForwardDiff.partials(x)
-    return ForwardDiff.Dual{Tag,Float64,K}(
+    return ForwardDiff.Dual{TagSub,Float64,K}(
         ForwardDiff.value(x),
         ForwardDiff.Partials{K,Float64}(ntuple(i -> (l = @inbounds(lanes[i]); l == 0 ? 0.0 : @inbounds(p[l])), Val(K)))
     )
@@ -811,13 +819,13 @@ _proj_any(::Type{Dsub}, cr::CRTripletResult, lanes::NTuple{K,Int}) where {Dsub,K
 @inline _proj_tup(::Type{Dsub}, lanes::NTuple{K,Int}, z, rest...) where {Dsub,K} =
     (_proj_any(Dsub, z, lanes), _proj_tup(Dsub, lanes, rest...)...)
 
-@inline function _scat_dual(::Type{ForwardDiff.Dual{Tag,Float64,C}},
-                            y::ForwardDiff.Dual{Tag,Float64,K},
-                            inv_map::NTuple{C,Int}) where {Tag,C,K}
+@inline function _scat_dual(::Type{ForwardDiff.Dual{TagOut,Float64,C}},
+                            y::ForwardDiff.Dual{TagSub,Float64,K},
+                            inv_map::NTuple{C,Int}) where {TagOut,TagSub,C,K}
     val = ForwardDiff.value(y)
     py  = ForwardDiff.partials(y)
     z0  = isfinite(val) ? 0.0 : NaN
-    return ForwardDiff.Dual{Tag,Float64,C}(
+    return ForwardDiff.Dual{TagOut,Float64,C}(
         val,
         ForwardDiff.Partials{C,Float64}(ntuple(c -> (idx = @inbounds(inv_map[c]); idx == 0 ? z0 : @inbounds(py[idx])), Val(C)))
     )
@@ -883,17 +891,14 @@ end
 @inline _fin_tup() = true
 @inline _fin_tup(z, rest...) = _fin_any(z) && _fin_tup(rest...)
 
+@inline _extract_lanes(::UInt64, ::Val{0}) = ()
+@inline function _extract_lanes(m::UInt64, ::Val{K}) where {K}
+    c = m == UInt64(0) ? 0 : (trailing_zeros(m) + 1)
+    return (c, _extract_lanes(m & (m - UInt64(1)), Val(K - 1))...)
+end
+
 @inline function _build_lane_maps(mask::UInt64, ::Val{C}, ::Val{K}) where {C,K}
-    lanes = ntuple(Val(K)) do i
-        cnt = 0
-        for c in 1:C
-            if ((mask >> (c - 1)) & UInt64(1)) != 0
-                cnt += 1
-                cnt == i && return c
-            end
-        end
-        return 0
-    end
+    lanes = _extract_lanes(mask, Val(K))
     inv_map = ntuple(Val(C)) do c
         ((mask >> (c - 1)) & UInt64(1)) == 0 && return 0
         low_mask = c == 64 ? ~UInt64(0) : ((UInt64(1) << c) - UInt64(1))
@@ -955,12 +960,12 @@ _merge_any_sub(a::CRTripletResult{T}, b::CRTripletResult{T}, submask::UInt64) wh
     CRTripletResult{T}(_merge_any_sub(a.H, b.H, submask), _merge_any_sub(a.He1, b.He1, submask),
                        _merge_any_sub(a.He2, b.He2, submask), a.models)
 
-function _eval_eos_cr_sub(::Type{T}, ::Val{K}, mask::UInt64,
+@noinline function _eval_eos_cr_sub(::Type{T}, ::Val{K}, mask::UInt64,
                           rho::T, Tgas::T, cfg::TitanConfig,
                           Y_nuc, x_chem, lte_tab, E_g, dr::T,
                           N_col_H, N_col_He1, N_col_He2, nuc_pre,
                           need_cr::Bool) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
-    Dsub = ForwardDiff.Dual{Tag,Float64,K}
+    Dsub = ForwardDiff.Dual{_MicroTag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
     if !need_cr
         p_t, u_t, cs_t, _ = _eval_eos_cr_thermo(
@@ -999,8 +1004,7 @@ function _eval_eos_cr_compressed(rho::T, Tgas::T, cfg::TitanConfig,
                                  E_g, dr::T,
                                  N_col_H::T, N_col_He1::T, N_col_He2::T,
                                  nuc_pre::Union{Nothing,EosLteNucPrecomp}, need_cr::Bool) where {T<:Real}
-    if !(T <: ForwardDiff.Dual) || !(ForwardDiff.valtype(T) === Float64) ||
-       ForwardDiff.npartials(T) <= 16 || ForwardDiff.npartials(T) > 64
+    if !(T <: ForwardDiff.Dual) || !(ForwardDiff.valtype(T) === Float64) || ForwardDiff.npartials(T) > 64
         return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_opac = need_cr)
     end
     mask = _lane_mask(rho) | _lane_mask(Tgas) | _lane_mask(dr) |
@@ -1025,25 +1029,28 @@ function _eval_eos_cr_compressed(rho::T, Tgas::T, cfg::TitanConfig,
         end
         nd = _nan_dual(T)
         return (nd, nd, nd, nothing)
-    elseif n_act == 1
+    elseif ForwardDiff.npartials(T) == 1 || n_act == 1
+        if T === _NKJvDual
+            if !need_cr
+                p_t, u_t, cs_t, _ = _eval_eos_cr_thermo(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre)
+                return (p_t, u_t, cs_t, nothing)
+            end
+            return _eval_eos_cr(rho, Tgas, cfg; Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_opac = true)
+        end
         return _eval_eos_cr_sub(T, Val(1), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
-    elseif n_act <= 4
-        return _eval_eos_cr_sub(T, Val(4), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
-    elseif n_act == 5
-        return _eval_eos_cr_sub(T, Val(5), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
     elseif n_act <= 8
         return _eval_eos_cr_sub(T, Val(8), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
-    elseif n_act <= 16
-        return _eval_eos_cr_sub(T, Val(16), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
+    elseif n_act <= 18
+        return _eval_eos_cr_sub(T, Val(18), mask, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
     else
         rem_mask = mask
-        sub1 = _peel_submask(rem_mask, 16)
+        sub1 = _peel_submask(rem_mask, 18)
         rem_mask ⊻= sub1
-        pa, ua, csa, cra = _eval_eos_cr_sub(T, Val(16), sub1, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
+        pa, ua, csa, cra = _eval_eos_cr_sub(T, Val(18), sub1, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
         while rem_mask != UInt64(0)
-            sub = _peel_submask(rem_mask, 16)
+            sub = _peel_submask(rem_mask, 18)
             rem_mask ⊻= sub
-            pb, ub, csb, crb = _eval_eos_cr_sub(T, Val(16), sub, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
+            pb, ub, csb, crb = _eval_eos_cr_sub(T, Val(18), sub, rho, Tgas, cfg, Y_nuc, x_chem, lte_tab, E_g, dr, N_col_H, N_col_He1, N_col_He2, nuc_pre, need_cr)
             pa  = _merge_dual_sub(pa,  pb,  sub)
             ua  = _merge_dual_sub(ua,  ub,  sub)
             csa = _merge_dual_sub(csa, csb, sub)
@@ -1383,7 +1390,7 @@ const _H2Sources = @NamedTuple{hm::Float64,ion::Float64,neutral::Float64,
     return j2 * balance + jd * balance, (j, α)
 end
 
-function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
+@noinline function _eval_chem_rad_zone(::Type{S}, d_k::S, T_k::S, dr_k::S,
                              E_k::AbstractVector{S}, x_k::AbstractVector{S},
                              X_k::S, Y_k::S, N_H2_k::S,
                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k,
@@ -1481,13 +1488,13 @@ end
 
 @inline _lift_const_if_f64(::Type{S}, cr) where {S} = (cr.H.E_exc isa Float64) ? _lift_const(S, cr) : cr
 
-function _eval_chem_rad_zone_sub(::Type{T}, ::Val{K}, mask::UInt64,
+@noinline function _eval_chem_rad_zone_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                  d_k::T, T_k::T, dr_k::T, E_k, x_k, X_k::T, Y_k::T, N_H2_k::T,
                                  NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k,
                                  cfg::TitanConfig, inc_D::Bool,
                                  ng::Int, ns::Int, ng_eff::Int, lrad::Bool, use_mg_opac::Bool,
                                  edges_ev::Vector{Float64}, ot, pt, analytic_h2::Bool) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
-    Dsub = ForwardDiff.Dual{Tag,Float64,K}
+    Dsub = ForwardDiff.Dual{_MicroTag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
     cr_sub = cr_k === nothing ? nothing :
              (cr_k.H.E_exc isa Float64 ? _lift_const(Dsub, cr_k) : _proj_any(Dsub, cr_k, lanes))
@@ -1542,8 +1549,6 @@ end
     ng_eff = max(ng, 1)
     edges_ev = cfg.radiation.edges_ev
     has_y = Yθ !== nothing && size(Yθ, 1) == NNUC_NS
-    is_band_dual = (T <: ForwardDiff.Dual) && (ForwardDiff.valtype(T) === Float64) &&
-                   (18 < ForwardDiff.npartials(T) <= 64)
 
     titan_pfor(nz) do k
         dr_k    = rθ[k + 1] - rθ[k]
@@ -1555,7 +1560,7 @@ end
         NcHe1_k = N_col_He1 === nothing ? nothing : N_col_He1[k]
         NcHe2_k = N_col_He2 === nothing ? nothing : N_col_He2[k]
 
-        if is_band_dual
+        if (T <: ForwardDiff.Dual) && (ForwardDiff.valtype(T) === Float64) && (ForwardDiff.npartials(T) <= 64)
             mask = _lane_mask(dθ[k]) | _lane_mask(Tθ[k]) | _lane_mask(dr_k) |
                    _lane_mask(N_H2_col[k]) | _lane_mask(X_z[k]) | _lane_mask(Y_z[k]) |
                    _ynuc_chem_lane_mask(Y_nuc_k, cfg) |
@@ -1612,12 +1617,14 @@ end
                     nHt_s[k] = nHt_f; ne_s[k] = ne_f; nHm_s[k] = nHm_f
                 end
                 return nothing
-            elseif n_act == 1
-                res = _eval_chem_rad_zone_sub(T, Val(1), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
+            elseif ForwardDiff.npartials(T) == 1 || n_act == 1
+                if T === _NKJvDual
+                    res = _eval_chem_rad_zone(_NKJvDual, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
                                               NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
-            elseif n_act <= 4
-                res = _eval_chem_rad_zone_sub(T, Val(4), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
-                                              NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
+                else
+                    res = _eval_chem_rad_zone_sub(T, Val(1), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
+                                                  NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
+                end
             elseif n_act <= 8
                 res = _eval_chem_rad_zone_sub(T, Val(8), mask, dθ[k], Tθ[k], dr_k, E_k, x_k, X_z[k], Y_z[k], N_H2_col[k],
                                               NcH_k, NcHe1_k, NcHe2_k, cr_k, Y_nuc_k, cfg, inc_D, ng, ns, ng_eff, lrad, use_mg_opac, edges_ev, ot, pt, analytic_h2)
