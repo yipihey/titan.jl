@@ -50,11 +50,19 @@ def report(fine,split,folders):
         raise ValueError("Expected the initial cloud")
     unit = sqrt(3*pi/(32*6.67430e-8*s["rho"][0]))
     trial = history(trial_paths(split,folders),cfg)
-    ref = history(((i,ck(i)) for i in range(350,572)),cfg)
-    for i in range(50,81):
-        level = i/4
+    # Use archived fine steps through the last one before the output cap.
+    if len(folders)==4:
+        stop = 630
+        levels = [i/4 for i in range(81,88)] + [log10(1e-2/1.6735575e-24)]
+    elif len(folders)==3:
+        stop = 571
+        levels = [i/4 for i in range(50,81)]
+    else:
+        raise ValueError("Expected first, core, molecular and optionally formation")
+    ref = history(((i,ck(i)) for i in range(350,stop+1)),cfg)
+    for level in levels:
         if level>min(trial[-1][2],ref[-1][2]):
-            break
+            raise ValueError("Requested phase not reached")
         a,b,f,T,x = crossing(ref,level)
         c,d,g,U,y = crossing(trial,level)
         delta = remaining(a[1],c[1])+g-f
