@@ -882,7 +882,8 @@ end
         return (; ρ = ins[1], T = ins[2], p = p_D, u = u_D, dp = dp_D0, du = du_D0, dS = dS_D0)
     end
     dJ = zeros(Float64, m_resp, m_resp, C)
-    if (directional_only && (entry === nothing || (entry.H === nothing && entry.nlift < 5))) ||
+    hess_thresh = cld(length(pool), _LR_HESS_CHUNK)
+    if (directional_only && (entry === nothing || (entry.H === nothing && entry.nlift < hess_thresh))) ||
        entry === nothing || (entry.H === nothing && entry.nlift == 0 && length(act) <= n_in ÷ 4)
         # directional pass.  In `directional_only` (`jv_ad!`), run the tight 1-lane `lresp_dJ` directly without
         # allocating/building `entry.H` (`22×43×43` Hessian) or `W=4` nested-Dual workspaces.

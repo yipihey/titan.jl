@@ -366,8 +366,6 @@ end
     return mn
 end
 
-@inline _pivot_ratio(x, d, reciprocal) = iszero(reciprocal) ? x / d : x * reciprocal
-
 @inline function _lus_mat_1col!(X::Array{Float64,3}, A::Array{Float64,3}, inv_d::Vector{Float64},
                                 piv::Matrix{Int}, llo::Matrix{Int}, lhi::Matrix{Int},
                                 ulo::Matrix{Int}, uhi::Matrix{Int}, last_piv::Int,
@@ -390,8 +388,8 @@ end
         for j in m:-1:1
             xj = X[j, c, kb]
             xj == 0.0 && continue
-            id = inv_d[j]
-            xj = _pivot_ratio(xj, A[j, j, kb], id)
+            idj = inv_d[j]
+            xj = iszero(idj) ? xj / A[j, j, kb] : xj * idj
             X[j, c, kb] = xj
             ul = ulo[j, kb]
             ul == 0 && continue
@@ -440,10 +438,18 @@ end
         end
         for j in m:-1:1
             idj = inv_d[j]
-            x1 = X[j, c1, kb]; x1 != 0.0 && (x1 = _pivot_ratio(x1, A[j, j, kb], idj); X[j, c1, kb] = x1)
-            x2 = X[j, c2, kb]; x2 != 0.0 && (x2 = _pivot_ratio(x2, A[j, j, kb], idj); X[j, c2, kb] = x2)
-            x3 = X[j, c3, kb]; x3 != 0.0 && (x3 = _pivot_ratio(x3, A[j, j, kb], idj); X[j, c3, kb] = x3)
-            x4 = X[j, c4, kb]; x4 != 0.0 && (x4 = _pivot_ratio(x4, A[j, j, kb], idj); X[j, c4, kb] = x4)
+            if iszero(idj)
+                djj = A[j, j, kb]
+                x1 = X[j, c1, kb]; x1 != 0.0 && (x1 /= djj; X[j, c1, kb] = x1)
+                x2 = X[j, c2, kb]; x2 != 0.0 && (x2 /= djj; X[j, c2, kb] = x2)
+                x3 = X[j, c3, kb]; x3 != 0.0 && (x3 /= djj; X[j, c3, kb] = x3)
+                x4 = X[j, c4, kb]; x4 != 0.0 && (x4 /= djj; X[j, c4, kb] = x4)
+            else
+                x1 = X[j, c1, kb]; x1 != 0.0 && (x1 *= idj; X[j, c1, kb] = x1)
+                x2 = X[j, c2, kb]; x2 != 0.0 && (x2 *= idj; X[j, c2, kb] = x2)
+                x3 = X[j, c3, kb]; x3 != 0.0 && (x3 *= idj; X[j, c3, kb] = x3)
+                x4 = X[j, c4, kb]; x4 != 0.0 && (x4 *= idj; X[j, c4, kb] = x4)
+            end
             ul = ulo[j, kb]
             ul == 0 && continue
             uh = uhi[j, kb]
@@ -710,6 +716,17 @@ function _scale_full_blocks!(L2::Array{Float64,3}, L1::Array{Float64,3}, D::Arra
         end
     end
     return nothing
+end
+
+function _elim_penta_blocks!(D::Array{Float64,3}, L1::Array{Float64,3}, L2::Array{Float64,3},
+                             U1::Array{Float64,3}, U2::Array{Float64,3},
+                             piv::Matrix{Int}, inv_d::Vector{Float64},
+                             nb::Int, mc::Int, mn_init::Float64)::Float64
+    return _elim_penta_blocks!(D, L1, L2, U1, U2, piv, inv_d,
+                               zeros(Int, mc, nb), zeros(Int, mc, nb),
+                               zeros(Int, mc, nb), zeros(Int, mc, nb),
+                               zeros(Int, nb), zeros(Int, mc),
+                               nb, mc, mn_init)
 end
 
 function _elim_penta_blocks!(D::Array{Float64,3}, L1::Array{Float64,3}, L2::Array{Float64,3},

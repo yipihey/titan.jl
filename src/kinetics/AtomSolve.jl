@@ -231,16 +231,16 @@ end
     return (r_tail, r_tail_E, r_tail_v)
 end
 
-function _fill_bb_2ph_nested!(P::Matrix{S}, bl::Vector{S}, cr::CRAtom, Ts::S, inv_kT::S, inv_sT::S,
-                              Ncol::S, ncs::S, α3::Float64,
+function _fill_bb_2ph_nested!(P::Matrix{S}, bl::Vector{S}, wdv::Vector{S}, cr::CRAtom, Ts::S, inv_kT::S, inv_sT::S,
+                              Ncol::S,
                               r_sc_g::AbstractVector) where {Tag,V<:ForwardDiff.Dual,C,S<:ForwardDiff.Dual{Tag,V,C}}
     S1 = ForwardDiff.Dual{Tag,Float64,C}
     ng = cr.ng
     has_ncol = pval(Ncol) > 0.0
-    vc_T    = _is_vconst(Ts)
-    vc_nc   = _is_vconst(ncs)
-    inv_kT1 = vc_T  ? (one(S1) / (K_BOLTZ * _strip_v(S1, Ts))) : zero(S1)
-    ncs1    = vc_nc ? _strip_v(S1, ncs) : zero(S1)
+    vc_T     = _is_vconst(Ts)
+    inv_kT1  = vc_T ? (one(S1) / (K_BOLTZ * _strip_v(S1, Ts))) : zero(S1)
+    inv_kT_f = Float64(pval(inv_kT))
+    pos_invT = isfinite(inv_kT_f) && inv_kT_f > 0.0
     oS = one(S)
     @inbounds for (kl, ln) in enumerate(cr.lines)
         use_res = ln.is_res && has_ncol
@@ -249,19 +249,22 @@ function _fill_bb_2ph_nested!(P::Matrix{S}, bl::Vector{S}, cr::CRAtom, Ts::S, in
         pval(b) > 0.0 || continue
         if ng > 0
             g = ln.g_line
-            e_om = if vc_T
+            dE_lo = ln.ΔE - cr.lo_ev[g] * EV_ERG
+            e_om = if pos_invT && (dE_lo * inv_kT_f >= 705.0)
+                zero(S)
+            elseif vc_T
                 x1  = ln.ΔE * inv_kT1
-                dx1 = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT1
+                dx1 = dE_lo * inv_kT1
                 om1 = pval(x1) > 35.0 ? one(S1) : -expm1(-x1)
                 _embed_v(S, _exp_neg_safe(dx1) / om1)
             else
                 x  = ln.ΔE * inv_kT
-                dx = (ln.ΔE - cr.lo_ev[g] * EV_ERG) * inv_kT
+                dx = dE_lo * inv_kT
                 om = pval(x) > 35.0 ? oS : -expm1(-x)
                 _exp_neg_safe(dx) / om
             end
             nbar = r_sc_g[g] * e_om
-            w_ul = vc_nc ? _embed_v(S, _exp_neg_safe(ncs1 * α3 * ln.dv_ub)) : _exp_neg_safe(ncs * α3 * ln.dv_ub)
+            w_ul = wdv[ln.dv_idx]
             if use_res
                 bA = b * ln.Aul
                 P[ln.u, ln.l] += bA * (oS + nbar)
@@ -280,9 +283,15 @@ function _fill_bb_2ph_nested!(P::Matrix{S}, bl::Vector{S}, cr::CRAtom, Ts::S, in
             g = tp.g_mid
             rg = r_sc_g[g]
             if pval(rg) > 0.0
-                ex_dx2 = vc_T ? _embed_v(S, _exp_neg_safe((tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT1)) :
-                                _exp_neg_safe((tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG) * inv_kT)
-                w_ul = vc_nc ? _embed_v(S, _exp_neg_safe(ncs1 * α3 * tp.dv_ub)) : _exp_neg_safe(ncs * α3 * tp.dv_ub)
+                dE2 = tp.ΔE - 2.0 * cr.lo_ev[g] * EV_ERG
+                ex_dx2 = if pos_invT && (dE2 * inv_kT_f >= 705.0)
+                    zero(S)
+                elseif vc_T
+                    _embed_v(S, _exp_neg_safe(dE2 * inv_kT1))
+                else
+                    _exp_neg_safe(dE2 * inv_kT)
+                end
+                w_ul = wdv[tp.dv_idx]
                 P[tp.l, tp.u] += (tp.A2 * tp.g_ratio) * (w_ul * (rg * rg) * ex_dx2)
             end
         end
@@ -496,10 +505,10 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
     else
         _t_block_j1(ws, cr, Float64(pval(Ts)))
     end
-    wdv = is_nested_noopac ? ws.w_dv : _fill_potekhin_dv!(ws, cr, ncs, α3)
+    wdv = _fill_potekhin_dv!(ws, cr, ncs, α3)
 
     if is_nested_noopac
-        _fill_bb_2ph_nested!(P, bl, cr, Ts, inv_kT, inv_sT, Ncol, ncs, α3, r_sc_g)
+        _fill_bb_2ph_nested!(P, bl, wdv, cr, Ts, inv_kT, inv_sT, Ncol, r_sc_g)
     else
         ng > 0 && _tb_lines!(blk, cr, blk.last_t1)
         @inbounds for (kl, ln) in enumerate(cr.lines)
@@ -555,9 +564,6 @@ function _solve_atom_qss_impl(::Val{Summary}, dest_buf, dest_off::Int,
     Γ_1, α_E_sp_tot, σ_0 = if is_nested_noopac && _is_vconst(Ts) && _is_vconst(nes) && _is_vconst(ncs) && _is_vconst(dm)
         _fill_T_rates_vconst_noopac!(ws, cr, Ts, nes, ncs, dm, α3, r_sc_g)
     else
-        if is_nested_noopac
-            _fill_potekhin_dv!(ws, cr, ncs, α3)
-        end
         _fill_T_rates!(ws, cr, blk, c_T, dT_val, Ts, nes, ncs, dm, α3, r_sc_g, need_opac)
     end
 

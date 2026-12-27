@@ -93,6 +93,7 @@ Base.@kwdef struct SolverConfig
     h2_coupling_tol::Float64 = 1e-6         # default matches the production Newton tolerance
     h2_iteration::Symbol   = :picard       # :picard, :secant or :midpoint_secant
     h2_local_start::Bool   = false         # seed intermediate ALI solves with the held-field populations
+    h2_precond_reuse::Bool = false         # reuse same-stage band preconditioner across consecutive H₂ refreshes
     max_retries::Int       = 40            # step halvings before abort
     dterr_rtol::Float64    = 0.03          # TR-BDF2 embedded error tolerance
     chemistry_rtol_factor::Float64 = 1.0   # multiplier for x_chem curvature only
@@ -173,7 +174,7 @@ function validate_config(cfg::TitanConfig)
         cfg.microphysics.include_h2_ali && occursin(r"^[a-f0-9]{64}$",cfg.microphysics.h2_tables_sha256) ||
             throw(ArgumentError("Expected H₂ ALI and a SHA-256 table manifest"))
         0 < cfg.solver.h2_coupling_tol < 1 || throw(ArgumentError("Invalid H₂ coupling tolerance"))
-    elseif cfg.solver.h2_iteration !== :picard || cfg.solver.h2_local_start
+    elseif cfg.solver.h2_iteration !== :picard || cfg.solver.h2_local_start || cfg.solver.h2_precond_reuse
         throw(ArgumentError("H₂ acceleration requires coupled line transfer"))
     end
     cfg.solver.integrator in (:trbdf2, :be) || error("Invalid solver.integrator: $(cfg.solver.integrator)")
@@ -255,7 +256,7 @@ function _struct_to_dict(s)
         s isa SolverConfig && f === :chemistry_rtol_factor && s.chemistry_rtol_factor == 1.0 && continue
         s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
         s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir, :compensated_exchange) && !getfield(s,f) && continue
-        s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups,:compensated_atomic_lines,:h2_local_start) && !getfield(s,f) && continue
+        s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups,:compensated_atomic_lines,:h2_local_start,:h2_precond_reuse) && !getfield(s,f) && continue
         d[String(f)] = _toml_val(getfield(s, f))
     end
     return d

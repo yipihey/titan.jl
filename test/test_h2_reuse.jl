@@ -123,4 +123,31 @@ include("../scripts/h2_inputs.jl")
     corrupt.h2_pops[1,1] = nextfloat(corrupt.h2_pops[1,1])
     @test_throws ErrorException Titan.ExplorerFrame.explorer_frame(corrupt,cfg;bc,lines)
     @test (lines.transfers,lines.reuses) == (5,2)
+
+    @testset "h2_precond_reuse config & H2Stage primal-then-tangent memo identity" begin
+        d_pr = Titan.Config.config_to_dict(cfg)
+        @test !haskey(d_pr["solver"],"h2_precond_reuse")
+        d_pr["solver"]["h2_precond_reuse"] = true
+        cfg_pr = Titan.Config.config_from_dict(d_pr)
+        @test cfg_pr.solver.h2_precond_reuse
+        @test Titan.Config.config_from_toml(Titan.Config.config_to_toml(cfg_pr)) == cfg_pr
+        d_bad = Titan.Config.config_to_dict(cfg_pr)
+        d_bad["microphysics"]["h2_tables_sha256"] = ""
+        d_bad["microphysics"]["include_h2_ali"] = false
+        @test_throws ArgumentError Titan.Config.config_from_dict(d_bad)
+
+        fld = baseline.field
+        stg_cold = Titan.H2Lines.H2Stage(fld, st.nz)
+        stg_warm = Titan.H2Lines.H2Stage(fld, st.nz)
+        nH, nH2, nHe, nHp, _ = baseline.inputs.n
+        ρ1, T1 = baseline.inputs.ρ[1], baseline.inputs.T[1]
+        v_prim = Titan.H2Lines.material_cooling!(stg_warm, 1, ρ1, T1, nH[1], nH2[1], nHe[1], nHp[1])
+        @test stg_warm.memo[1] !== nothing && !stg_warm.memo[1].has_grad
+        Td = Titan.H2Lines.ForwardDiff.Dual(T1, 1.0)
+        d_cold = Titan.H2Lines.material_cooling!(stg_cold, 1, ρ1, Td, nH[1], nH2[1], nHe[1], nHp[1])
+        d_warm = Titan.H2Lines.material_cooling!(stg_warm, 1, ρ1, Td, nH[1], nH2[1], nHe[1], nHp[1])
+        @test stg_warm.memo[1].has_grad
+        @test Titan.H2Lines.ForwardDiff.value(d_warm) === v_prim === Titan.H2Lines.ForwardDiff.value(d_cold)
+        @test Titan.H2Lines.ForwardDiff.partials(d_warm) === Titan.H2Lines.ForwardDiff.partials(d_cold)
+    end
 end

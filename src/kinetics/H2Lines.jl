@@ -5,7 +5,7 @@ luminosity and continuum heating so only the effect of the lines is counted.
 """
 module H2Lines
 
-using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, M_H
+using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, M_H, TITAN_MAX_SLOTS, titan_slot
 using ..MeshMotion: zone_volume
 using ..H2Levels: H2Model, DEFAULT_H2_MODEL, H2Workspace, _collision_energy, H2Tables, downward!, _stationary!
 

@@ -328,25 +328,68 @@ down to `T = 10 K`, and smooth in `ForwardDiff.Dual`.
     ln_ne_I = convert(S, -1.0e6)
     has_lne = false
 
+    invkT_f = Float64(pval(invkT))
+    nce_f   = Float64(pval(nc_eff))
+    η_f     = Float64(pval(η_e))
+    gnI_f   = Float64(pval(g_nI))
+    gq1_f   = Float64(pval(g_q1))
+    g53_f   = Float64(pval(g_53))
+    fast_primal = isfinite(invkT_f) && isfinite(nce_f) && isfinite(η_f) &&
+                  isfinite(gnI_f) && isfinite(gq1_f) && isfinite(g53_f)
+
+    @inline function _stage_wk(md::MetalAtomData, k::Int)
+        idx = k + 1
+        wk = md.ln_g[idx] - md.E_cum[idx] * invkT - nc_eff * md.v_stage[idx] - Float64(k) * η_e
+        if k >= 1
+            wk -= (g_nI + Float64(k) * g_q1 + md.k53[idx] * g_53)
+        end
+        return wk
+    end
+
     @inbounds for (md, mass_g, n_s) in comp.metals
         pval(n_s) <= 0.0 && continue
         Z = md.Z
-        # First pass: log-weights w_k and w_max for cancellation-free softmax
-        w_max = convert(S, -Inf)
+        w_max     = convert(S, -Inf)
         w_ion_max = convert(S, -Inf)
-        # Stack-small loop (Z ≤ 28); compute w_k directly twice to avoid heap allocation
-        for k in 0:Z
-            idx = k + 1
-            wk = md.ln_g[idx] - md.E_cum[idx] * invkT - nc_eff * md.v_stage[idx] - Float64(k) * η_e
-            if k >= 1
-                wk -= (g_nI + Float64(k) * g_q1 + md.k53[idx] * g_53)
-                wk_e = wk + md.ln_k[idx]
-                if pval(wk_e) > pval(w_ion_max)
-                    w_ion_max = wk_e
+        w_max_f     = -Inf
+        w_ion_max_f = -Inf
+
+        if fast_primal
+            k_max     = 0
+            k_ion_max = 1
+            for k in 0:Z
+                idx = k + 1
+                wk_f = md.ln_g[idx] - md.E_cum[idx] * invkT_f - nce_f * md.v_stage[idx] - Float64(k) * η_f
+                if k >= 1
+                    wk_f -= (gnI_f + Float64(k) * gq1_f + md.k53[idx] * g53_f)
+                    wke_f = wk_f + md.ln_k[idx]
+                    if wke_f > w_ion_max_f
+                        w_ion_max_f = wke_f
+                        k_ion_max   = k
+                    end
+                end
+                if wk_f > w_max_f
+                    w_max_f = wk_f
+                    k_max   = k
                 end
             end
-            if pval(wk) > pval(w_max)
-                w_max = wk
+            w_max = _stage_wk(md, k_max)
+            if Z >= 1
+                w_ion_max = _stage_wk(md, k_ion_max) + md.ln_k[k_ion_max + 1]
+            end
+        else
+            for k in 0:Z
+                idx = k + 1
+                wk = _stage_wk(md, k)
+                if k >= 1
+                    wk_e = wk + md.ln_k[idx]
+                    if pval(wk_e) > pval(w_ion_max)
+                        w_ion_max = wk_e
+                    end
+                end
+                if pval(wk) > pval(w_max)
+                    w_max = wk
+                end
             end
         end
 
@@ -361,10 +404,16 @@ down to `T = 10 K`, and smooth in `ForwardDiff.Dual`.
         sum_lne  = zero(S)
         for k in 0:Z
             idx = k + 1
-            wk = md.ln_g[idx] - md.E_cum[idx] * invkT - nc_eff * md.v_stage[idx] - Float64(k) * η_e
-            if k >= 1
-                wk -= (g_nI + Float64(k) * g_q1 + md.k53[idx] * g_53)
+            if fast_primal
+                wk_f = md.ln_g[idx] - md.E_cum[idx] * invkT_f - nce_f * md.v_stage[idx] - Float64(k) * η_f
+                if k >= 1
+                    wk_f -= (gnI_f + Float64(k) * gq1_f + md.k53[idx] * g53_f)
+                end
+                need_ak  = (wk_f - w_max_f) > -700.0
+                need_lne = (k >= 1) && ((wk_f + md.ln_k[idx]) - w_ion_max_f > -700.0)
+                (!need_ak && !need_lne) && continue
             end
+            wk = _stage_wk(md, k)
             dw = wk - w_max
             ak = pval(dw) > -700.0 ? exp(dw) : zero(S)
             Z_part += ak

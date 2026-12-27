@@ -36,7 +36,7 @@ END_RE = re.compile(r"^(={3,} EXIT|DONE\b|FINISHED\b|END\b|RUN COMPLETE)", re.M)
 STEP_RE = re.compile(r"^STEP\s+(\d+) t=(\S+) dt=(\S+) mode=(\S+) nit=(\d+) err=(\S+) rejN=(\d+) rejE=(\d+) rho_c=(\S+) T_c=(\S+)"
                      r"(?: max\|u\|=\S+)? wall=(\S+?)s?\s*$", re.M)
 RESTART_RE = re.compile(r"^RESTART .*? step=(\d+)", re.M)
-PERF_HEADER = "step,t_s,dt_s,wall_s,mode,newton_iters,err_est,rej_newton,rej_err,rho_c,T_c"
+PERF_HEADER = "step,t_s,dt_s,wall_s,mode,newton_iters,err_est,rej_newton,rej_err,rho_c,T_c,time_lo_s"
 
 
 def finite(x):
@@ -67,11 +67,13 @@ def perf_from_log(log, out):
                 m = STEP_RE.match(line.rstrip("\n"))
                 if m:
                     g = m.groups(); rows[int(g[0])] = g
+    if not rows:
+        return 0
     with open(out + ".tmp", "w") as f:
         print(PERF_HEADER, file=f)
         for s in sorted(rows):
             g = rows[s]
-            print(",".join([g[0], g[1], g[2], g[10], g[3], g[4], g[5], g[6], g[7], g[8], g[9]]), file=f)
+            print(",".join([g[0], g[1], g[2], g[10], g[3], g[4], g[5], g[6], g[7], g[8], g[9], "0"]), file=f)
     os.replace(out + ".tmp", out)
     return len(rows)
 
@@ -120,8 +122,8 @@ def scan_run(root, name, log, label, running_age, now, want_perf):
         ended = END_RE.search(tail) is not None
         e["status"] = "stopped" if ended or age > running_age else "running"
         if want_perf and not os.path.exists(os.path.join(d, "perf.csv")):
-            perf_from_log(log, os.path.join(d, "perf.csv"))
-            e["bytes"] += os.path.getsize(os.path.join(d, "perf.csv"))
+            if perf_from_log(log, os.path.join(d, "perf.csv")) > 0:
+                e["bytes"] += os.path.getsize(os.path.join(d, "perf.csv"))
     else:
         e["status"] = "running" if age < running_age else "stopped"
     e["data_time"] = int(os.path.getmtime(log)) if log and os.path.exists(log) else int(os.path.getmtime(os.path.join(d, "frames.f32")))

@@ -113,20 +113,38 @@ end
 
 struct _LineResponse
     gas::NTuple{5,Float64}
+    x::Float64
     rate::Float64
+    has_grad::Bool
     grad::NTuple{5,Float64}
 end
 
 struct H2Stage
     field::H2MaterialField
     work::H2MaterialWorkspace
+    slot_works::Vector{Union{Nothing,H2MaterialWorkspace}}
     memo::Vector{Union{Nothing,_LineResponse}}
     guard::ReentrantLock
 end
 
 function H2Stage(field::H2MaterialField,nz::Int)
     length(field.ρ) == nz || throw(DimensionMismatch("H₂ field and gas mesh differ"))
-    H2Stage(field,H2MaterialWorkspace(field.tables.model),fill(nothing,nz),ReentrantLock())
+    H2Stage(field,H2MaterialWorkspace(field.tables.model),
+            Union{Nothing,H2MaterialWorkspace}[nothing for _ in 1:TITAN_MAX_SLOTS],
+            fill(nothing,nz),ReentrantLock())
+end
+
+@inline function _stage_work_slot(stage::H2Stage)
+    s = titan_slot()
+    if 1 <= s <= TITAN_MAX_SLOTS
+        w = @inbounds stage.slot_works[s]
+        if w === nothing
+            w = H2MaterialWorkspace(stage.field.tables.model)
+            @inbounds stage.slot_works[s] = w
+        end
+        return w, true
+    end
+    return stage.work, false
 end
 
 """
@@ -147,7 +165,11 @@ function material_cooling!(work::H2MaterialWorkspace,field::H2MaterialField,k,ρ
 end
 
 function material_cooling!(stage::H2Stage,k,ρ,T,nH,nH2,nHe,nHp)
-    @lock stage.guard _material_loss!(stage.work,stage.field,k,ρ,(T,nH,nH2,nHe,nHp),
+    w, lockfree = _stage_work_slot(stage)
+    if lockfree
+        return _material_loss!(w,stage.field,k,ρ,(T,nH,nH2,nHe,nHp),_SPIN_TOL,_SPIN_ITERS,stage.memo)
+    end
+    @lock stage.guard _material_loss!(w,stage.field,k,ρ,(T,nH,nH2,nHe,nHp),
                                       _SPIN_TOL,_SPIN_ITERS,stage.memo)
 end
 
@@ -157,13 +179,21 @@ function _material_loss!(work,field,k,ρ,gas,tol,max_iter,memo)
         throw(ArgumentError("H₂ material response only supports first derivatives"))
     g = map(pval,gas)
     tangent = any(v->v isa ForwardDiff.Dual,gas)
-    entry = memo === nothing ? nothing : memo[k]
+    entry = memo === nothing ? nothing : @inbounds(memo[k])
+    z5 = (0.0, 0.0, 0.0, 0.0, 0.0)
     if entry === nothing || entry.gas != g
         x,rate = _local_solution!(work.primal,field,k,g,tol,max_iter)
         if tangent
             grad = _material_gradient!(work.tangent,field,k,g,x)
-            memo === nothing || (memo[k] = _LineResponse(g,rate,grad))
+            memo === nothing || (@inbounds memo[k] = _LineResponse(g,x,rate,true,grad))
+        else
+            grad = z5
+            memo === nothing || (@inbounds memo[k] = _LineResponse(g,x,rate,false,z5))
         end
+    elseif tangent && !entry.has_grad
+        rate = entry.rate
+        grad = _material_gradient!(work.tangent,field,k,g,entry.x)
+        memo === nothing || (@inbounds memo[k] = _LineResponse(g,entry.x,rate,true,grad))
     else
         rate,grad = entry.rate,entry.grad
     end
