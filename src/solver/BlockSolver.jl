@@ -388,7 +388,8 @@ end
         for j in m:-1:1
             xj = X[j, c, kb]
             xj == 0.0 && continue
-            xj *= inv_d[j]
+            idj = inv_d[j]
+            xj = iszero(idj) ? xj / A[j, j, kb] : xj * idj
             X[j, c, kb] = xj
             ul = ulo[j, kb]
             ul == 0 && continue
@@ -437,10 +438,18 @@ end
         end
         for j in m:-1:1
             idj = inv_d[j]
-            x1 = X[j, c1, kb]; x1 != 0.0 && (x1 *= idj; X[j, c1, kb] = x1)
-            x2 = X[j, c2, kb]; x2 != 0.0 && (x2 *= idj; X[j, c2, kb] = x2)
-            x3 = X[j, c3, kb]; x3 != 0.0 && (x3 *= idj; X[j, c3, kb] = x3)
-            x4 = X[j, c4, kb]; x4 != 0.0 && (x4 *= idj; X[j, c4, kb] = x4)
+            if iszero(idj)
+                djj = A[j, j, kb]
+                x1 = X[j, c1, kb]; x1 != 0.0 && (x1 /= djj; X[j, c1, kb] = x1)
+                x2 = X[j, c2, kb]; x2 != 0.0 && (x2 /= djj; X[j, c2, kb] = x2)
+                x3 = X[j, c3, kb]; x3 != 0.0 && (x3 /= djj; X[j, c3, kb] = x3)
+                x4 = X[j, c4, kb]; x4 != 0.0 && (x4 /= djj; X[j, c4, kb] = x4)
+            else
+                x1 = X[j, c1, kb]; x1 != 0.0 && (x1 *= idj; X[j, c1, kb] = x1)
+                x2 = X[j, c2, kb]; x2 != 0.0 && (x2 *= idj; X[j, c2, kb] = x2)
+                x3 = X[j, c3, kb]; x3 != 0.0 && (x3 *= idj; X[j, c3, kb] = x3)
+                x4 = X[j, c4, kb]; x4 != 0.0 && (x4 *= idj; X[j, c4, kb] = x4)
+            end
             ul = ulo[j, kb]
             ul == 0 && continue
             uh = uhi[j, kb]
@@ -712,6 +721,17 @@ end
 function _elim_penta_blocks!(D::Array{Float64,3}, L1::Array{Float64,3}, L2::Array{Float64,3},
                              U1::Array{Float64,3}, U2::Array{Float64,3},
                              piv::Matrix{Int}, inv_d::Vector{Float64},
+                             nb::Int, mc::Int, mn_init::Float64)::Float64
+    return _elim_penta_blocks!(D, L1, L2, U1, U2, piv, inv_d,
+                               zeros(Int, mc, nb), zeros(Int, mc, nb),
+                               zeros(Int, mc, nb), zeros(Int, mc, nb),
+                               zeros(Int, nb), zeros(Int, mc),
+                               nb, mc, mn_init)
+end
+
+function _elim_penta_blocks!(D::Array{Float64,3}, L1::Array{Float64,3}, L2::Array{Float64,3},
+                             U1::Array{Float64,3}, U2::Array{Float64,3},
+                             piv::Matrix{Int}, inv_d::Vector{Float64},
                              llo::Matrix{Int}, lhi::Matrix{Int},
                              ulo::Matrix{Int}, uhi::Matrix{Int},
                              lpiv::Vector{Int}, cols_buf::Vector{Int},
@@ -724,7 +744,10 @@ function _elim_penta_blocks!(D::Array{Float64,3}, L1::Array{Float64,3}, L2::Arra
             return 0.0
         end
         @simd for j in 1:mc
-            inv_d[j] = inv(D[j, j, kb])
+            # A subnormal pivot can overflow on inversion even for a
+            # finite ratio. Zero marks direct division in _lus_mat!.
+            d = D[j, j, kb]
+            inv_d[j] = abs(d) < floatmin(Float64) ? 0.0 : inv(d)
         end
         kb < nb     && _lus_mat!(U1, D, inv_d, piv, llo, lhi, ulo, uhi, lpiv, cols_buf, kb, mc)
         kb < nb - 1 && _lus_mat!(U2, D, inv_d, piv, llo, lhi, ulo, uhi, lpiv, cols_buf, kb, mc)

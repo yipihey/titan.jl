@@ -90,6 +90,7 @@ const ALL_SUITES = [
     "test_hminus_pair.jl",
     "test_helmholtz_ions.jl",
     "test_perf_consistency.jl",
+    "test_block_subnormal.jl",
     "test_cr_atom.jl",
     "test_cold_capture.jl",
     "test_section3_hygiene.jl",
@@ -139,6 +140,7 @@ const ALL_SUITES = [
 
 const FAST_SUITES = [
     "test_perf_consistency.jl",
+    "test_block_subnormal.jl",
     "test_phase1.jl",
     "test_vef_lte.jl",
     "test_cr_atom.jl",
