@@ -287,3 +287,71 @@ isotropic bath, diffuse and inward radiation, and the coupled front.
 PYTHONPATH=scripts python3 -B "$d/test_vacuum.py"
 PYTHONPATH=scripts python3 -B "$d/vacuum.py" "$B" "$d/curves.csv" "$OUT"
 ```
+
+## Conserving radiation during a radial translation
+
+A positive reconstruction alone cannot guarantee positive energy
+after a TR-BDF2 step. In an isolated cell with a dark inlet and decay
+time τ, define z = Δt/τ. Substitution into the two stage equations gives
+
+    E_new/E_old = (1 − (√2 − 1) z) / (1 + (1 − 1/√2) z)².
+
+The sign changes above z = 1 + √2. For the linear trial with zero
+inlet the outgoing luminosity is twice the mean and τ is halved.
+Applied to the original outer-area residence time of shell 163, the
+isolated-cell threshold is exceeded by 4 of 58 nominal intervals,
+10 of 41 intermediate intervals and 16 of 32 trial intervals. This
+is a shutoff stress test. The actual input is illuminated, so these
+counts do not imply negative values in the accepted solution.
+
+In the stationary outward radial vacuum limit, set x = (r − r_in)/c.
+Radiation energy in a shell is the integral of luminosity over x.
+[The offline remap](remap.py) translates the luminosity profile by Δt,
+including incoming light in reverse time order, and integrates overlaps
+with the new shells and the exit interval. The two reconstructed
+endpoints have the original mean. The upstream difference sets the
+slope, bounded by the downstream mean. Local extrema and the final
+shell have zero slope. Without the downstream bound, a unit shutoff
+on 20 equal cells produced a maximum of 1.28125 at half a crossing
+time per step. The bound prevents new extrema for these input data.
+The reference implementation uses integer multiples of a common
+binary time unit for overlap lengths so tiny exit intervals cannot
+vanish when subtracting nearly equal floating-point widths.
+
+### Interval-averaged flux and the cost of resolution
+
+[Flux comparisons](remap.csv) use averages over all 58 nominal
+intervals, including the initial transit. The input starts steady at
+the first recorded value. For the three TR-BDF2 cases the exit integral
+is inferred by energy conservation, so their balance column is only
+an arithmetic check. For the remap the exit is independently integrated.
+Its largest cumulative imbalance relative to initial energy was below
+1e-15. Repeated projections can increase smearing, as the four-substep
+trials demonstrate. These errors use interval means and cannot be
+compared directly with the endpoint errors above.
+
+| Pieces per shell | Outer area | Mean area | Linear | Bounded remap |
+|---|---:|---:|---:|---:|
+| 1 | 2.843 | 2.092 | 1.605 | 1.390 |
+| 2 | 2.095 | 1.575 | 0.910 | 0.533 |
+| 4 | 1.393 | 1.087 | 0.374 | 0.113 |
+| 8 | 0.845 | 0.684 | 0.136 | 0.023 |
+
+[Clock comparison](remap-clocks.csv) samples the same nominal inlet
+at each trial's accepted times and observes all paths on the same 58
+intervals. Intermediate observations integrate the relevant fraction
+of a translation without projecting the state again. Sampling compares
+the two exactly delayed, piecewise linear inputs. Transport compares
+the remap with the delayed input it actually received. Total compares
+the remap with the delayed nominal input. The three columns are maximum
+absolute discrepancies in solar luminosities. At eight pieces per
+shell the 32-step clock gives 0.053 total, versus 0.023 for 58 steps.
+The seven-shell interval here is a diagnostic selection. No interface
+between this algorithm and participating matter has been validated.
+The model excludes opacity, inward rays, angular spread, gas coupling
+and mesh motion. There is no production change or timing claim.
+
+```sh
+PYTHONPATH=scripts:"$d" python3 -B -m unittest test_vacuum test_remap
+PYTHONPATH=scripts python3 -B "$d/remap.py" "$B" "$d/curves.csv" "$OUT"
+```
