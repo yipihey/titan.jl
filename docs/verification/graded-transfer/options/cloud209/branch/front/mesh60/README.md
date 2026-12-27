@@ -8,6 +8,9 @@ The speed benefit is substantial. The current moving mesh misses much
 of the molecular column in an offline test. None of these tests change
 Run 110 or evolve the complete coupled equations on moving faces.
 
+The [nested refinement trial](refine/README.md) follows the 104-zone control
+through a single split to 209 zones and compares profiles at matched density.
+
 ## Measured fixed-grid cost
 
 The [first ten accepted steps](startup.csv) from z = 19 have matching
