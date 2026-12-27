@@ -1,0 +1,12 @@
+diff --git a/src/hydro/IRPower.jl b/src/hydro/IRPower.jl
+--- a/src/hydro/IRPower.jl
++++ b/src/hydro/IRPower.jl
+@@ -5,4 +5,7 @@
+ @inline function _face_tie(w,g,j,radiation)
+     depth(k) = w.dθ[k]*w.chi_m[g,k]*(w.rθ[k+1]-w.rθ[k])
+-    flux_tie_weight((depth(j-1)+depth(j))/2,radiation.flux_tie_lo,radiation.flux_tie_hi)
++    # Offline sensitivity to the MG6 optical transition only. Leave
++    # opacities, geometry, radiation sources and other groups unchanged.
++    pair = (depth(j-1)+depth(j))/2
++    flux_tie_weight(g == 2 ? 0.5*pair : pair,radiation.flux_tie_lo,radiation.flux_tie_hi)
+ end

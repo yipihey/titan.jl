@@ -475,3 +475,5 @@ julia --project="$QT" --startup-file=no --compiled-modules=existing \
 PYTHONPATH=scripts python3 -B "$d/exchange.py" "$B" "$OUT/reference" \
   "$OUT/exchange" "$OUT/exchange/integral.csv"
 ```
+
+[Optical flux transition sensitivity](tie/README.md) tests how the choice of closure affects both peaks and local gas evolution.

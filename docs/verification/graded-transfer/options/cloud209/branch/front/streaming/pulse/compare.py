@@ -44,7 +44,7 @@ def summarize(ref,trial):
                    end_delta=delta[-1],integral_fraction=area(delta)/area(a) if area(a) else "")
 
 
-def compare(root,out,dest):
+def compare(root,out,dest,*,variants=("intermediate","trial")):
     def ck(i):
         return root/"ck"/f"ck_{i:09d}.h5"
     cfg,start,initial = read(ck(3629),precise=True)
@@ -54,7 +54,7 @@ def compare(root,out,dest):
     nominal = checkpoint_config(cfg)
     tight = checkpoint_config(cfg)
     tight["solver"]["dterr_rtol"] /= 4
-    labels = ["reference","intermediate","trial"]
+    labels = ["reference",*variants]
     if (out/"tight").exists():
         labels.append("tight")
     for label in labels:
@@ -64,7 +64,11 @@ def compare(root,out,dest):
                 raise ValueError("Changed source")
         prefix = list(range(3630,3687)) if label=="reference" else []
         files = [(i,ck(i)) for i in [3629]+prefix]
-        steps = [r for r in ledger(directory/"steps.csv") if r["label"]=="both"]
+        attempts = ledger(directory/"steps.csv")
+        steps = [r for r in attempts if r["label"]=="both"]
+        if (not steps or attempts[:-1]!=steps or attempts[-1]["label"]!="restart" or
+            any(steps[-1][k]!=attempts[-1][k] for k in ("step","time","time_lo","dt_used"))):
+            raise ValueError("Missing final restart check")
         files += [(int(r["step"]),directory/f"step-{r['step']}.h5") for r in steps]
         rows = []
         for j,(i,path) in enumerate(files):
@@ -95,7 +99,7 @@ def compare(root,out,dest):
                          transfers=total("h2_transfers","transfers"),
                          gmres=total("gmres","gmres"),newton=total("newton","niters")))
     write(dest/"curves.csv",samples)
-    write(dest/"errors.csv",[dict(label=label,**row) for label in ("intermediate","trial")
+    write(dest/"errors.csv",[dict(label=label,**row) for label in variants
                              for row in summarize(paths["reference"],paths[label])])
     if "tight" in paths:
         write(dest/"tight-errors.csv",[
@@ -105,4 +109,7 @@ def compare(root,out,dest):
 
 
 if __name__=="__main__":
-    compare(*map(Path,sys.argv[1:]))
+    if sys.argv[1:2]==["--tie"]:
+        compare(*map(Path,sys.argv[2:]),variants=("half-depth","double-depth"))
+    else:
+        compare(*map(Path,sys.argv[1:]))
