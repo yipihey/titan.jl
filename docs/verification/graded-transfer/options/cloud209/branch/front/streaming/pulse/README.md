@@ -205,3 +205,85 @@ spatial refinement. It does not establish a numerical origin.
 ```sh
 PYTHONPATH=scripts python3 -B "$d/origin.py" "$B" "$OUT/origin.csv"
 ```
+
+## Independent vacuum propagation check
+
+The outer optical pulse crosses seven wide shells between faces 162
+and 169 (numbered by the shell inside each face). A spatial test can
+isolate the propagation of a radial beam with no sources, scattering,
+matter motion or background. The analytic output is the input
+luminosity delayed by the radial distance divided by c.
+
+In the fully thin VEF branch, `_thin_flux_over_c` returns the signed
+angular factor times the upstream cell energy density. For an outward
+radial beam the factor is one. A stationary shell with inner and outer
+radii a and b and volume V then has stored energy U and outgoing
+luminosity L related by
+
+    U/L = V/(4π b² c) = (b-a)/c × (1 + a/b + (a/b)²)/3.
+
+This is shorter than (b-a)/c. A steady radial beam has E proportional
+to 1/r². Using the volume mean E with area V/(b-a) instead recovers
+the correct residence time. This geometry already occurs in Titan's
+spherical M1 cone treatment. This test concerns VEF in the radial
+limit and does not change either closure.
+
+### Timing and smearing
+
+For a fixed positive residence time τ, energy conservation gives
+τ dL/dt = L_in − L. The impulse response is exponential, with mean
+τ and variance τ². Means and variances add across shells. This
+[continuous-time calculation](vacuum.csv) is independent of the
+step controller. On the Run 110 grid, the exact delay is 242,899 s
+(6.75e-9 initial free-fall times). The existing radial limit gives
+191,790 s, short by 21.04%. Its standard deviation is 81,106 s.
+Changing the area restores the centroid, but the spread increases
+to 102,720 s. The analytic radial beam has zero spread. A peak time
+in a varying medium is a separate observable.
+
+### Comparison with Run 110
+
+[Driven calculation](driven.csv) starts both discretizations from
+the same archived shell energies at step 3629 and uses the recorded
+outer face luminosity at 162, linearly interpolated between step
+endpoints. It uses TR-BDF2 on the accepted clock with the interpolated
+inlet at the trapezoidal stage. After one analytic crossing time,
+the existing radial limit differs from the measured face 169 power
+by at most 0.050 solar luminosities at the sampled times. This tests
+whether the simplified operator resembles this window. The full
+solution has absorption, emission, angular structure and gas motion.
+The comparison cannot assign the vacuum bias directly to that solution.
+
+### Pulse accuracy at matched output times
+
+For [radial refinement](shape.csv) each discrete model starts at
+steady state for the first input value. This avoids imposing the
+archived energy of one discretization on another. Subdivide every
+shell equally in radius and every accepted interval equally in time.
+Measure maximum absolute luminosity error against the delayed inlet
+at the original sample times after one crossing. All errors below
+are in solar luminosities using eight time subdivisions.
+
+| Pieces per shell | Outer area | Mean area | Mean area with linear reconstruction |
+|---|---:|---:|---:|
+| 1 | 2.894 | 2.110 | 1.643 |
+| 2 | 2.099 | 1.604 | 0.891 |
+| 4 | 1.382 | 1.109 | 0.369 |
+| 8 | 0.842 | 0.692 | 0.147 |
+| 32 | 0.253 | 0.211 | 0.017 |
+
+Changing from one to eight time subdivisions on the original mesh
+changes the outer-area error by less than 0.004. Spatial error
+dominates this benchmark. The [linear trial](linear.csv) extrapolates
+from the current and upstream shell means of luminosity to the outer
+face, using the specified inlet at the first boundary. It preserves
+a linear ramp but gives negative outgoing flux for an initially dark
+shell illuminated by a sudden positive inlet. It remains offline.
+Correcting the centroid alone would leave substantial pulse smearing.
+A production change also needs tests of positivity, a stationary
+isotropic bath, diffuse and inward radiation, and the coupled front.
+
+```sh
+PYTHONPATH=scripts python3 -B "$d/test_vacuum.py"
+PYTHONPATH=scripts python3 -B "$d/vacuum.py" "$B" "$d/curves.csv" "$OUT"
+```
