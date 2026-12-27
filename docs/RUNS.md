@@ -542,6 +542,39 @@ order. The table distinguishes a saved export, a managed process and an
 unverified writer. Inspect the underlying status if the solver stops.
 A numerical stop carries no implication for stellar death.
 
+### Inspect timestep limits and memory
+
+Open the TR-BDF2 curvature chart and select a step. When a saved frame,
+accepted solver row and complete time checks agree, the readout identifies
+the peak field and shell or face. The curvature CSV includes rejected
+checks and the three stage coordinates. A peak identifies the largest
+normalized curvature. Other controls can set the next step. Missing
+checks leave the raw controller value visible.
+
+For runs with memory counters the performance charts show per-step
+allocations, garbage collection time and process peak resident memory.
+The steps CSV retains the original byte counts and seconds. Samples
+must agree with the accepted step number, both parts of its clock and
+the duration. An older run without measurements has no memory charts.
+Cumulative allocation across steps can greatly exceed resident memory.
+
+To preserve a replay with the joined diagnostics, choose a new destination
+and pack a stable output directory. A concurrent change during the read
+invalidates the snapshot attempt. Keep the solver checkpoints separately
+for continuation.
+
+```sh
+bin/titan pack-explorer runs/cloud runs/cloud-display
+bin/titan explore runs/cloud-display
+```
+
+The optional `--compact` switch uses XZ for equal-size frames. The
+default uses gzip. Both retain the original profile precision. The
+restored server, archived chemistry tables and moving-grid replay
+fixtures come from `103de192`. Use `python3 -B test/test_explorer_server.py`
+to exercise loopback serving, replay checks and live updates.
+
+
 - At the last frame, refresh follows new frames every 30 seconds. Scrubbing
   backward holds a frame for inspection. A version change during reads
   triggers a warning and preserves the last complete view for retry.

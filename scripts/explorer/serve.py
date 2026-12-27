@@ -1,5 +1,6 @@
 """Read-only loopback adapter for explicitly selected Titan runs."""
 import csv
+import gzip
 from decimal import Decimal
 import hashlib
 from itertools import groupby
@@ -11,13 +12,18 @@ import secrets
 import subprocess
 import time
 import tomllib
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import BoundedSemaphore
 from pathlib import Path
 from urllib.parse import urlsplit
 
 PAGE = Path(__file__).resolve().parents[2] / "explorer/index.html"
 sys.path.insert(0, str(PAGE.parents[1]/"scripts"))
 import central_h2_budget as tracer
+from cloud_prefix import check_estimates
+import explorer_profiles as profiles
+import clock_profiles
+import stream_progress
 # Reviews belong to a documented run, independent of menu order or directory name.
 REVIEWS = json.loads(Path(__file__).with_name("reviews.json").read_text())
 LEDGERS = {"solver.csv": ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error"),
@@ -39,21 +45,75 @@ def clock_stop(status):
     return dict(time_s=t,attempt_dt_s=dt,spacing_s=math.ulp(t))
 
 
+def checkpoint_config(root):
+    """Only use settings from the input identified by the checkpoint."""
+    config,latest = root/"config.toml",root/"latest.toml"
+    if config.is_symlink() or latest.is_symlink():
+        return {}, {}
+    try:
+        raw = config.read_bytes()
+        checkpoint = tomllib.loads(latest.read_text())
+        if checkpoint.get("config")==hashlib.sha256(raw).hexdigest():
+            return checkpoint, tomllib.loads(raw.decode())
+    except (OSError,ValueError):
+        pass
+    return {}, {}
+
+
+def radiation_edges(edges,groups):
+    """Interior photon energies in eV. A group name alone does not specify a band."""
+    if type(groups) is not int or not isinstance(edges,list) or len(edges)+1 != groups:
+        return None
+    previous = 0
+    for edge in edges:
+        if type(edge) not in (float,int) or not previous < edge <= sys.float_info.max:
+            return None
+        previous = edge
+    return edges
+
+
+def central_work_inputs(root,checkpoint,config):
+    """Expose only the halo core used by the fixed-grid work estimate."""
+    mesh,hydro,micro = (config.get(k,{}) for k in ("mesh","hydro","microphysics"))
+    if not (all(isinstance(x,dict) for x in (mesh,hydro,micro)) and
+            mesh.get("mode")=="eulerian" and mesh.get("inner_mass")==0 and
+            hydro.get("compatible_gravity_work") is True and
+            hydro.get("gravity")=="newtonian" and hydro.get("gravity_weight","node")=="node" and
+            hydro.get("hydrostatic") is False and micro.get("eos")=="free_energy" and
+            micro.get("kinetics")=="primordial_coupled"):
+        return None
+    path = root/"boundary.toml"
+    if path.is_symlink():
+        return None
+    try:
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest()!=checkpoint.get("boundary"):
+            return None
+        bc = tomllib.loads(data.decode())
+        if bc.get("inner_kind")!="wall":
+            return None
+        if "ext_halo" not in bc:
+            return {"rho":0}
+        halo = bc["ext_halo"]
+        r,rho = halo["r_tab"][0],halo["rho_tab"][0]
+        if (type(r) in (int,float) and type(rho) in (int,float)
+                and 0<r<math.inf and 0<=rho<math.inf):
+            return {"r":r,"rho":rho}
+    except (OSError,ValueError,KeyError,TypeError,IndexError):
+        pass
+    return None
+
+
 def retry_stop(root,status):
     """The generic :failed return stores the next proposed half step."""
     if status.get("state")!="failed" or status.get("failure_mode")!="failed":
         return None
-    config,latest = root/"config.toml",root/"latest.toml"
-    if config.is_symlink() or latest.is_symlink():
-        return None
+    checkpoint,config = checkpoint_config(root)
     try:
-        raw = config.read_bytes()
-        checkpoint = tomllib.loads(latest.read_text())
-        if (checkpoint["config"]!=hashlib.sha256(raw).hexdigest() or
-                checkpoint["step"]!=status.get("step") or
+        if (checkpoint["step"]!=status.get("step") or
                 checkpoint["file"]!=status.get("checkpoint")):
             return None
-        minimum = tomllib.loads(raw.decode())["solver"]["dt_min"]
+        minimum = config["solver"]["dt_min"]
     except (OSError,ValueError,KeyError,TypeError):
         return None
     retry = status.get("attempt_dt_s")
@@ -62,8 +122,7 @@ def retry_stop(root,status):
     return None
 
 
-STAGES = ("midpoint", "endpoint")
-LINE_FIELDS = ("solves", "held_erg_s", "escaped_erg_s", "relative", "thermal")
+STAGES = stream_progress.STAGES
 RADIATION_FIELDS = ("centre_group1_erg","signed_erg","absolute_erg",
                     "shell","group","relative","gross_erg","energy_erg")
 
@@ -79,12 +138,80 @@ def extend_frames(meta, columns):
     return frames
 
 
+def join_retries(meta, path, modes):
+    """Reconstruct accuracy cuts only when every attempt reached the TR check."""
+    if not modes or "dt_s" not in meta["scalars"]:
+        return
+    dt, failures, errors = (meta["scalars"].index(k) for k in
+                            ("dt_s", "rejected_newton", "rejected_error"))
+    frames = extend_frames(meta, ("tr_first_dt_s", "tr_midpoint_retries"))
+    previous = -1
+    with path.open() as file:
+        groups = csv.DictReader(line for line in file if line.endswith("\n"))
+        for step, group in groupby(groups, lambda r: int(r["step"])):
+            if step <= previous:
+                raise ValueError("Unordered TR checks")
+            previous = step
+            if step not in frames or modes.get(step) != "trbdf2":
+                continue
+            values = frames[step]["s"]
+            # Stage failures can precede the first recorded midpoint.
+            if values[failures] != 0 or not values[errors]:
+                continue
+            rows = list(group)
+            if len(rows) != values[errors] + 1:
+                continue
+            times = [float(row["dt_s"]) for row in rows]
+            if (times[-1] != values[dt] or rows[-1]["retry"] != "false"
+                    or not all(0 < t < math.inf for t in times)
+                    or not all(a > b for a, b in zip(times, times[1:]))):
+                raise ValueError("Inconsistent TR attempt history")
+            for i, r in enumerate(rows, 1):
+                fraction, limit = float(r["fraction"]), float(r["limit"])
+                if not (int(r["check"]) == i and 0 <= fraction < math.inf and 0 < limit < math.inf
+                        and r["retry"] == str(fraction > limit).lower()):
+                    raise ValueError("Invalid radiation midpoint check")
+            values[-2:] = [times[0], sum(r["retry"] == "true" for r in rows)]
+
+
+def join_estimates(meta,path,modes):
+    """Show only complete TR-BDF2 checks paired with the saved solver step."""
+    if not modes or "dt_s" not in meta["scalars"]:
+        return
+    frames = extend_frames(meta,())
+    columns = {k:meta["scalars"].index(k) for k in ("dt_s","error_estimate","rejected_error")}
+    checks = {}
+    previous = -1
+    with path.open() as file:
+        groups = csv.DictReader(line for line in file if line.endswith("\n"))
+        for step,group in groupby(groups,lambda row:int(row["step"])):
+            if step<=previous:
+                raise ValueError("Unordered time error checks")
+            previous = step
+            if step not in frames or modes.get(step)!="trbdf2":
+                continue
+            rows = list(group)
+            if rows[-1]["accepted"]!="true":
+                continue
+            frame = frames[step]
+            solver = {k:frame["s"][j] for k,j in columns.items()}
+            check_estimates(rows,dict(mode=modes[step],**solver))
+            if any(int(r["k"])>frame["n"] for r in rows):
+                raise ValueError("Invalid curvature location")
+            checks[step] = [dict(family=r["family"],accepted=int(r["accepted"]=="true"),
+                                 **{k:int(r[k]) for k in ("check","k","component")},
+                                 **{k:float(r[k]) for k in ("dt_s","rtol","limit","value","weight",
+                                                           "scale","before","mid","after")}) for r in rows]
+    if checks:
+        meta["step_errors"] = checks
+
+
 def join_stages(meta, path, modes):
     """Only publish complete accepted stages that have matching solver rows."""
-    columns = [f"h2_{stage}_{k}" for stage in STAGES for k in LINE_FIELDS]
-    frames = extend_frames(meta, columns)
     with path.open() as file:
         rows = csv.DictReader(line for line in file if line.endswith("\n"))
+        fields = profiles.line_fields(rows.fieldnames)
+        frames = extend_frames(meta,[f"h2_{stage}_{k}" for stage in STAGES for k in fields])
         previous = -1
         for step, group in groupby(rows, key=lambda row: int(row["step"])):
             if step <= previous:
@@ -98,7 +225,16 @@ def join_stages(meta, path, modes):
             if stages != expected[:len(stages)]:
                 raise ValueError("unexpected H₂ stages")
             if stages == expected:
-                values = [finite(row[k]) for row in records for k in LINE_FIELDS]
+                for row in records:
+                    if None in row or any(row.get(k) is None for k in fields):
+                        raise ValueError("Malformed H₂ stage row")
+                    if "thermal_zone" in fields and not (
+                            1 <= int(row["thermal_zone"]) <= frames[step]["n"] and
+                            0 <= int(row["predictions"]) < int(row["solves"]) and
+                            int(row["newton"]) >= 0 and int(row["gmres"]) >= 0 and
+                            0 <= float(row["first_thermal"]) < math.inf):
+                        raise ValueError("Invalid H₂ stage work")
+                values = [finite(row[k]) for row in records for k in fields]
                 frames[step]["s"][-len(values):] = values
 
 
@@ -228,6 +364,54 @@ def join_steps(meta, path, names):
     return modes
 
 
+MEMORY = ("step_allocated_bytes","step_gc_s","process_peak_rss_bytes")
+
+
+def step_memory(solver,history,provenance):
+    """Join only measured steps and never expose the raw sidecar."""
+    def complete(stream):
+        return csv.DictReader(line for line in stream if line.endswith("\n"))
+    with solver.open() as stream:
+        rows = complete(stream)
+        if history is None and not set(MEMORY).issubset(rows.fieldnames or ()):
+            return {}
+        accepted = {int(r["step"]):r for r in rows}
+    if history is None:
+        samples = accepted.values()
+    else:
+        with history.open() as stream:
+            samples = list(complete(stream))
+    result = {}
+    for r in samples:
+        step = int(r["step"])
+        if history is not None and r["provenance"]!=provenance:
+            raise ValueError("Wrong memory history")
+        if step not in accepted:
+            continue
+        if step in result or any(r[k]!=accepted[step][k] for k in
+                                ("time_s","time_lo_s","dt_s","wall_s","newton","gmres")):
+            raise ValueError("Memory sample and accepted step disagree")
+        values = {k:float(r[k]) for k in (*MEMORY,"time_s","time_lo_s","dt_s","wall_s")}
+        if not all(math.isfinite(v) for v in values.values()) or any(values[k]<0 for k in MEMORY):
+            raise ValueError("Invalid memory counters")
+        result[step] = values
+    return result
+
+
+def join_ledgers(meta,files):
+    """Populate per-step columns and cumulative budgets on one ordered timeline."""
+    modes = {}
+    for filename,names in LEDGERS.items():
+        if files[filename].is_file():
+            modes.update(join_steps(meta,files[filename],names))
+    meta.pop("step_errors",None)
+    for name,join in (("h2_stages.csv",join_stages),("radiation_midpoints.csv",join_retries),
+                      ("step_errors.csv",join_estimates),("radiation_budget.csv",join_radiation)):
+        if files[name].is_file():
+            join(meta,files[name],modes)
+    return modes
+
+
 def initial_profiles(source):
     """Use only bundled Figure 2 data identified by the simulation inputs."""
     command, problem = (source["args"] + [None,None])[:2]
@@ -282,9 +466,27 @@ IR_FIELDS = ("evolved_over_replay","excess_over_bath","hd_over_bath",
 
 IR_SIGNED = ("solver_excess","excess_gap")
 IR_STORAGE = ("angular_excess","storage_gap")
+IR_COOLING = ("HD_erg_g_s","H2_erg_g_s","other_exchange_loss_erg_g_s",
+              "compression_erg_g_s","gas_total_erg_g_s")
+IR_INNER = ("inner36_cm","inner36_HD_erg_s","inner36_H2_erg_s")
+HD_RATES = ("thin","vacuum","bridge","fit_emit","fit")
+IR_HD = (tuple(f"centre_{k}_erg_g_s" for k in HD_RATES) +
+         tuple(f"{k}_erg_s" for k in HD_RATES) +
+         ("centre_HD_cm3","centre_relax_s","max_relax_s","slow_shell","tau_bound","upper_J") +
+         tuple(f"tau_{j}_bound" for j in range(1,10)))
 
 
 def ir_fields(names):
+    if len(names)!=len(set(names)):
+        raise ValueError("Duplicate IR columns")
+    attached = [group for group in (IR_HD,IR_COOLING,IR_INNER) if set(group).intersection(names)]
+    if attached:
+        if (len(attached)!=1 or not set(attached[0]).issubset(names) or
+                set(IR_FIELDS+IR_SIGNED+IR_STORAGE).intersection(names)):
+            raise ValueError("Incomplete or mixed molecular replay")
+        return attached[0]
+    if not set(IR_FIELDS).issubset(names):
+        raise ValueError("Missing shell 2 IR comparison")
     fields = IR_FIELDS
     for label,group in (("signed",IR_SIGNED),("storage",IR_STORAGE)):
         if set(group).intersection(names):
@@ -294,18 +496,56 @@ def ir_fields(names):
     return fields
 
 
-def ir_history(root,manifest,path):
+DEPTH_FIELDS = ("line","tau","wavelength_um","vu","Ju","vl","Jl","above_one",
+                "bound_line","abs_bound","possible_thick","transitions","spontaneous_erg_s","escape_erg_s")
+
+
+def depth_fields(names):
+    if len(set(names))!=len(names) or not set(DEPTH_FIELDS).issubset(names):
+        raise ValueError("Missing or duplicate H₂ depth columns")
+    return DEPTH_FIELDS
+
+
+def check_depth(values):
+    d = dict(zip(DEPTH_FIELDS,values,strict=True))
+    integers = ("line","bound_line","vu","vl","Ju","Jl","above_one","possible_thick","transitions")
+    if (any(x<0 or not x.is_integer() for x in (d[k] for k in integers)) or
+            not 1<=d["line"]<=d["transitions"] or not 1<=d["bound_line"]<=d["transitions"] or
+            not d["above_one"]<=d["possible_thick"]<=d["transitions"] or
+            d["wavelength_um"]<=0 or d["spontaneous_erg_s"]<0 or
+            d["abs_bound"]<abs(d["tau"]) or (d["tau"]>=1 and not d["above_one"]) or
+            (d["above_one"] and abs(d["tau"])<1) or
+            (d["abs_bound"]>=1)!=bool(d["possible_thick"])):
+        raise ValueError("Inconsistent H₂ line depths")
+
+
+def scalar_history(root,manifest,path,*,depth=False):
     from cloud_prefix import pinned_provenance
     pin = hashlib.sha256(manifest.read_bytes()).hexdigest()
     raw = path.read_bytes()
     rows = []
     reader = csv.DictReader(io.StringIO(raw.decode()))
-    fields = ir_fields(reader.fieldnames or ())
-    for step,row in enumerate(reader,1):
+    fields = (depth_fields if depth else ir_fields)(reader.fieldnames or ())
+    for step,row in enumerate(reader,0 if depth else 1):
         if int(row["step"])!=step or row["prefix_sha256"]!=pin:
-            raise ValueError("Different IR prefix or step sequence")
+            raise ValueError("Different replay prefix or step sequence")
         values = [finite(row[name]) for name in fields]
-        if (None in values or values[0]<=0 or values[1]<=-1 or
+        if None in values:
+            raise ValueError("Nonfinite replay")
+        if depth:
+            check_depth(values)
+        elif fields==IR_INNER:
+            if values[0]<=0 or (rows and values[0]!=rows[0][2][0]):
+                raise ValueError("Expected a fixed positive radius at face 36")
+        elif fields==IR_HD:
+            hd = dict(zip(fields,values))
+            bounds = [hd[f"tau_{j}_bound"] for j in range(1,10)]
+            if (min(bounds)<0 or hd["tau_bound"]!=max(bounds) or
+                    hd["upper_J"]!=bounds.index(max(bounds))+1 or hd["centre_HD_cm3"]<0 or
+                    not 0<hd["centre_relax_s"]<=hd["max_relax_s"] or
+                    not hd["slow_shell"].is_integer() or hd["slow_shell"]<1):
+                raise ValueError("Invalid HD optical depth or relaxation bound")
+        elif fields!=IR_COOLING and (values[0]<=0 or values[1]<=-1 or
                 any(v < -1 for k,v in zip(fields,values) if k in ("solver_excess","angular_excess"))):
             raise ValueError("Invalid IR comparison")
         clock = tuple(float(row[k]) for k in ("time_s","time_lo_s","dt_s"))
@@ -313,20 +553,57 @@ def ir_history(root,manifest,path):
             raise ValueError("Invalid replay clock")
         rows.append((step,clock,values))
     if not rows:
-        raise ValueError("Empty IR replay")
-    provenance = pinned_provenance(root,manifest,range(len(rows)+1))
+        raise ValueError("Empty replay")
+    provenance = pinned_provenance(root,manifest,range(rows[-1][0]+1))
     return dict(rows=rows,fields=fields,provenance=provenance,sha256=hashlib.sha256(raw).hexdigest())
 
 
-def join_ir(meta,replay):
+def join_scalar_history(meta,replay,kind="ir"):
     fields = replay["fields"]
-    frames = extend_frames(meta,["ir_replay_"+key for key in fields])
+    frames = extend_frames(meta,[kind+"_replay_"+key for key in fields])
     indices = [meta["scalars"].index(k) for k in ("time_s","time_lo_s","dt_s")]
     for step,clock,values in replay["rows"]:
         if step not in frames or tuple(frames[step]["s"][k] for k in indices)!=clock:
-            raise ValueError("IR replay and frame clocks differ")
+            raise ValueError("Replay and frame clocks differ")
+        if fields==DEPTH_FIELDS and frames[step]["s"][meta["scalars"].index("h2_escape")]!=values[fields.index("escape_erg_s")]:
+            raise ValueError("H₂ escape luminosity differs from the frame")
+        if fields==IR_HD and values[fields.index("slow_shell")]>frames[step]["n"]:
+            raise ValueError("HD relaxation shell outside the grid")
+        if fields==IR_INNER and frames[step]["n"]<36:
+            raise ValueError("Molecular comparison outside the grid")
         frames[step]["s"][-len(fields):] = values
-    meta["ir_replay_id"] = replay["sha256"]
+    meta[kind+"_replay_id"] = replay["sha256"]
+
+
+def run_catalog(runs):
+    """Identify a selected parent only when both copies of its checkpoint match."""
+    entries = [run.describe() for run in runs]
+    for child,entry in zip(runs,entries):
+        ref = entry.pop("_branch", None)
+        if ref is None:
+            continue
+        digest,step,checksum = ref
+        parents = [run for run,e in zip(runs,entries) if run is not child and
+                   run.managed and e.get("provenance_id")==digest]
+        if len(parents)!=1:
+            continue
+        parent, = parents
+        name = f"ck_{step:09d}.h5"
+        # Never open the original path or filename supplied by provenance.
+        paths = (parent.root/"ck"/name, child.root/"parent"/"ck"/name)
+        try:
+            if any(p.resolve()!=p or not p.is_file() for p in paths):
+                continue
+            for path in paths:
+                with path.open("rb") as stream:
+                    if hashlib.file_digest(stream,"sha256").hexdigest()!=checksum:
+                        break
+            else:
+                entry.update(parent_run=parent.name,parent_step=step,parent_checkpoint_id=checksum)
+                entry["label"] += f" · from {parent.name} step {step}"
+        except (OSError,RuntimeError):
+            continue
+    return entries
 
 
 class Run:
@@ -334,7 +611,8 @@ class Run:
         self.root = path.resolve(strict=True)
         self.name = f"run{index}"
         self.info = info
-        self.replay = self.heat = self.tracer = self.ir = None
+        self.replay = self.heat = self.tracer = self.ir = self.depth = None
+        self.progress = None
         self.managed = (self.root / "provenance.json").is_file()
         # Direct Experiment.run outputs can start at an archived checkpoint.
         # Keep missing source identity visible. A bare export stays isolated.
@@ -345,19 +623,54 @@ class Run:
             raise ValueError(f"Expected a managed run or frame directory at {path}")
         self.files = {k: export / k for k in ("frames.json", "frames.f32", "perf.csv")}
         if self.managed or self.julia_output:
-            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv","central_h2.csv")})
+            self.files.update({k: self.root / k for k in (*LEDGERS, "h2_stages.csv","radiation_budget.csv",
+                                                          "radiation_midpoints.csv","step_errors.csv","central_h2.csv")})
+        self.snapshot = None
+        self.compact = False
+        if export == self.root and (export / profiles.INDEX).exists():
+            self.files[profiles.INDEX] = export / profiles.INDEX
+            self.compact = (export / profiles.ARCHIVE).is_file()
+            self.files["frames.f32"] = export / (profiles.ARCHIVE if self.compact else profiles.BINARY)
+            before = self.version(profile_inputs=())
+            self.frozen_index = profiles.snapshot_index(export)
+            self.snapshot, self.packed_stride = profiles.inspect_snapshot(export,index=self.frozen_index)
+            self.frozen_version = self.version()
+            if self.version(profile_inputs=()) != before:
+                raise ValueError("Changed snapshot during initialization")
 
-    def version(self, binary_only=False):
+    def profile_inputs(self,inputs=None):
+        if self.snapshot is not None:
+            return (self.snapshot.get("regular_sphere",False), self.snapshot.get("central_work"),
+                    self.snapshot.get("radiation_edges_ev"))
+        if not (self.managed or self.julia_output):
+            return False,None,None
+        checkpoint,config = checkpoint_config(self.root) if inputs is None else inputs
+        mesh = config.get("mesh")
+        sphere = (isinstance(mesh,dict) and mesh.get("geometry")=="spherical"
+                  and mesh.get("regular_centre") is True)
+        radiation = config.get("radiation")
+        edges = None
+        if isinstance(radiation,dict) and radiation.get("enabled") is True:
+            edges = radiation_edges(radiation.get("edges_ev"),radiation.get("ngroups"))
+        work = central_work_inputs(self.root,checkpoint,config) if sphere else None
+        return sphere,work,edges
+
+    def attachments(self):
+        return (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),
+                ("ir",self.ir),("depth",self.depth))
+
+    def version(self, binary_only=False, profile_inputs=None):
         # Includes the inode to detect atomic replacement, even at equal size.
         stats = []
         if not binary_only:
+            stats.append(("profile_inputs",self.profile_inputs() if profile_inputs is None else profile_inputs))
             if self.managed:
                 stats.append(("provenance",tracer.file_digest(self.root/"provenance.json")))
-            for kind,entry in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),("ir",self.ir)):
+            for kind,entry in self.attachments():
                 if entry:
                     stats.append((kind+"_replay",entry["sha256"]))
-        for path in self.files.values():
-            if binary_only and path.name != "frames.f32":
+        for key,path in self.files.items():
+            if binary_only and key != "frames.f32":
                 continue
             if path.is_symlink():
                 raise ValueError("unexpected link")
@@ -369,10 +682,31 @@ class Run:
     def describe(self):
         status = self.info(self.root) if self.managed else {}
         state = status.get("state", "saved")
+        inputs = checkpoint_config(self.root) if self.managed else None
+        profile_inputs = self.profile_inputs(inputs)
+        sphere,work,edges = profile_inputs
         entry = dict(name=self.name, label=self.root.name, status=state, frames=0,
-                     version=self.version(), binary_version=self.version(binary_only=True),
+                     profile_layout=profiles.LAYOUT, text_layout=profiles.TEXT_LAYOUT,
+                     regular_sphere=sphere, version=self.version(profile_inputs=profile_inputs),
+                     binary_version=self.version(binary_only=True),
                      mtime=0, bytes=0, perf=self.files["perf.csv"].exists(),
                      log_step=status.get("step"), checkpoint=status.get("checkpoint"))
+        if work is not None:
+            entry["central_work"] = work
+        if self.snapshot is not None:
+            if entry["version"] != self.frozen_version:
+                # Lossless filesystem compression can replace a file. Only
+                # refresh the version after verifying the original manifest
+                # and every payload. Requests for old versions still fail.
+                if profiles.snapshot_index(self.root) != self.frozen_index:
+                    raise ValueError("Changed packed snapshot index")
+                profiles.check_snapshot_files(self.root,self.frozen_index)
+                if self.version() != entry["version"]:
+                    raise ValueError("Changed snapshot during verification")
+                self.frozen_version = entry["version"]
+            entry.update(self.snapshot)
+            entry.pop("radiation_edges_ev",None)
+            entry["label"] += " · packed snapshot"
         if self.julia_output:
             entry["julia_output"] = True
             entry["label"] += " · Julia output · source provenance unavailable"
@@ -387,7 +721,7 @@ class Run:
             if review := REVIEWS.get(entry["provenance_id"]):
                 entry["review"] = review
                 entry["label"] = "⚠ " + entry["label"] + " · " + review
-            for kind,item in (("radiation",self.replay),("heat",self.heat),("tracer",self.tracer),("ir",self.ir)):
+            for kind,item in self.attachments():
                 if item:
                     entry[kind+"_replay_id"] = item["sha256"]
             source = json.loads(raw)
@@ -395,22 +729,83 @@ class Run:
             entry["commit"] = source["git"]
             entry["source_id"] = hashlib.sha256(json.dumps(source["files"],sort_keys=True).encode()).hexdigest()
             recipe = " ".join(args[:2]) if args[0] in ("replay","run") else args[0]
+            _, config = inputs
+            # Match the fixed initial hydrogen mass fraction in milestones.jl.
+            # A replay without its verified configuration cannot supply this.
+            xp = config.get("microphysics",{}).get("x_primordial")
+            if type(xp) in (float,int) and math.isfinite(xp) and 0<xp<=1:
+                entry["x_primordial"] = xp
+            solver = config.get("solver",{})
+            rtol = solver.get("dterr_rtol")
+            if type(rtol) in (float,int) and math.isfinite(rtol) and rtol>0:
+                entry["dterr_rtol"] = rtol
+                recipe += f" · time rtol {rtol}"
+            for key,label in (("compensated_atomic_lines","atomic line precision trial"),
+                              ("precond_lw","LW angular preconditioner"),
+                              ("correct_thermal_groups","thermal group correction")):
+                if solver.get(key) is True:
+                    entry[key] = True
+                    recipe += " · " + label
+            if entry.get("correct_thermal_groups"):
+                accepted = status.get("thermal_accepted_this_process")
+                trials = status.get("thermal_trials_this_process")
+                if type(accepted) is int and type(trials) is int and 0<=accepted<=trials:
+                    entry["thermal_accepted_this_process"] = accepted
+                    entry["thermal_trials_this_process"] = trials
+                    recipe += f" ({accepted}/{trials} accepted this process)"
+            radiation = config.get("radiation",{})
+            transient_ir = radiation.get("transient_ir") is True
+            matched_ir = transient_ir and radiation.get("matched_ir") is True
+            if args[0]=="branch" and isinstance(source.get("parent"),dict):
+                parent = source["parent"]
+                step = parent.get("step")
+                digest = source.get("parent_provenance_sha256")
+                if (type(step) is int and step>=0 and isinstance(digest,str) and len(digest)==64
+                        and parent.get("file")==f"ck_{step:09d}.h5" and isinstance(parent.get("sha256"),str)):
+                    entry["_branch"] = digest,step,parent["sha256"]
             if args[0] == "run" and args[1] in ("z19", "eulerian", "abn02"):
                 epoch = "z = 19" if args[1] == "z19" else "red (+9 Myr)"
                 entry["gas_epoch"] = epoch
                 recipe += f" · gas at {epoch}"
                 for i,arg in enumerate(args[2:],2):
-                    if arg.split("=",1)[0]=="--cloud-msun":
-                        mass = float(arg.split("=",1)[1] if "=" in arg else args[i+1])
+                    option,eq,value = arg.partition("=")
+                    if option not in ("--cloud-msun","--core-cells","--bisect-log"):
+                        continue
+                    if not eq:
+                        value = args[i+1]
+                    if option=="--cloud-msun":
+                        mass = float(value)
                         recipe += f" · {mass:,.0f} M☉ initial gas"
+                    elif option=="--core-cells" and int(value)>1:
+                        entry["core_cells"] = int(value)
+                        recipe += f" · {int(value)} central shells"
+                    elif option=="--bisect-log" and int(value)>0:
+                        entry["bisect_log"] = int(value)
+                        recipe += f" · first {int(value)} log shells bisected"
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
-                if "--transient-ir" in args[2:]:
-                    recipe += " · experimental time-dependent IR"
-                    entry["transient_ir"] = True
+                if "transient_ir" not in radiation:
+                    matched_ir = "--matched-ir" in args[2:]
+                    transient_ir = matched_ir or "--transient-ir" in args[2:] or "--reconstruct-ir" in args[2:]
                 if args[1]=="eulerian" and "--red-density" in args[2:]:
                     recipe += " · integrated red density"
                     entry["red_density"] = True
+            if transient_ir:
+                entry["transient_ir"] = True
+                recipe += " · experimental time-dependent IR"
+                if matched_ir:
+                    entry["matched_ir"] = True
+                    recipe += " with matched face power"
+                rings = radiation.get("ir_rings")
+                if type(rings) is int and rings>1:
+                    entry["ir_rings"] = rings
+                    recipe += f" · {rings} IR rings per interval"
+                if radiation.get("compensated_exchange") is True:
+                    entry["compensated_exchange"] = True
+                    recipe += " · compensated radiation exchange"
+            if config.get("hydro",{}).get("compensated_density") is True:
+                entry["compensated_density"] = True
+                recipe += " · compensated density"
             entry["label"] += f" · {recipe} · H₂ {status.get('h2_cooling','unspecified')}"
             if isinstance(status.get("h2_cia"),bool):
                 entry["h2_cia"] = status["h2_cia"]
@@ -422,53 +817,72 @@ class Run:
         if index.is_file():
             meta = json.loads(index.read_text())
             if meta["frames"]:
+                stride = self.packed_stride if self.snapshot is not None else profiles.fixed_stride(meta)
+                if stride:
+                    entry.update(profile_layout=profiles.DELTA, profile_stride=stride)
                 last = meta["frames"][-1]
                 s = dict(zip(meta["scalars"],last["s"],strict=True))
+                if self.progress is not None:
+                    # A rolling log is independent of the immutable profile
+                    # version. A corrupt log must leave replay available.
+                    try:
+                        entry["stream_progress"] = stream_progress.latest(self.progress,s)
+                    except (OSError,ValueError,TypeError,KeyError,OverflowError,csv.Error):
+                        entry["stream_progress"] = {"unavailable":True}
                 entry.update(frames=len(meta["frames"]), step=s["step"], t_yr=s["t_yr"],
                              nz=last["n"], ng=sum(k.startswith("logE_") for k,_ in meta["fields"]))
+                if radiation_edges(edges,entry["ng"]) is not None:
+                    names = {k for k,_ in meta["fields"]}
+                    if all(f"logE_{g}" in names for g in range(1,entry["ng"]+1)):
+                        entry["radiation_edges_ev"] = edges
             stats = [f.stat() for f in self.files.values() if f.is_file()]
             entry.update(bytes=sum(s.st_size for s in stats),mtime=max(s.st_mtime for s in stats),
                          data_time=index.stat().st_mtime)
         return entry
 
-    def read(self, key, version):
-        if version != self.version():
+    def read(self, key, version, *, encoded=False):
+        if version != self.version() or (self.snapshot is not None and version != self.frozen_version):
             raise ValueError("changed before read")
         data = self.files[key].read_bytes()
+        if self.snapshot is not None and key == "frames.f32" and not encoded:
+            data = profiles.unpack(data,self.packed_stride,compact=self.compact)
         if key == "frames.json" and (self.managed or self.julia_output):
             meta = json.loads(data)
             meta.pop("abn02",None)
             if self.managed:
-                profiles = initial_profiles(json.loads((self.root/"provenance.json").read_bytes()))
-                if profiles:
-                    meta["abn02"] = profiles
+                initial = initial_profiles(json.loads((self.root/"provenance.json").read_bytes()))
+                if initial:
+                    meta["abn02"] = initial
             meta.pop("radiation_replay",None)
             meta.pop("heat_replay",None)
             meta.pop("tracer_replay_id",None)
             meta.pop("ir_replay_id",None)
-            modes = {}
-            for filename, names in LEDGERS.items():
-                if self.files[filename].is_file():
-                    modes.update(join_steps(meta, self.files[filename], names))
-            stages = self.files["h2_stages.csv"]
-            if stages.is_file():
-                join_stages(meta, stages, modes)
-            radiation = self.files["radiation_budget.csv"]
-            if radiation.is_file():
-                join_radiation(meta, radiation, modes)
+            meta.pop("depth_replay_id",None)
+            modes = join_ledgers(meta,self.files)
+            meta.pop("step_memory",None)
+            if self.files["solver.csv"].is_file():
+                history = self.files.get("memory")
+                identity = tracer.file_digest(self.root/"provenance.json") if history else None
+                memory = step_memory(self.files["solver.csv"],history,identity)
+                if memory:
+                    meta["step_memory"] = memory
             central = self.files["central_h2.csv"]
             if self.tracer or central.is_file():
                 if self.tracer and tracer.file_digest(self.root/"provenance.json")!=self.tracer["provenance"]:
                     raise ValueError("Central H₂ replay provenance differs")
                 join_tracer(meta,central,modes,self.tracer)
-            if self.ir:
-                if tracer.file_digest(self.root/"provenance.json")!=self.ir["provenance"]:
-                    raise ValueError("IR replay provenance differs")
-                join_ir(meta,self.ir)
+            for kind,history in (("ir",self.ir),("depth",self.depth)):
+                if history:
+                    if tracer.file_digest(self.root/"provenance.json")!=history["provenance"]:
+                        raise ValueError(f"{kind} replay provenance differs")
+                    join_scalar_history(meta,history,kind)
             if self.replay:
                 self.join_replay(meta, modes)
             if self.heat:
                 self.join_replay(meta, modes, heat=True)
+            # Keep the growing array last. On append, all but the final ]}
+            # can be reused if even the joined diagnostics are unchanged.
+            meta["frames"] = meta.pop("frames")
             data = json.dumps(meta, allow_nan=False).encode()
         if version != self.version():
             raise ValueError("changed during read")
@@ -496,15 +910,18 @@ class Run:
         meta["heat_replay" if heat else "radiation_replay"] = replay
 
 
-def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_replays=(), tracer_replays=(), ir_replays=()):
-    runs = [Run(path, i, info) for i,path in enumerate(paths,1)]
+def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), tracer_replays=(), ir_replays=(), depth_replays=()):
+    """Validate the same attachments before serving a run or freezing its joined history."""
+    if type(first_run) is not int or first_run < 1:
+        raise ValueError("The first run number must be a positive integer")
+    runs = [Run(path, i, info) for i,path in enumerate(paths, first_run)]
     def selected(root):
         matches = [r for r in runs if r.managed and r.root == root.resolve(strict=True)]
         if len(matches)!=1:
             raise ValueError("Each replay requires one distinct selected managed run")
         return matches[0]
 
-    if replays or heat_replays or tracer_replays or ir_replays:
+    if replays or heat_replays or tracer_replays or ir_replays or depth_replays:
         import runpy
         scripts = PAGE.parents[1]/"scripts"
         if replays:
@@ -529,19 +946,136 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
             if run.tracer:
                 raise ValueError("Expected a single central H₂ interval per run")
             run.tracer = tracer.replay(run.root,manifest,path)
-        for root,manifest,path in ir_replays:
-            run = selected(root)
-            if run.ir:
-                raise ValueError("Expected one IR replay per run")
-            run.ir = ir_history(run.root,manifest,path)
+        for kind,attachments in (("ir",ir_replays),("depth",depth_replays)):
+            for root,manifest,path in attachments:
+                run = selected(root)
+                if getattr(run,kind):
+                    raise ValueError(f"Expected one {kind} replay per run")
+                setattr(run,kind,scalar_history(run.root,manifest,path,depth=kind=="depth"))
         for run in runs:
-            if run.replay or run.heat or run.tracer or run.ir:
+            if any(item for _,item in run.attachments()):
                 run.files["provenance.json"] = run.root/"provenance.json"
                 run.read("frames.json",run.version())
+    return runs
+
+
+def chemistry_page(root,*,extended=False):
+    """Embed just the verified tables. Downloads retain the CSV precision."""
+    tables={}
+    names=("summary","history","shells","differences","sources")
+    if extended:
+        names+=("balances","transport")
+    for name in names:
+        path=root/"results"/(name+".csv")
+        if path.resolve()!=path:
+            raise ValueError("Unexpected chemistry table path")
+        tables[name]=path.read_bytes().decode("utf8")
+    content=json.dumps(tables,separators=(",",":")).replace("<","\\u003c")
+    page=PAGE.with_name("chemistry.html").read_bytes()
+    return page.replace(b"__TITAN_CSV__",content.encode())
+
+
+def server(paths, port, info, *, proxy_host=None, prefix="", stream_progress=(), memory_logs=(),
+           reversal_sha256=None, paired_sha256=None, clock_bundle=None, mesh_bundle=None,
+           front_bundle=None, cloud_chemistry=False, **attachments):
+    # Only explicitly pinned HTML files. No access to their parent
+    # directories, checkpoints or other trial data.
+    pages={}
+    features={}
+    metadata={}
+    profiles_by_path={}
+    if cloud_chemistry:
+        root=PAGE.parents[1]/"docs/verification/lw-predictor/origin/chemistry"
+        page=chemistry_page(root)
+        if hashlib.sha256(page).hexdigest()!=(root/"replay.sha256").read_text().strip():
+            raise ValueError("Changed chemistry replay")
+        pages["/chemistry.html"]=page
+        root=root/"span"
+        page=chemistry_page(root,extended=True)
+        if hashlib.sha256(page).hexdigest()!=(root/"replay.sha256").read_text().strip():
+            raise ValueError("Changed chemistry extension")
+        pages["/cloud-100k.html"]=page
+        features["chemistry_replay"]=True
+    for bundle,kind in ((clock_bundle,clock_profiles.Bundle),(mesh_bundle,clock_profiles.MeshBundle),
+                        (front_bundle,clock_profiles.FrontBundle)):
+        if bundle is None:
+            continue
+        if type(bundle) is not kind:
+            raise ValueError("Unexpected cloud comparison")
+        name=bundle.name
+        page=PAGE.with_name("clock.html").read_bytes()
+        pages[f"/{name}.html"]=page.replace(b'<main>',f'<main data-study="{name}">'.encode())
+        metadata[f"/data/{name}/meta.json"]=bundle.meta
+        profiles_by_path.update(dict.fromkeys(bundle.headers,bundle))
+        features[name+"_replay"]=True
+    folder=PAGE.parents[1]/"docs/verification/primordial-cell/stages/transport/lines/moving/turn"
+    for page,flag,root,digest in (("reversal","moving_replay",folder,reversal_sha256),
+                                  ("paired","paired_replay",folder/"approach/paired",paired_sha256)):
+        if digest is None:
+            continue
+        source=root/"results/replay.html"
+        if source.resolve()!=source:
+            raise ValueError(f"Unexpected {page} path")
+        raw=source.read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=digest:
+            raise ValueError(f"Changed {page} replay")
+        pages[f"/{page}.html"]=raw
+        features[flag]=True
+    runs = prepare_runs(paths, info, **attachments)
+    for root,path in memory_logs:
+        run, = (r for r in runs if r.managed and r.root==root.resolve(strict=True))
+        if not path.is_file() or path.is_symlink() or "memory" in run.files:
+            raise ValueError("Expected a unique memory log")
+        step_memory(run.files["solver.csv"],path,tracer.file_digest(root/"provenance.json"))
+        run.files["memory"] = path
+    standalone=None
+    if not runs and (profiles_by_path or cloud_chemistry):
+        # There is no catalog to link back to in standalone replay.
+        for name in ("/clock.html","/mesh.html","/front.html","/chemistry.html"):
+            if name in pages:
+                pages[name]=pages[name].replace(b'<a href="./?run=run69">',b'<a hidden href="./">')
+                standalone=standalone or pages[name]
+    for snapshot,leg in stream_progress:
+        matches = [r for r in runs if r.root==snapshot.resolve(strict=True)]
+        if (len(matches)!=1 or matches[0].progress is not None or
+                not (matches[0].snapshot or {}).get("transient_ir") or
+                leg.is_symlink() or (leg.exists() and not leg.is_dir())):
+            raise ValueError("Expected one selected packed IR snapshot and its continuation directory")
+        # The driver creates a fresh output directory only after validating
+        # its parent checkpoint. A viewer may be started during this check.
+        matches[0].progress = leg.parent.resolve(strict=True)/leg.name
     routes = {f"/data/{run.name}/{k}": (run,k) for run in runs
               for k in ("frames.json","frames.f32","perf.csv")}
 
+    # A slow download must not stall the catalog or other browsers. Bound
+    # outstanding connections and perform only one large compression at once.
+    class Viewer(ThreadingHTTPServer):
+        slots = BoundedSemaphore(8)
+        compressor = BoundedSemaphore(1)
+
+        def process_request(self, request, client_address):
+            if not self.slots.acquire(blocking=False):
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request, client_address)
+            except BaseException:
+                self.slots.release()
+                raise
+
+        def process_request_thread(self, request, client_address):
+            try:
+                super().process_request_thread(request, client_address)
+            finally:
+                self.slots.release()
+
     class Handler(BaseHTTPRequestHandler):
+        # Chromium uses ETag validators on HTTP/1.1. Close after each
+        # response so idle keep-alive sockets cannot hold all eight slots.
+        protocol_version = "HTTP/1.1"
+        # Allow slow links to make progress, but retire abandoned clients.
+        timeout = 90
+
         def do_GET(self):
             request = urlsplit(self.path)
             host = self.headers.get("Host")
@@ -551,35 +1085,104 @@ def server(paths, port, info, *, proxy_host=None, prefix="", replays=(), heat_re
             path = request.path
             if prefix and path.startswith(prefix + "/"):
                 path = path[len(prefix):]
+            compress = profiles.gzip_ok(self.headers.get("Accept-Encoding",""))
+            layout = None
+            stride = 0
+            etag = None
+            unchanged = False
+            encoded = False
             try:
                 if path == "/":
-                    data = PAGE.read_bytes()
+                    data = standalone or PAGE.read_bytes()
                     mime = "text/html"
+                elif path in pages:
+                    data = pages[path]
+                    mime = "text/html"
+                elif path in metadata:
+                    data=metadata[path]
+                    mime="application/json"
+                elif path in profiles_by_path:
+                    active=profiles_by_path[path]
+                    data=active.read(path)
+                    layout=clock_profiles.LAYOUT
+                    stride=active.strides[path]
+                    start=profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""),alignment=stride)
+                    data=data[start:]
+                    mime="application/octet-stream"
                 elif path == "/data/runs.json":
-                    doc = dict(schema=2, updated=time.time(),runs=[r.describe() for r in runs])
+                    doc = dict(schema=2, updated=time.time(),runs=run_catalog(runs))
+                    doc.update(features)
                     data = json.dumps(doc,allow_nan=False).encode()
                     mime = "application/json"
                 elif path in routes:
                     run,key = routes[path]
-                    data = run.read(key, request.query.removeprefix("v="))
+                    version = request.query.removeprefix("v=")
+                    requested = self.headers.get("X-Titan-Layout")
+                    if key == "frames.f32" and requested in (profiles.LAYOUT,profiles.DELTA):
+                        layout = requested
+                        if layout == profiles.DELTA:
+                            stride = (run.packed_stride if run.snapshot is not None else
+                                      profiles.fixed_stride(json.loads(run.read("frames.json",version))))
+                            if not stride:
+                                raise ValueError("No fixed frame stride")
+                        encoded = (compress and run.snapshot is not None and not run.compact
+                                   and run.packed_stride == stride)
+                    data = run.read(key, version, encoded=encoded)
+                    if layout:
+                        start = 0
+                        # Only revalidate complete profiles, after both version checks.
+                        # Hash the actual source, even for same-size rewrites. A frozen
+                        # gzip file and a raw stream have distinct validator domains.
+                        if "X-Titan-Prefix" not in self.headers:
+                            kind = "packed" if encoded else "raw"
+                            etag = f'W/"{layout}-{stride}-{kind}-{hashlib.sha256(data).hexdigest()}"'
+                            unchanged = self.headers.get("If-None-Match") == etag
+                        if not encoded and not unchanged:
+                            start = profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""))
+                            data = profiles.planes(profiles.frame_delta(data[start:],stride))
+                    elif key in ("frames.json","perf.csv") and self.headers.get("X-Titan-Layout") == profiles.TEXT_LAYOUT:
+                        layout = profiles.TEXT_LAYOUT
+                        start = profiles.matched_prefix(data,self.headers.get("X-Titan-Prefix",""),alignment=1)
+                        data = data[start:]
                     mime = {"frames.json":"application/json", "frames.f32":"application/octet-stream",
                             "perf.csv":"text/csv"}[key]
                 else:
                     return self.send_error(404)
             except (OSError, ValueError, KeyError, TypeError, IndexError, ArithmeticError):
                 return self.send_error(409, "Run changed or data unavailable. Refresh to retry.")
-            self.send_response(200)
+            if compress and not unchanged and not encoded and len(data) >= 1024:
+                with self.server.compressor:
+                    data = gzip.compress(data,compresslevel=6,mtime=0)
+                encoded = True
+            self.send_response(304 if unchanged else 200)
+            self.send_header("Connection","close")
+            self.send_header("Vary","Accept-Encoding, X-Titan-Layout, X-Titan-Prefix")
+            self.send_header("Cache-Control","private, no-cache, must-revalidate" if etag else "no-store")
+            if etag:
+                self.send_header("ETag",etag)
+            if unchanged:
+                self.end_headers()
+                return
+            if encoded:
+                self.send_header("Content-Encoding","gzip")
+            if layout:
+                self.send_header("X-Titan-Layout",layout)
+                if stride:
+                    self.send_header("X-Titan-Stride",str(stride))
+                self.send_header("X-Titan-Offset",str(start))
             self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(data)))
-            self.send_header("Cache-Control","no-store")
             self.send_header("Referrer-Policy","no-referrer")
             self.send_header("X-Robots-Tag","noindex, nofollow")
             self.send_header("X-Content-Type-Options","nosniff")
             self.send_header("Content-Security-Policy","default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
             self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.wfile.write(data)
+            except ConnectionError:
+                pass  # Browser cancelled an in-flight download.
 
-    return HTTPServer(("127.0.0.1",port),Handler)
+    return Viewer(("127.0.0.1",port),Handler)
 
 
 def funnel_host():
@@ -597,11 +1200,10 @@ def funnel_host():
     return host + ":10000"
 
 
-def serve(paths, port, info, *, funnel=False, replays=(), heat_replays=(), tracer_replays=(), ir_replays=()):
+def serve(paths, port, info, *, funnel=False, **attachments):
     host = funnel_host() if funnel else None
     prefix = "/titan-" + secrets.token_hex(16) if funnel else ""
-    with server(paths, port, info, proxy_host=host, prefix=prefix, replays=replays,
-                heat_replays=heat_replays, tracer_replays=tracer_replays, ir_replays=ir_replays) as http:
+    with server(paths, port, info, proxy_host=host, prefix=prefix, **attachments) as http:
         print(f"http://127.0.0.1:{http.server_port}/", flush=True)
         if not funnel:
             try:

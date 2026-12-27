@@ -572,6 +572,9 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf"><div class="hd"><h3>Accepted Δt (s)</h3><div class="val" id="pv2"></div></div><canvas id="pf2"></canvas></div>
       <div class="card perf"><div class="hd"><h3>Newton iterations in accepted attempt</h3><div class="val" id="pv3"></div></div><canvas id="pf3"></canvas></div>
       <div class="card perf" hidden><div class="hd"><h3>Gas solves in accepted H₂ stages</h3><div class="val" id="pv11"></div></div><canvas id="pf11"></canvas></div>
+      <div class="card perf" hidden><div class="hd"><h3>Allocated per step (MB)</h3><div class="val" id="pv17"></div></div><canvas id="pf17"></canvas></div>
+      <div class="card perf" hidden><div class="hd"><h3>Garbage collection per step (s)</h3><div class="val" id="pv18"></div></div><canvas id="pf18"></canvas></div>
+      <div class="card perf" hidden><div class="hd"><h3>Process peak resident memory (GB)</h3><div class="val" id="pv19"></div></div><canvas id="pf19"></canvas></div>
       <div class="card perf" hidden><div class="hd"><h3>Gas solves without H₂ refresh · lower bound</h3><div class="val" id="pv16"></div></div><canvas id="pf16"></canvas></div>
       <div class="card perf" hidden><div class="hd"><h3>Newton iterations per gas solve</h3><div class="val" id="pv12"></div></div><canvas id="pf12"></canvas></div>
       <div class="card perf" hidden><div class="hd"><h3>GMRES iterations per Newton iteration</h3><div class="val" id="pv15"></div></div><canvas id="pf15"></canvas></div>
@@ -584,6 +587,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="card perf" hidden><div class="hd"><h3>GMRES outside accepted H₂ stages</h3><div class="val" id="pv14"></div></div><canvas id="pf14"></canvas></div>
     </div>
     <p class="note" id="attemptNote" hidden>On the Δt plot, <span style="color:var(--c5)">diamonds</span> mark the first rejected proposal. The line shows the accepted duration. Select a step to see how many retries came from time curvature and how many came from the radiation midpoint test. This breakdown requires a saved profile and a complete sequence of midpoint checks with no stage failures.</p>
+    <p class="note" id="memoryNote" hidden>Allocations count bytes requested during the solver step, including retries. Garbage collection time is included in wall time. Peak resident memory is the process high-water mark since launch and can reset on restart. MB and GB use decimal units. Missing measurements leave gaps.</p>
     <p class="note" id="retryNote">Stage failures count timestep retries triggered by Newton, the equation of state, or other stage checks such as H₂ convergence and infrared positivity. The counter alone cannot identify which check failed. Accuracy retries include the time error estimate and the radiation midpoint test.</p>
     <p class="note" id="curvatureNote" hidden>The curvature panel identifies the field with the largest accepted estimate. Curvature CSV includes earlier rejected estimates for the same saved steps. Shells and faces count from one, including the inner face. For velocities u and w, scale is a speed in cm/s. Other fields use a log offset. The three samples are the start, TR stage and proposed endpoint. The starting shock is the candidate shock at the outer edge of the indicated shell before the step. Shell offset 0 is immediately inside it and +1 is immediately outside it. Offsets require a unique match to a stored radius and consecutive frames on the same recorded grid. Face variables have no shell offset.</p>
     <p class="note" id="solveNote" hidden>TR and end show accepted stages. Backward Euler has only an endpoint. A failed energy check can repeat a gas solve with the H₂ field held fixed. The lower bound adds guaranteed initial field requests to gas solves and subtracts all transfers and cache hits. A predicted endpoint can skip its initial request. Discarded attempts can lower the bound to zero. Both iteration averages use accepted stages only. “Other” includes extra work such as an endpoint retry. GMRES outside accepted stages also includes rejected attempts. Missing counts leave gaps.</p>
@@ -3086,7 +3090,7 @@ async function loadRun(e, retry=true) {
     if (!isSparse) {
       for (const k of Object.keys(desc)) { if (fin.has(k)) continue; outer: for (const fr of frames) { const a = fr.f[k]; if (!a) continue; for (let j = 0; j < a.length; j++) if (finite(a[j])) { fin.add(k); break outer } } }
     }
-    const perf = perfText === null ? [] : parsePerf(perfText,frames,meta.step_errors);
+    const perf = perfText === null ? [] : parsePerf(perfText,frames,meta.step_errors,meta.step_memory);
     recentOffsets(frames,perf);
     let source = e;
     if (meta.parcel_replay) {
@@ -3168,7 +3172,8 @@ function shockOffset(o,peak) {
   if (o.start_shock_shell && !["u","w"].includes(peak.family))
     return peak.k-o.start_shock_shell;
 }
-function parsePerf(txt, frames = [], checks = {}) {
+const memoryKeys = ["step_allocated_bytes","step_gc_s","process_peak_rss_bytes"];
+function parsePerf(txt, frames = [], checks = {}, memory = {}) {
   const lines = txt.split("\n"), hd = lines.shift().trim().split(",");
   lines.pop(); // Ignore a trailing row still being appended.
   const rows = lines.map(l => l.trim().split(",")).filter(v => v.length === hd.length).map(v =>
@@ -3186,6 +3191,13 @@ function parsePerf(txt, frames = [], checks = {}) {
     // An endpoint Jacobian retry can add Newton work to the numerator
     // without contributing a second accepted endpoint to the stage ledger.
     const tr = o.mode==="trbdf2", be = o.mode==="be" || o.mode==="be_fallback";
+    // perf.csv rounds wall time to four significant digits. Identify the
+    // accepted step by its complete physical clock and exact duration.
+    const sample = memory[o.step];
+    if (sample && sameClock(sample,o) && sample.dt_s===o.dt_s &&
+        memoryKeys.every(k=>finite(sample[k]) && sample[k]>=0)) {
+      for (const k of memoryKeys) o[k]=sample[k];
+    }
     const terms = checks[o.step], peak = terms?.at(-1);
     if (tr && matched && peak?.accepted===1 && peak.dt_s===o.dt_s && peak.value===o.err_est) {
       o.checks = terms;
@@ -4361,7 +4373,7 @@ function stepScales(o) {
   const t = freeFallSeconds(o.rho_c);
   return {...o, t_ff_s:t, dt_over_t_ff:positiveRatio(o.dt_s,t), dt_over_wall:positiveRatio(o.dt_s,o.wall_s)};
 }
-const perfCharts = Array.from({length:16},(_,i)=>$("pf"+(i+1)));
+const perfCharts = Array.from({length:19},(_,i)=>$("pf"+(i+1)));
 const MODECOL = ["--run-a", "--run-b", "--c3", "--c4", "--c5", "--c6", "--c7"];
 // Search the measured steps directly, including gaps and nonzero starts.
 function nearestStep(rows, step) {
@@ -4562,7 +4574,8 @@ function perfCursor(o) {
     stageReadout(o.h2_gas_solves,o.h2_midpoint_solves,o.h2_endpoint_solves),
     fmt(o.newton_per_h2_solve),finite(o.gmres_h2) ? String(o.gmres_h2) : "–",
     finite(o.gmres_outside_h2) ? String(o.gmres_outside_h2) : "–",fmt(o.gmres_per_h2_newton),
-    finite(o.h2_unrefreshed_min) ? "≥ "+o.h2_unrefreshed_min : "–"] : [];
+    finite(o.h2_unrefreshed_min) ? "≥ "+o.h2_unrefreshed_min : "–",
+    fmt(o.step_allocated_bytes/1e6),fmt(o.step_gc_s),fmt(o.process_peak_rss_bytes/1e9)] : [];
   perfCharts.forEach((cv,i)=>{
     const v = $("pv"+(i+1)), guide = cv._guide, A = cv._A;
     const text = o ? "step "+o.step+" · "+values[i] : "";
@@ -4646,6 +4659,13 @@ function drawPerf() {
     if (available) panel(cv,"pv"+id,P.map(o=>o[key]),false,{c:"--c3",zero:true,dots:true});
     else cv._A = null;
   }
+  const measured = P.some(o=>finite(o.step_allocated_bytes));
+  $("memoryNote").hidden = !measured;
+  memoryKeys.forEach((key,j)=>{
+    const cv = perfCharts[16+j], unit = [1e6,1,1e9][j];
+    cv.closest(".card").hidden = !measured;
+    if (measured) panel(cv,"pv"+(17+j),P.map(o=>o[key]/unit),false,{c:"--run-a",zero:true,dots:true});
+  });
   $("solveNote").hidden = perfCharts[10].closest(".card").hidden;
   panel(perfCharts[8], "pv9", P.map(o=>o.T_c), true, { c:"--run-a", dots:true });
   panel(perfCharts[9], "pv10", P.map(o=>o.rho_c), true, { c:"--run-b", dots:true });
@@ -4867,6 +4887,7 @@ $("stepsCSV").addEventListener("click",()=>{
   if (!R?.perf.length) return;
   const keys = ["step","t_s","dt_s","wall_s","mode","newton_iters","err_est","rej_newton","rej_err","rho_c","T_c","t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"];
   if ("time_lo_s" in R.perf[0]) keys.push("time_lo_s");
+  if (R.perf.some(o=>finite(o.step_allocated_bytes))) keys.push(...memoryKeys);
   if (R.perf.some(o=>finite(o.h2_gas_solves)))
     keys.push("h2_midpoint_solves","h2_endpoint_solves","h2_gas_solves","newton_per_h2_solve");
   if (R.perf.some(o=>finite(o.gmres_h2))) keys.push("gmres_h2","gmres_outside_h2");

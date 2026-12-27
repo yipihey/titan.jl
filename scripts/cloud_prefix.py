@@ -154,6 +154,76 @@ def history(path, expected):
     return "".join(lines).encode(), rows
 
 
+def curvature(row):
+    """Check a TR-BDF2 peak against the three recorded stage coordinates."""
+    family = row["family"]
+    weight,scale,rtol,value = (float(row[k]) for k in ("weight","scale","rtol","value"))
+    coords = [float(row[k]) for k in ("before","mid","after")]
+    linear = family in ("u","w")
+    if not (family in ("T","rho","u","w","x","y","E") and
+            all(map(math.isfinite,[weight,scale,rtol,value,*coords])) and
+            0<=weight<=1 and scale>=0 and (not linear or scale>0) and rtol>0 and value>=0):
+        raise ValueError("Invalid curvature term")
+    a,b,c = coords if linear else (math.log(x+scale) for x in coords)
+    gamma = 2-math.sqrt(2.)
+    left,right = 1/gamma,1/(1-gamma)
+    factor = weight*((1-gamma)/3)
+    denom = rtol*scale if linear else rtol
+    result = factor*abs((c-b)*right-(b-a)*left)/denom
+    # Allow two ulps per log across math libraries, propagated through
+    # the divided differences, plus rounding in the final arithmetic.
+    uncertainty = 0 if linear else 2*factor/denom*(
+        left*math.ulp(a)+(left+right)*math.ulp(b)+right*math.ulp(c))
+    if not math.isfinite(result) or abs(result-value)>uncertainty+8*math.ulp(result):
+        raise ValueError("Curvature disagrees with stage values")
+
+
+def check_estimates(rows,solver):
+    """Validate completed time checks. Stage failures can omit a check."""
+    previous = math.inf
+    for i,row in enumerate(rows,1):
+        curvature(row)
+        dt,limit = float(row["dt_s"]),float(row["limit"])
+        passed = float(row["value"])<=limit
+        face = row["family"] in ("u","w")
+        index = int(row["component"])
+        if not (int(row["check"])==i and 0<dt<previous and 0<limit<math.inf and
+                int(row["k"])>=1+face and index>=0 and
+                (index>0)==(row["family"] in ("E","x","y")) and
+                row["accepted"]==str(passed).lower() and
+                passed==(solver["mode"]=="trbdf2" and i==len(rows))):
+            raise ValueError("Invalid time error check")
+        previous = dt
+    if solver["mode"]=="trbdf2" and (not rows or previous!=float(solver["dt_s"]) or
+            float(rows[-1]["value"])!=float(solver["error_estimate"])):
+        raise ValueError("Time error does not match accepted step")
+    if len(rows)-(solver["mode"]=="trbdf2")>int(solver["rejected_error"]):
+        raise ValueError("Excess time rejections")
+
+
+def error_history(path,accepted):
+    with path.open(newline="") as stream:
+        lines = [stream.readline()]
+        keys = next(csv.reader(lines))
+        by_step = {step:[] for step in accepted}
+        previous,stop = min(accepted),max(accepted)
+        for line in stream:
+            if not line.endswith("\n"):
+                break
+            row = dict(zip(keys,next(csv.reader([line])),strict=True))
+            step = int(row["step"])
+            if step>stop:
+                break
+            if step<previous or step not in by_step:
+                raise ValueError("Unordered time error checks")
+            previous = step
+            by_step[step].append(row)
+            lines.append(line)
+    for k,rows in by_step.items():
+        check_estimates(rows,accepted[k])
+    return "".join(lines).encode()
+
+
 def attributes(path, *names):
     args = ["h5dump", "-y", "-m", "%.17g"]
     for name in names:
