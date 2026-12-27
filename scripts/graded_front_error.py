@@ -11,7 +11,7 @@ from refinement_cost import cost
 
 def split(row):
     """Signed contributions from a linear path and the actual TR departure."""
-    if row["family"] not in ("T","rho","x"):
+    if row["family"] not in ("T","rho","x","E"):
         raise ValueError("Expected a logarithmic control variable")
     g = 2-sqrt(2)
     a,b,c = (float(row[key])+float(row["scale"]) for key in ("before","mid","after"))
