@@ -1,0 +1,16 @@
+diff --git a/src/solver/ErrorControl.jl b/src/solver/ErrorControl.jl
+index 847f5a56..d4ff39aa 100644
+--- a/src/solver/ErrorControl.jl
++++ b/src/solver/ErrorControl.jl
+@@ -128,7 +128,10 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
+                 lg = log(st_g.E[g, k] + efloor)
+                 ln = log(st_n.E[g, k] + efloor)
+                 e_E = wc * w_rad * fac * abs((l1 - lg) * inv_1g - (lg - ln) * inv_g) / rtol
+-                peak = _peak(peak,:E,k,g,e_E,wc*w_rad,efloor,st_n.E[g,k],st_g.E[g,k],st_1.E[g,k])
++                # Offline MG6 sensitivity only. Fourfold relaxation tests
++                # a nominal doubling of dt for quadratic curvature.
++                scale = g == 2 ? 0.25 : 1.0
++                peak = _peak(peak,:E,k,g,e_E*scale,wc*w_rad*scale,efloor,st_n.E[g,k],st_g.E[g,k],st_1.E[g,k])
+             end
+         end
+         if ns > 0
