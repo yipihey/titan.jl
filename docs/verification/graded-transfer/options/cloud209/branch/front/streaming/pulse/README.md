@@ -63,11 +63,33 @@ small integrated difference a poor accuracy test on its own. The
 largest discrepancy at accepted times relative to the nominal peak
 across the four faces is 0.101% for twofold and 0.147% for fourfold.
 
-The optional tight replay quarters the global time error tolerance for
+The tight replay quarters the global time error tolerance for
 all families, starting from the same saved step 3629. For smooth
 second-order curvature estimates this targets half the step size.
-The replay checks exact final-step restart agreement. Compare its
-own accepted clocks and work before interpreting it as a finer reference.
+The replay checks exact final-step restart agreement. Its final step 3750 reproduced exactly with a fresh workspace.
+
+### Matched tighter comparison
+
+The [tighter path](tight/steps.csv) took 121 steps and 490 H₂ transfers
+over the same 932647.4269846553 s, or 2.592e-8 initial free-fall times.
+The change was a quarter of the nominal curvature tolerance in all
+families. The other three paths retain the original global tolerance.
+Their optical multipliers affect only group 2.
+
+| Optical multiplier | H₂ transfers | Largest optical discrepancy on union | At accepted nodes | Endpoint max ΔT (K) | Endpoint max ΔxH₂ |
+|---|---:|---:|---:|---:|---:|
+| [1](reference-vs-tight.csv) | 233 | 0.233% | 0.0411% | 0.0597 | 4.26e-6 |
+| [2](intermediate-vs-tight.csv) | 165 | 0.262% | 0.0865% | 0.1170 | 9.47e-6 |
+| [4](trial-vs-tight.csv) | 129 | 0.328% | 0.1619% | 0.1316 | 8.81e-6 |
+
+[Union discrepancies](tight-errors.csv) and [node discrepancies](cadence.csv)
+are normalized by each tight light curve's sampled peak. Endpoint
+differences use all 209 shells at the exact same clock. Temperature
+differences peak in shell 110 and molecular differences in 111. The
+fourfold path saved 44.6% of the nominal H₂ transfers at the expense
+of about four times the peak optical discrepancy at accepted nodes.
+This result is for one pulse. Spatial errors and the different
+endpoint responses of the coupled gas still need separate checks.
 
 ## Reproduction
 
@@ -89,12 +111,13 @@ pulse_replay() {
 pulse_replay "$QT" reference reference
 pulse_replay "$QUARTER" trial trial
 pulse_replay "$HALF" intermediate trial
-# Optional time refinement on the original solver. Include before comparison
-# to generate tight-errors.csv and append the refined curves and work.
 pulse_replay "$QT" tight tight
 PYTHONPATH=scripts python3 -B "$d/compare.py" "$B" "$OUT" "$OUT"
 PYTHONPATH=scripts python3 -B "$d/cadence.py" "$OUT/curves.csv" "$OUT/cadence.csv"
 PYTHONPATH=scripts python3 -B "$d/test_cadence.py"
+for src in reference/step-3687 intermediate/step-3670 trial/step-3661; do
+  python3 -B scripts/compare_cloud_states.py --refine-time "$OUT/$src.h5" "$OUT/tight/step-3750.h5" > "$OUT/${src%/*}-vs-tight.csv"
+done
 python3 -B scripts/compare_cloud_states.py "$OUT/reference/step-3687.h5" "$OUT/trial/step-3661.h5" > "$OUT/endpoint.csv"
 python3 -B scripts/compare_cloud_states.py "$OUT/reference/step-3687.h5" "$OUT/intermediate/step-3670.h5" > "$OUT/intermediate-endpoint.csv"
 ```
@@ -358,7 +381,7 @@ PYTHONPATH=scripts python3 -B "$d/remap.py" "$B" "$d/curves.csv" "$OUT"
 
 ## Is the outer segment actually passive?
 
-[Integrated group 2 energy](budget.csv) compares the three coupled
+[Integrated group 2 energy](budget.csv) compares the four coupled
 trajectories from the same initial state to the common target time.
 This uses the signed comoving fluxes at faces 162 and 169 and the
 change in radiation energy in shells 163–169. The calculation checks
@@ -370,8 +393,9 @@ two comoving fluxes.
 For the 58-step path, local quadratic integration gives
 6.12037e40 erg entering and 6.18390e40 erg leaving. Stored radiation
 decreases by 4.78256e38 erg. The remaining 1.57082e38 erg is 0.257%
-of the incoming energy. Across all three paths, the fraction ranges
-from 0.253% to 0.260% with quadratic fits and 0.267% to 0.273% with
+of the incoming energy. The tight path gives 0.262% with quadratic fits and
+0.264% with trapezoids. Across all four paths the fraction ranges
+from 0.253% to 0.262% with quadratic fits and 0.264% to 0.273% with
 trapezoids. Interior intervals use the average of the two adjacent
 three-point fits. The end intervals use their one available fit.
 
@@ -389,3 +413,65 @@ PYTHONPATH=scripts python3 -B "$d/budget.py" "$B" "$OUT" "$d/curves.csv" "$OUT/b
 
 Use the exact checkpoints listed in curves.csv. For a fresh replay
 with different file hashes, use its newly generated curves.csv.
+
+## Replaying the radiation source terms
+
+The [endpoint audit](exchange.jl) uses the original solver and its
+H₂ and CIA tables in a separate process. A zero increment with an
+identical old state removes temporal storage from the residual.
+The negative radiation energy residual then predicts the instantaneous
+change of shell radiation energy. No checkpoint is advanced here.
+
+[Each sampled row](exchange/exchange.csv) records emission and absorption
+as separately rounded powers. Use the compensated continuum term when
+taking their difference. Lines is the signed group source already in
+the moment equation. The explicitly transported H₂ lines are separate.
+Gain is outer minus inner comoving luminosity. Transport is inferred
+from the residual and combines velocity-dependent transport, work and
+the bath edge term. With these signs the rate is continuum plus lines
+minus gain minus transport. Powers are in solar luminosities and
+thermodynamic quantities use cgs units. Acoustic is shell mass times
+sound speed squared in erg.
+
+At the first maximum in the last complete interval, the gas in
+shell 111 loses 19.508 solar luminosities to the continuum and 5.707
+to grouped lines. At the second, the outer neighbour supplies 18.749
+from the continuum and absorbs 0.00176 through lines. In shell 111
+at that second maximum, each of the opposing continuum powers is
+about 2.04e7 solar luminosities while their compensated net is −0.431.
+Float32 emission and absorption totals would lose this difference.
+
+### Energy exchange in the seven outer shells
+
+[All nominal endpoints](exchange/interval.csv) span exactly the
+earlier budget window. The [integrals](exchange/integral.csv) are
+in erg, except the dimensionless last column. With local quadratic
+integration over shells 163–169 the net continuum input to radiation
+is 1.61101e38 erg. Grouped lines add 7.67e33 erg. The combined
+transport term removes 2.85e35 erg. The integrated instantaneous
+radiation rate differs from the measured storage change by +3.74e36
+erg, versus −4.02e36 erg for trapezoids. These are endpoint
+quadratures of a spatial operator, not a discrete conservation check
+using the time integrator's own stages.
+
+The net radiative loss of each gas shell to group 2 during this
+pulse is 4.47e-8 to 3.04e-7 of its initial gas pressure times volume.
+This compares with a local gas energy scale without assuming a fixed
+heat capacity or interpreting the ratio as a temperature change.
+The outer material emits appreciably more optical energy than it
+absorbs. Its own energy reservoir changes little through this channel
+over this interval. Longer exposures, chemical rates and ionizing
+feedback require independent checks.
+
+The Python verifier checks checkpoint hashes, field values, both
+face powers, shell volumes, the compensated exchange and coverage
+at all 36 maxima and all 59 nominal endpoints. The original output
+must reproduce the hashes in curves.csv including the capped endpoint.
+Use an empty destination for each evaluation.
+
+```sh
+julia --project="$QT" --startup-file=no --compiled-modules=existing \
+  "$d/exchange.jl" "$LIT" "$B" "$OUT/exchange" "$OUT/reference"
+PYTHONPATH=scripts python3 -B "$d/exchange.py" "$B" "$OUT/reference" \
+  "$OUT/exchange" "$OUT/exchange/integral.csv"
+```
