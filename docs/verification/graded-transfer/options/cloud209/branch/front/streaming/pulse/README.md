@@ -163,3 +163,45 @@ checkpoints without changing the live calculation.
 ```sh
 PYTHONPATH=scripts python3 -B "$d/phase.py" "$B" "$OUT"
 ```
+
+## Where the luminosity increases
+
+[Face powers and storage](origin.csv) use the 13 local maxima in
+the **shell-averaged** optical luminosity at shell 125. At each of
+these same times the calculation samples the four shells from k−1
+to k+2, where k is the shell being crossed. No propagation delay has
+been subtracted. The inner and outer columns are signed outward
+group 2 powers. Gain is outer minus inner. For the six intervals
+with two peaks, the largest positive gain among these four shells
+is always in k at the first peak and in k+1 at the second.
+
+| Step | Shell | Temperature (K) | Inner | Outer | Gain | Storage rate | Shell optical depth |
+|---|---:|---:|---:|---:|---:|---:|---:|
+|3736|111|4556|0.069|25.220|25.152|0.00884|54.67|
+|3736|112|2734|25.220|25.494|0.274|0.00007|0.103|
+|3774|111|6790|0.028|2.525|2.497|0.03340|5085|
+|3774|112|2792|2.525|21.272|18.747|0.00034|0.855|
+
+All powers are in solar luminosities. Each face power uses checkpoint
+radius and flux. The storage rate estimates the derivative of shell
+volume times group energy density by fitting a quadratic through
+three adjacent checkpoints on the unequal time grid. Left and right
+are the two one-sided secants. For k and k+1, both stay below 0.034
+solar luminosities in magnitude at every sampled peak. Required is
+gain plus storage. It includes the effects of velocity-dependent
+transport and radiation work, so it cannot by itself measure emission.
+T, rho and E are in K, g/cm³ and erg/cm³. xH2 counts the fraction
+of hydrogen nuclei bound in H₂.
+
+Depth uses total extinction in cm²/g from the Float32 log opacity
+profile times checkpoint density and shell width. Pair depth averages
+this and the next shell's depth. Outer tie estimates the weight of the
+thin flux constraint on the outer face from that pair and the configured
+smooth ramp. On the outer face of k+1 this weight is 0.998–1 at the
+six early peaks and 0.577–0.693 at the six later peaks. This association
+makes the transition between flux closures worth testing along with
+spatial refinement. It does not establish a numerical origin.
+
+```sh
+PYTHONPATH=scripts python3 -B "$d/origin.py" "$B" "$OUT/origin.csv"
+```
