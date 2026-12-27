@@ -32,8 +32,8 @@ function gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
     end
     if angular !== nothing
         result = _gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
-                               angular, precond_scale, row_precond_scale, kwargs...)
-        result.ok && return result
+                               angular, reuse_limit, precond_scale, row_precond_scale, kwargs...)
+        (result.ok || result.iters >= reuse_limit) && return result
         # Recompute any unreliable direction through the ordinary band.
         extra = result.iters
     end

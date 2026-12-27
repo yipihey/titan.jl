@@ -1393,6 +1393,69 @@ function residual!(R::AbstractVector{T}, δ::AbstractVector{T},
                            u_grid_prescribed, freeze_nonlocal, lresp_mode, lcache_in, nuc_pre_in, tdc_F_out, diag_out)
 end
 
+@noinline function _resid_vef_frozen_one!(f_new::Matrix{Float64}, h_new::Matrix{Float64}, g_new::Vector{Float64},
+                                          r_f::Vector{Float64}, chi_vf_m::Matrix{Float64}, sf_gf_m::Matrix{Float64},
+                                          E_cmb::Vector{Float64}, E_in_rad::Vector{Float64},
+                                          in_refl::Bool, out_refl::Bool, sph::Bool, nz::Int, nb::Int, g::Int)
+    f_colf = Vector{Float64}(undef, nz)
+    h_colf = Vector{Float64}(undef, nb)
+    I_out_f = E_cmb[g] * C_LIGHT / (4.0 * π)
+    I_in_f  = E_in_rad[g] * C_LIGHT / (4.0 * π)
+    res_vef = bezier_eddfac!(f_colf, h_colf, r_f, view(chi_vf_m, :, g), view(sf_gf_m, :, g);
+                             I_in = I_in_f, I_out = I_out_f,
+                             inner_reflect = in_refl, outer_reflect = out_refl, spherical = sph)
+    g_new[g] = res_vef.g_out
+    @inbounds for k in 1:nz; f_new[g, k] = f_colf[k]; end
+    @inbounds for j in 1:nb; h_new[g, j] = h_colf[j]; end
+    return nothing
+end
+
+@noinline function _resid_vef_frozen_pfor!(f_new::Matrix{Float64}, h_new::Matrix{Float64}, g_new::Vector{Float64},
+                                           r_f::Vector{Float64}, chi_vf_m::Matrix{Float64}, sf_gf_m::Matrix{Float64},
+                                           E_cmb::Vector{Float64}, E_in_rad::Vector{Float64},
+                                           in_refl::Bool, out_refl::Bool, sph::Bool, nz::Int, nb::Int, ng::Int)
+    titan_pfor(ng) do g
+        _resid_vef_frozen_one!(f_new, h_new, g_new, r_f, chi_vf_m, sf_gf_m, E_cmb, E_in_rad, in_refl, out_refl, sph, nz, nb, g)
+    end
+    return nothing
+end
+
+@noinline function _resid_vef_active_one!(rws::_ResidWS{T}, E_cmb::Vector{Float64}, E_in_rad::Vector{Float64},
+                                          g_ir::Int, in_refl::Bool, out_refl::Bool, sph::Bool,
+                                          nz::Int, nb::Int, g::Int) where {T<:Real}
+    dθ = rws.dθ; Tθ = rws.Tθ; Eθ = rws.Eθ; rθ = rws.rθ
+    chi_m = rws.chi_m; kap_P = rws.kap_P; emiss = rws.emiss; sig_s_m = rws.sig_s_m
+    f_edd = rws.f_edd; h_edd = rws.h_edd; g_out = rws.g_out
+    chi_vol = Vector{T}(undef, nz)
+    sf_g    = Vector{T}(undef, nz)
+    f_col   = Vector{T}(undef, nz)
+    h_col   = Vector{T}(undef, nb)
+    I_out_f = E_cmb[g] * C_LIGHT / (4.0 * π)
+    I_in_f  = E_in_rad[g] * C_LIGHT / (4.0 * π)
+    @inbounds for k in 1:nz
+        mol = g == g_ir ? rws.mol_ir[k] : nothing
+        chi_vol[k], sf_g[k] = _angular_coefficients(
+            dθ[k], Tθ[k], Eθ[g, k], chi_m[g, k], kap_P[g, k],
+            emiss[g, k], sig_s_m[g, k], mol)
+    end
+    res_vef = bezier_eddfac!(f_col, h_col, rθ, chi_vol, sf_g;
+                             I_in = T(I_in_f), I_out = T(I_out_f),
+                             inner_reflect = in_refl, outer_reflect = out_refl, spherical = sph)
+    g_out[g] = res_vef.g_out
+    @inbounds for k in 1:nz; f_edd[g, k] = f_col[k]; end
+    @inbounds for j in 1:nb; h_edd[g, j] = h_col[j]; end
+    return nothing
+end
+
+@noinline function _resid_vef_active_pfor!(rws::_ResidWS{T}, E_cmb::Vector{Float64}, E_in_rad::Vector{Float64},
+                                           g_ir::Int, in_refl::Bool, out_refl::Bool, sph::Bool,
+                                           nz::Int, nb::Int, ng::Int) where {T<:Real}
+    titan_pfor(ng) do g
+        _resid_vef_active_one!(rws, E_cmb, E_in_rad, g_ir, in_refl, out_refl, sph, nz, nb, g)
+    end
+    return nothing
+end
+
 @noinline function _residual_core!(R::AbstractVector{T}, δ::AbstractVector{T},
                                    st::SimState, old::OldStageData, sc::NewtonScales,
                                    cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
@@ -1708,20 +1771,8 @@ end
                 f_new = Matrix{Float64}(undef, ng, nz)
                 h_new = Matrix{Float64}(undef, ng, nb)
                 g_new = Vector{Float64}(undef, ng)
-                titan_pfor(ng) do g
-                    f_colf = Vector{Float64}(undef, nz)
-                    h_colf = Vector{Float64}(undef, nb)
-                    I_out_f = E_cmb[g] * C_LIGHT / (4.0 * π)
-                    I_in_f  = E_in_rad[g] * C_LIGHT / (4.0 * π)
-                    res_vef = bezier_eddfac!(f_colf, h_colf, r_f, view(chi_vf_m, :, g), view(sf_gf_m, :, g);
-                                             I_in = I_in_f, I_out = I_out_f,
-                                             inner_reflect = (bc.rad_inner == :reflect),
-                                             outer_reflect = (bc.rad_outer == :reflect),
-                                             spherical = sph)
-                    g_new[g] = res_vef.g_out
-                    @inbounds for k in 1:nz; f_new[g, k] = f_colf[k]; end
-                    @inbounds for j in 1:nb; h_new[g, j] = h_colf[j]; end
-                end
+                _resid_vef_frozen_pfor!(f_new, h_new, g_new, r_f, chi_vf_m, sf_gf_m, E_cmb, E_in_rad,
+                                        bc.rad_inner == :reflect, bc.rad_outer == :reflect, sph, nz, nb, ng)
                 if lcache !== nothing && all(isfinite, f_new) && all(isfinite, h_new) && all(isfinite, g_new)
                     lcache.vef_key = vkey
                     lcache.vef_val = (f_new, h_new, g_new)
@@ -1734,28 +1785,8 @@ end
                 for j in 1:nb; h_edd[g, j] = T(h_ef[g, j]); end
             end
         else
-            for g in 1:ng
-                chi_vol = Vector{T}(undef, nz)
-                sf_g    = Vector{T}(undef, nz)
-                f_col   = Vector{T}(undef, nz)
-                h_col   = Vector{T}(undef, nb)
-                I_out_f = E_cmb[g] * C_LIGHT / (4.0 * π)
-                I_in_f  = E_in_rad[g] * C_LIGHT / (4.0 * π)
-                @inbounds for k in 1:nz
-                    mol = g == g_ir ? rws.mol_ir[k] : nothing
-                    chi_vol[k], sf_g[k] = _angular_coefficients(
-                        dθ[k], Tθ[k], Eθ[g, k], chi_m[g, k], kap_P[g, k],
-                        emiss[g, k], sig_s_m[g, k], mol)
-                end
-                res_vef = bezier_eddfac!(f_col, h_col, rθ, chi_vol, sf_g;
-                                         I_in = T(I_in_f), I_out = T(I_out_f),
-                                         inner_reflect = (bc.rad_inner == :reflect),
-                                         outer_reflect = (bc.rad_outer == :reflect),
-                                         spherical = sph)
-                g_out[g] = res_vef.g_out
-                @inbounds for k in 1:nz; f_edd[g, k] = f_col[k]; end
-                @inbounds for j in 1:nb; h_edd[g, j] = h_col[j]; end
-            end
+            _resid_vef_active_pfor!(rws, E_cmb, E_in_rad, g_ir,
+                                    bc.rad_inner == :reflect, bc.rad_outer == :reflect, sph, nz, nb, ng)
         end
         if use_m1_uv
             g_cont = 1

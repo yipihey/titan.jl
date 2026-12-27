@@ -480,7 +480,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     prev_dmax <= 0.60 &&
                     (prev_dmax_qs <= tol || prev_dmax_qs <= 0.40 * prev_prev_dmax_qs || prev_dmax <= 0.40 * prev_prev_dmax) &&
                     (prev_merit_ratio <= 0.30 || prev_merit1 <= max(1.0e-4 * tol, 1.0e-12)) &&
-                    prev_gmres_iters <= 12
+                    prev_gmres_iters <= (cfg.solver.h2_precond_reuse ? 24 : 12)
 
         accepted        = false
         did_cauchy      = false
@@ -831,7 +831,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 # An optional derivative belongs to the incoming candidate.
                 # A lifted state, reused band or later iterate invalidates it.
                 response = it == 1 && !used_reuse && !did_wake_lift ? angular_response : nothing
-                reuse_limit = used_reuse && (cross_stage_band || it == 1) ? 14 : typemax(Int)
+                reuse_limit = used_reuse ? (cross_stage_band ? 14 : (it == 1 ? (cfg.solver.h2_precond_reuse ? 28 : 14) : typemax(Int))) : typemax(Int)
                 gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                     reuse_limit,
                                     row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
@@ -1080,7 +1080,10 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         end
                     end
                 end
-                if isfinite(merit1) && (merit1 <= ls_thr || (!used_reuse && (polish_ok || (merit0 > noise_flr && merit1 <= noise_flr) || dmax <= tol)))
+                reuse_root_ok = used_reuse && !cross_stage_band && cfg.solver.h2_precond_reuse &&
+                                dmax <= tol && merit1 <= max(merit0, polish_flr) &&
+                                _final_merit(st_try, L, trace_x_weight, nk.R_try, row_mer) <= max(0.25 * tol, 1.0e-12)
+                if isfinite(merit1) && (merit1 <= ls_thr || reuse_root_ok || (!used_reuse && (polish_ok || (merit0 > noise_flr && merit1 <= noise_flr) || dmax <= tol)))
                     if !used_reuse && !(merit1 <= ls_thr) && polish_ok
                         prev_polish_dmax = dmax
                     end
