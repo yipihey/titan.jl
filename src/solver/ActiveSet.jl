@@ -198,7 +198,8 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                                      row_mer::Union{Nothing,Vector{Float64}} = nothing,
                                      tol::Float64 = 0.0,
                                      trueres::Float64 = 0.0,
-                                     spherical::Bool = true)
+                                     spherical::Bool = true,
+                                     angular_group::Int = 0)
     underflow_guard > 0.0 || return false
     q_thr = 1.01 * underflow_guard
     c_thr = 10.0 * SIMPLEX_COMP_WALL
@@ -216,15 +217,16 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             eq = L.iE0 + 2 * g - 1; idx = off + eq
             fmask[idx] && continue
             d = nk.δ[idx]
-            rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
-            wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
+            has_ext_e = has_ext && (g != angular_group)
+            rm = has_ext_e ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
+            wr = has_ext_e ? w_row[idx] * abs(nk.R0[idx]) : Inf
             e_dd = max(nk.E[3][eq, eq, k], 0.25 * A_esc * C_LIGHT * st.E[g, k])
             can_wake_e = isfinite(d) && d > 0.0 && d <= 1.0e50 && nk.R0[idx] < 0.0 &&
-                         (!has_ext || w_row[idx] > 1.0e-150) &&
+                         (!has_ext_e || w_row[idx] > 1.0e-150) &&
                          !(e_dd > 0.0 && d > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
             if (st.E[g, k] <= q_thr && d < 0.0) ||
-               (has_ext && !can_wake_e && nk.R0[idx] > 0.0 && d < -2.0 && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-               (has_ext && !can_wake_e && w_row[idx] <= w_tr_cap && (abs(d) > 50.0 || w_row[idx] <= 1.0e-150) && wr <= res_cap * rm)
+               (has_ext_e && !can_wake_e && nk.R0[idx] > 0.0 && d < -2.0 && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
+               (has_ext_e && !can_wake_e && w_row[idx] <= w_tr_cap && (abs(d) > 50.0 || w_row[idx] <= 1.0e-150) && wr <= res_cap * rm)
                 fmask[idx] = true; added = true
             end
         end
@@ -306,7 +308,8 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                                          row_mer::Union{Nothing,Vector{Float64}} = nothing,
                                          tol::Float64 = 0.0,
                                          trueres::Float64 = 0.0,
-                                         spherical::Bool = true)
+                                         spherical::Bool = true,
+                                         angular_group::Int = 0)
     fmask = nk.floor_mask
     fill!(fmask, false)
     n_proj = 0
@@ -368,15 +371,16 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 gd = nk.gdir[idx]
                 d_bad = !isfinite(gd)
                 d_neg = (d_bad && nk.R0[idx] > 0.0 && nk.E[3][eq, eq, k] >= 0.0)
-                rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
-                wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
+                has_ext_e = has_ext && (g != angular_group)
+                rm = has_ext_e ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
+                wr = has_ext_e ? w_row[idx] * abs(nk.R0[idx]) : Inf
                 e_dd = max(nk.E[3][eq, eq, k], 0.25 * A_esc * C_LIGHT * st.E[g, k])
                 can_wake_e = isfinite(gd) && gd > 0.0 && gd <= 1.0e50 && nk.R0[idx] < 0.0 &&
-                             (!has_ext || w_row[idx] > 1.0e-150) &&
+                             (!has_ext_e || w_row[idx] > 1.0e-150) &&
                              !(e_dd > 0.0 && gd > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                 if (st.E[g, k] <= q_thr && (d_neg || gd <= 0.0)) ||
-                   (has_ext && !can_wake_e && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
-                   (has_ext && !can_wake_e && w_row[idx] <= w_tr_cap && (d_bad || abs(gd) > 50.0 || w_row[idx] <= 1.0e-150) && wr <= res_cap * rm)
+                   (has_ext_e && !can_wake_e && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
+                   (has_ext_e && !can_wake_e && w_row[idx] <= w_tr_cap && (d_bad || abs(gd) > 50.0 || w_row[idx] <= 1.0e-150) && wr <= res_cap * rm)
                     fmask[idx] = true; n_proj += 1; n_added += 1
                 end
             end

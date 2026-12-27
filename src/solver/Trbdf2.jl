@@ -384,7 +384,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 elseif has_cauchy
                                     (max_st_it <= 8 && under_res) ? 1.05 : 0.90
                                 elseif max_st_it >= 16
-                                    (nrej_newton == 0 && nrej_err == 0 && 0.0 < err < 1.0e-3) ? 1.15 : clamp(15.0 / max(max_st_it, 16), 0.85, 0.95)
+                                    lo_it = lines === nothing ? 0.85 : 0.60
+                                    (nrej_newton == 0 && nrej_err == 0 && 0.0 < err < 1.0e-3) ? 1.15 : clamp(15.0 / max(max_st_it, 16), lo_it, 0.95)
                                 elseif max_st_it >= 12
                                     under_res ? 1.05 : 1.0
                                 elseif max_st_it >= 9

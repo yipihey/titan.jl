@@ -21,10 +21,8 @@ function gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
     angular = nothing
     if cfg.solver.precond_lw
         angular_response === nothing || throw(ArgumentError("Supply only one angular preconditioner"))
-        t_ext = bc.T_rad_outer >= 0 ? bc.T_rad_outer : cfg.radiation.t_cmb
-        lw_active = L.ng >= 3 && (t_ext >= 1000.0 || maximum(view(st.E, 3, :)) >= 1.0e-25)
         if fresh
-            if lw_active
+            if L.ng >= 3
                 grid = get(kwargs,:u_grid_prescribed,nothing)
                 response = _lw_response(nk,st,old,sc,cfg,bc,L,dt,θ,grid)
                 nk.lw_factor = _angular_factor(nk,L,response)
@@ -32,7 +30,7 @@ function gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
                 nk.lw_factor = nothing
             end
         end
-        angular = lw_active ? nk.lw_factor : nothing
+        angular = L.ng >= 3 ? nk.lw_factor : nothing
     elseif fresh && angular_response !== nothing
         angular = _angular_factor(nk, L, angular_response)
     end
