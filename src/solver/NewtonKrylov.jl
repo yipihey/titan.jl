@@ -426,7 +426,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         end
         rad_therm_solve  = copy(nk.rad_therm_saved)
         have_band        = true
-        cross_stage_band = true
+        cross_stage_band = !isapprox(θ, nk.saved_theta; rtol = 1.0e-12)
         force_reassemble = false
         prev_alpha       = 1.0
         prev_dmax        = 0.0
@@ -831,7 +831,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 # An optional derivative belongs to the incoming candidate.
                 # A lifted state, reused band or later iterate invalidates it.
                 response = it == 1 && !used_reuse && !did_wake_lift ? angular_response : nothing
-                reuse_limit = used_reuse && cross_stage_band ? 14 : typemax(Int)
+                reuse_limit = used_reuse && (cross_stage_band || it == 1) ? 14 : typemax(Int)
                 gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                     reuse_limit,
                                     row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,

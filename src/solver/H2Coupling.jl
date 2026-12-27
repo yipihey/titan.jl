@@ -351,8 +351,9 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
     # Exhaustion rejects the stage through the standard timestep retry.
     for iteration in 1:cfg.solver.newton_max_iter
         coupled = _with_lines(old,field,st.nz)
+        allow_reuse = iteration == 1 ? allow_cross_stage_reuse : cfg.solver.h2_precond_reuse
         result = newton_solve!(st,coupled,nk,cfg,bc,L,dt,θ;u_grid_prescribed,
-            allow_cross_stage_reuse=allow_cross_stage_reuse && iteration == 1,kwargs...)
+            allow_cross_stage_reuse=allow_reuse,kwargs...)
         niters += result.niters
         ncauchy += result.ncauchy
         status = (;result...,niters,ncauchy)
