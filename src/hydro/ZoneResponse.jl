@@ -489,48 +489,60 @@ exact memo of the Float64 base pass (value, response Jacobian, CR triplet, respo
             f_dyn = _LRespLocalDynY(cfg, f_local.inc_D, lrad, f_local.ng_eff, ns, n_in, f_local.flip_mask, f_local.edges, f_local.pt)
             if !isempty(act) && entry !== nothing && lresp_lookup(entry, v_base, ex, cfg) !== nothing
                 if entry.Hdyn === nothing || size(entry.Hdyn, 3) != n_ext
-                    entry.Hdyn = zeros(Float64, m_resp, m_resp, n_ext)
-                    entry.Hdyn_mask = fill(false, n_ext)
+                    if lresp_mode == 2 && entry.nlift < 12
+                        _direct_lift!(dJ_full, f_dyn, ins_ext, act)
+                        entry.nlift += 1
+                    else
+                        entry.Hdyn = zeros(Float64, m_resp, m_resp, n_ext)
+                        entry.Hdyn_mask = fill(false, n_ext)
+                    end
                 end
-                Hdyn = entry.Hdyn::Array{Float64,3}
-                Hm_d = entry.Hdyn_mask
-                miss_cols = Int[]
-                @inbounds for l in 1:n_ext
-                    Hm_d[l] && continue
-                    pl = ForwardDiff.partials(ins_ext[l])
-                    for c in act
-                        if pl[c] != 0.0
-                            push!(miss_cols, l)
-                            break
+                if entry.Hdyn !== nothing && size(entry.Hdyn, 3) == n_ext
+                    Hdyn = entry.Hdyn::Array{Float64,3}
+                    Hm_d = entry.Hdyn_mask
+                    miss_cols = Int[]
+                    @inbounds for l in 1:n_ext
+                        Hm_d[l] && continue
+                        pl = ForwardDiff.partials(ins_ext[l])
+                        for c in act
+                            if pl[c] != 0.0
+                                push!(miss_cols, l)
+                                break
+                            end
                         end
                     end
-                end
-                if !isempty(miss_cols)
-                    v_ext = Float64[pval(ins_ext[l]) for l in 1:n_ext]
-                    nm_c  = length(miss_cols)
-                    Dir_m = zeros(Float64, n_ext, nm_c)
-                    @inbounds for (idx_m, l) in enumerate(miss_cols)
-                        Dir_m[l, idx_m] = 1.0
-                    end
-                    dJ_m  = lresp_dJ(f_dyn, v_ext, m_resp, Dir_m; ny = m_resp)
-                    @inbounds for (idx_m, l) in enumerate(miss_cols)
-                        for j in 1:m_resp, i in 1:m_resp
-                            Hdyn[i, j, l] = dJ_m[i, j, idx_m]
+                    if lresp_mode == 2 && length(miss_cols) >= 2 && entry.nlift < min(length(miss_cols), 12)
+                        _direct_lift!(dJ_full, f_dyn, ins_ext, act)
+                        entry.nlift += 1
+                    else
+                        if !isempty(miss_cols)
+                            v_ext = Float64[pval(ins_ext[l]) for l in 1:n_ext]
+                            nm_c  = length(miss_cols)
+                            Dir_m = zeros(Float64, n_ext, nm_c)
+                            @inbounds for (idx_m, l) in enumerate(miss_cols)
+                                Dir_m[l, idx_m] = 1.0
+                            end
+                            dJ_m  = lresp_dJ(f_dyn, v_ext, m_resp, Dir_m; ny = m_resp)
+                            @inbounds for (idx_m, l) in enumerate(miss_cols)
+                                for j in 1:m_resp, i in 1:m_resp
+                                    Hdyn[i, j, l] = dJ_m[i, j, idx_m]
+                                end
+                                Hm_d[l] = true
+                            end
                         end
-                        Hm_d[l] = true
-                    end
-                end
-                @inbounds for c in act
-                    for l in 1:n_ext
-                        dl = ForwardDiff.partials(ins_ext[l])[c]
-                        dl == 0.0 && continue
-                        for j in 1:m_resp, i in 1:m_resp
-                            dJ_full[i, j, c] += Hdyn[i, j, l] * dl
+                        @inbounds for c in act
+                            for l in 1:n_ext
+                                dl = ForwardDiff.partials(ins_ext[l])[c]
+                                dl == 0.0 && continue
+                                for j in 1:m_resp, i in 1:m_resp
+                                    dJ_full[i, j, c] += Hdyn[i, j, l] * dl
+                                end
+                            end
                         end
+                        all(isfinite,dJ_full) || _direct_lift!(dJ_full,f_dyn,ins_ext,act)
+                        entry.nlift += 1
                     end
                 end
-                all(isfinite,dJ_full) || _direct_lift!(dJ_full,f_dyn,ins_ext,act)
-                entry.nlift += 1
             elseif !isempty(act)
                 _direct_lift!(dJ_full,f_dyn,ins_ext,act)
             end

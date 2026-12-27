@@ -5,7 +5,7 @@ luminosity and continuum heating so only the effect of the lines is counted.
 """
 module H2Lines
 
-using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, M_H, TITAN_MAX_SLOTS, titan_slot
+using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, M_H, TITAN_MAX_SLOTS, titan_slot, titan_pfor
 using ..MeshMotion: zone_volume
 using ..H2Levels: H2Model, DEFAULT_H2_MODEL, H2Workspace, _collision_energy, H2Tables, downward!, _stationary!
 
@@ -160,6 +160,67 @@ function _ortho(p,model)
     o/(o+a)
 end
 
+@noinline function _ali_pop_chunk!(ws::H2ALIWorkspace, dp_max::Vector{Float64},
+                                   T::AbstractVector{Float64}, nH::AbstractVector{Float64},
+                                   nH2::AbstractVector{Float64}, nHe::AbstractVector{Float64},
+                                   nHp::AbstractVector{Float64},
+                                   tables::Union{Nothing,H2Tables}, model::H2Model,
+                                   C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}},
+                                   tid::Int, k1::Int, k2::Int)
+    if k1 > k2
+        dp_max[tid] = 0.0
+        return nothing
+    end
+    Q = tables === nothing ? nothing : zeros(ws.nlev, ws.nlev)
+    h2ws = tid == 1 ? ws.h2ws : H2Workspace(model)
+    p_new = zeros(ws.nlev)
+    mdp = 0.0
+    for k in k1:k2
+        C = if tables === nothing
+            isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
+        else
+            xo = _ortho(view(ws.pops,:,k),model)
+            downward!(Q,tables,T[k],nH[k],nH2[k],nHe[k],nHp[k],xo)
+        end
+        opr = tables !== nothing && nH[k] == nHp[k] == 0 ? 3.0 : nothing
+        _stationary!(p_new,h2ws,T[k],model,C,view(ws.J_eff,:,k),view(ws.β_eff,:,k),opr)
+        if tables !== nothing
+            mdp = max(mdp,abs(_ortho(p_new,model)-_ortho(view(ws.pops,:,k),model)))
+        end
+        for i in eachindex(p_new)
+            mdp = max(mdp,abs(p_new[i]-ws.pops[i,k]))
+            ws.pops[i,k] = p_new[i]
+        end
+    end
+    dp_max[tid] = mdp
+    return nothing
+end
+
+@noinline function _ali_energy_chunk!(ws::H2ALIWorkspace,
+                                      T::AbstractVector{Float64}, nH::AbstractVector{Float64},
+                                      nH2::AbstractVector{Float64}, nHe::AbstractVector{Float64},
+                                      nHp::AbstractVector{Float64},
+                                      tables::Union{Nothing,H2Tables}, model::H2Model,
+                                      C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}},
+                                      k1::Int, k2::Int)
+    k1 <= k2 || return nothing
+    Q = tables === nothing ? nothing : zeros(ws.nlev, ws.nlev)
+    levels = model.levels
+    trans = model.transitions
+    for k in k1:k2
+        p = view(ws.pops,:,k)
+        ws.Λ_net[k] = nH2[k]*_net_power(p,trans,view(ws.β_eff,:,k),view(ws.J_eff,:,k))
+        C = if tables === nothing
+            isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
+        else
+            xo = _ortho(p,model)
+            downward!(Q,tables,T[k],nH[k],nH2[k],nHe[k],nHp[k],xo)
+        end
+        ws.Λ_coll[k] = nH2[k]*_collision_energy(p,levels,C,K_BOLTZ*T[k],true)
+    end
+    return nothing
+end
+
 """
     solve_h2_ali!(ws, r, T, nH, nH2, nHe, nHp, ne, chi_c; u=nothing, ...)
 
@@ -266,44 +327,28 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
         end
     end
 
-    # One matrix reused across all shells, including the final energy sum.
-    Q = isnothing(tables) ? nothing : zeros(nlev,nlev)
-    function collisions(k)
-        if tables === nothing
-            return isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
-        end
-        xo = _ortho(view(ws.pops,:,k),model)
-        downward!(Q,tables,T[k],nH[k],nH2[k],nHe[k],nHp[k],xo)
-    end
-    p_new = zeros(nlev)
+    nw_k = min(nz, max(Threads.nthreads(), 1))
+    dp_max = zeros(nw_k)
     nit = 0
     max_dp = Inf
     for iter in 1:max_iter
         nit = iter
         _update_lines!(coeff,model,ws.pops,nH2)
         _formal!(ws,coeff,model,rays,grid,chi_c,volume,scratch,false)
-        max_dp = 0.0
-        for k in 1:nz
-            C = collisions(k)
-            opr = tables !== nothing && nH[k] == nHp[k] == 0 ? 3.0 : nothing
-            _stationary!(p_new,ws.h2ws,T[k],model,C,view(ws.J_eff,:,k),view(ws.β_eff,:,k),opr)
-            if tables !== nothing
-                max_dp = max(max_dp,abs(_ortho(p_new,model)-_ortho(view(ws.pops,:,k),model)))
-            end
-            for i in eachindex(p_new)
-                max_dp = max(max_dp,abs(p_new[i]-ws.pops[i,k]))
-                ws.pops[i,k] = p_new[i]
-            end
+        titan_pfor(nw_k) do tid
+            k1 = ((tid - 1) * nz) ÷ nw_k + 1
+            k2 = (tid * nz) ÷ nw_k
+            _ali_pop_chunk!(ws,dp_max,T,nH,nH2,nHe,nHp,tables,model,C_deexc_zones,tid,k1,k2)
         end
+        max_dp = maximum(dp_max)
         max_dp < tol && break
     end
     _update_lines!(coeff,model,ws.pops,nH2)
     _formal!(ws,coeff,model,rays,grid,chi_c,volume,scratch,true)
-    for k in 1:nz
-        p = view(ws.pops,:,k)
-        ws.Λ_net[k] = nH2[k]*_net_power(p,trans,view(ws.β_eff,:,k),view(ws.J_eff,:,k))
-        C = collisions(k)
-        ws.Λ_coll[k] = nH2[k]*_collision_energy(p,levels,C,K_BOLTZ*T[k],true)
+    titan_pfor(nw_k) do tid
+        k1 = ((tid - 1) * nz) ÷ nw_k + 1
+        k2 = (tid * nz) ÷ nw_k
+        _ali_energy_chunk!(ws,T,nH,nH2,nHe,nHp,tables,model,C_deexc_zones,k1,k2)
     end
     all(x -> all(isfinite,x),(ws.Λ_net,ws.Λ_cont,ws.luminosity,ws.Λ_coll)) ||
         error("Nonfinite H₂ energy accounting")

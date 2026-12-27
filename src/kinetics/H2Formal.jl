@@ -175,19 +175,20 @@ end
 # The ALI iterations and the final luminosity sweep have different inner
 # loops. Specialize on this choice once per ray leg.
 function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics::Bool,
-               spans=nothing)
+               spans=nothing,tr_range::AbstractUnitRange{Int}=1:length(model.transitions))
     # Construct literal tags at the call sites. Passing Val(diagnostics)
     # here boxes the ray and grid arguments for dynamic dispatch.
     if diagnostics
-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans)
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans,tr_range)
     else
-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans)
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans,tr_range)
     end
 end
 
 # One leg of a projected annulus. At a given transition the incident
 # continuum and the line-free solution are flat across its narrow band.
-function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},spans) where diagnostics
+function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},spans,
+               tr_range::AbstractUnitRange{Int}=1:length(model.transitions)) where diagnostics
     n = ws.nz
     inward = leg == -1
     previous = 1:0
@@ -199,7 +200,7 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
         active = spans === nothing ? eachindex(grid.v) :
                  spans[diagnostics && !inward ? ray.first : k]
         if spans !== nothing && inward && active != previous
-            for i in eachindex(Ic)
+            for i in tr_range
                 if isempty(previous)
                     fill!(view(I,active,i),Ic[i])
                 else
@@ -237,7 +238,8 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             end
         end
         maxpath = peak*ds
-        for (i,tr) in enumerate(model.transitions)
+        for i in tr_range
+            tr = model.transitions[i]
             α,η = coeff.α[i,k],coeff.η[i,k]
             if χc isa SpectralContinuum
                 c = χc.χ[i,k]*ds
@@ -250,19 +252,17 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             absorption = power = 0.0
             power,absorption = _wings!(I,D,i,first(active):lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             # Keep the mode literal in each branch so Julia specializes the
-            # inner loop. Only population sweeps can skip the excess terms.
-            args = (I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,
-                    base,power,absorption,Val(diagnostics))
+            # inner loop (avoiding >16-arg tuple splat allocation). Only population sweeps can skip the excess terms.
             J,L,beta,Je,power,absorption = if !diagnostics && _unit_profile(α,c,maxpath)
-                _bins!(args...,Val(:unit),unit_beta)
+                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:unit),unit_beta)
             elseif _continuum_profile(α,c,maxpath)
-                _bins!(args...,Val(:continuum),unit_beta)
+                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:continuum),unit_beta)
             elseif _opaque_profile(α,c,maxpath)
-                _bins!(args...,Val(:opaque),unit_beta)
+                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:opaque),unit_beta)
             elseif !diagnostics && max(abs(c),abs(α*maxpath+c)) < _THIN_DEPTH
-                _bins!(args...,Val(:thin),unit_beta)
+                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:thin),unit_beta)
             else
-                _bins!(args...,Val(:variable),unit_beta)
+                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:variable),unit_beta)
             end
             power,absorption = _wings!(I,D,i,hi+1:last(active),grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.β_eff[i,k] += fraction*beta
@@ -312,6 +312,24 @@ function _ray_bins(ray,grid,spans=nothing)
     lo:hi
 end
 
+@noinline function _formal_chunk_nodiag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic_all,i1::Int,i2::Int)
+    i1 <= i2 || return nothing
+    tr_range = i1:i2
+    profile = Vector{Float64}(undef,length(grid.v))
+    spans = Vector{UnitRange{Int}}(undef,ws.nz)
+    for ray in rays
+        active = _ray_bins(ray,grid,spans)
+        isempty(active) && continue
+        @inbounds for i in tr_range
+            Ic_all[i] = coeff.bg[i]
+        end
+        for leg in (-1,1)
+            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic_all,leg,Val(false),spans,tr_range)
+        end
+    end
+    return nothing
+end
+
 function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
     for x in (ws.β_eff,ws.J_eff)
         fill!(x,0.0)
@@ -323,16 +341,26 @@ function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
         fill!(ws.luminosity,0.0)
     end
     (;I,D,Ic,profile) = scratch
-    spans = Vector{UnitRange{Int}}(undef,ws.nz)
-    for ray in rays
-        active = _ray_bins(ray,grid,spans)
-        isempty(active) && continue
-        copyto!(Ic,coeff.bg)
-        if diagnostics
-            fill!(view(D,active,:),0.0)
+    nt = length(model.transitions)
+    if !diagnostics && Threads.nthreads() > 1 && nt > 1
+        nw = min(nt, Threads.nthreads())
+        titan_pfor(nw) do tid
+            i1 = ((tid - 1) * nt) ÷ nw + 1
+            i2 = (tid * nt) ÷ nw
+            _formal_chunk_nodiag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic,i1,i2)
         end
-        for leg in (-1,1)
-            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,spans)
+    else
+        spans = Vector{UnitRange{Int}}(undef,ws.nz)
+        for ray in rays
+            active = _ray_bins(ray,grid,spans)
+            isempty(active) && continue
+            copyto!(Ic,coeff.bg)
+            if diagnostics
+                fill!(view(D,active,:),0.0)
+            end
+            for leg in (-1,1)
+                _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,spans)
+            end
         end
     end
     (!diagnostics || all(isfinite,ws.Jbar)) && all(isfinite,ws.J_eff) && all(isfinite,ws.β_eff) ||
