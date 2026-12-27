@@ -21,19 +21,26 @@ function gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
     angular = nothing
     if cfg.solver.precond_lw
         angular_response === nothing || throw(ArgumentError("Supply only one angular preconditioner"))
+        t_ext = bc.T_rad_outer >= 0 ? bc.T_rad_outer : cfg.radiation.t_cmb
+        lw_active = L.ng >= 3 && (t_ext >= 1000.0 || maximum(view(st.E, 3, :)) >= 1.0e-25)
         if fresh
-            grid = get(kwargs,:u_grid_prescribed,nothing)
-            response = _lw_response(nk,st,old,sc,cfg,bc,L,dt,θ,grid)
-            nk.lw_factor = _angular_factor(nk,L,response)
+            if lw_active
+                grid = get(kwargs,:u_grid_prescribed,nothing)
+                response = _lw_response(nk,st,old,sc,cfg,bc,L,dt,θ,grid)
+                nk.lw_factor = _angular_factor(nk,L,response)
+            else
+                nk.lw_factor = nothing
+            end
         end
-        angular = nk.lw_factor
+        angular = lw_active ? nk.lw_factor : nothing
     elseif fresh && angular_response !== nothing
         angular = _angular_factor(nk, L, angular_response)
     end
     if angular !== nothing
+        lim_ang = fresh ? typemax(Int) : reuse_limit
         result = _gmres_solve!(δ, nk, st, old, sc, cfg, bc, L, dt, θ, ω;
-                               angular, reuse_limit, precond_scale, row_precond_scale, kwargs...)
-        (result.ok || result.iters >= reuse_limit) && return result
+                               angular, reuse_limit = lim_ang, precond_scale, row_precond_scale, kwargs...)
+        (result.ok || result.iters >= lim_ang) && return result
         # Recompute any unreliable direction through the ordinary band.
         extra = result.iters
     end
