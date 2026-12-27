@@ -791,7 +791,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             # GMRES uses `ω_gmres[i] = w_row[i] / row_jmax[i]` (keeping exact `w_row` Wien-tail/trace weights while
             # preventing `Fjmax / row_jmax ~ 10⁶` dilution on subsonic convective `L.iw` rows so `δ_w` converges cleanly!).
             if cfg.solver.use_krylov
-                rtol_gm = if trueres <= tol
+                rtol_gm = if cfg.solver.h2_precond_reuse && trueres > 1.0e-3
+                    max(cfg.solver.gmres_tol, min(1.0e-3, 0.05 * trueres))
+                elseif trueres <= tol
                     cfg.solver.gmres_tol
                 elseif trueres < 1.0e-2
                     min(cfg.solver.gmres_tol, clamp(0.05 * trueres, used_reuse ? 5.0e-6 : 5.0e-7, cfg.solver.gmres_tol))
@@ -831,7 +833,7 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 # An optional derivative belongs to the incoming candidate.
                 # A lifted state, reused band or later iterate invalidates it.
                 response = it == 1 && !used_reuse && !did_wake_lift ? angular_response : nothing
-                reuse_limit = used_reuse ? (cross_stage_band ? 14 : (it == 1 ? (cfg.solver.h2_precond_reuse ? 28 : 14) : typemax(Int))) : typemax(Int)
+                reuse_limit = used_reuse ? (cross_stage_band ? 14 : (it == 1 && !cfg.solver.h2_precond_reuse ? 14 : typemax(Int))) : typemax(Int)
                 gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                     reuse_limit,
                                     row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
