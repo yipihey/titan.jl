@@ -7,6 +7,10 @@ function follow(lit,root,fine,trial,out,interval="first")
         (136594440000000.,454,"step-360.h5",360)
     elseif interval=="molecular"
         (136594465053000.,570,"step-464.h5",464)
+    elseif interval=="formation"
+        (136594465280000.,630,"step-583.h5",583)
+    elseif interval=="shock"
+        (136594465340000.,706,"step-650.h5",650)
     else
         error("Unknown comparison interval")
     end
@@ -21,6 +25,10 @@ function follow(lit,root,fine,trial,out,interval="first")
         @assert refinement_clock(start)==(136593140000000.,0.)
     elseif interval=="molecular"
         @assert refinement_clock(start)==(136594440000000.,0.)
+    elseif interval=="formation"
+        @assert refinement_clock(start)==(136594465053000.,0.)
+    elseif interval=="shock"
+        @assert refinement_clock(start)==(136594465280000.,0.)
     end
     @assert Experiment.digest(joinpath(root,"boundary.toml"))==Experiment.digest(joinpath(fine,"boundary.toml"))
     ref = evolve_interval(tables,cfg,bc,control,target,out,"reference",nothing)

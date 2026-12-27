@@ -39,7 +39,36 @@ Relative sup divides by the reference profile peak and is blank for zero
 peaks. Near-zero turbulence can produce large ratios even at absolute
 differences of 1.1e-14 cm/s. Across all 31 crossings the IR energy and flux
 departures reach 0.155% and 0.170% of their respective reference peaks.
-This test ends during molecular dissociation, before protostar formation.
+This first comparison ends during molecular dissociation.
+
+## Density trigger and subsequent accretion shock
+
+The [event table](events.csv) compares the first positive samples in
+two subsequent intervals. Time differences are trial minus reference,
+divided by the common initial central free-fall time (3.59835e13 s).
+Bounds use the accepted states immediately before and at detection.
+Consecutive counts stop at each interval boundary.
+
+* The [formation flag](formation/surfaces.csv) first appears at steps
+  629 and 641. Both cross 0.01 g/cm³ with a contiguous slow inner region.
+  The six faces outside the selected surface reach Mach 0.398 and 0.399
+  in infall. Neither has a detected shock. At the same density threshold
+  the peak [temperature difference](formation/profiles.csv) is 1.01 K,
+  compared with 2968 K at the [same clock](formation/state.csv).
+* The [shock detector](shock/surfaces.csv) first returns a finite radius
+  at steps 698 and 711. The trial leads by 2.71e-10 initial free-fall
+  times (9735 s), bracketed between 2.50e-10 and 2.92e-10. This lead
+  matters locally. It is about 17% of the reference time between the
+  density flag and shock. Both select the same face at 0.711 solar radii
+  with maximum nearby inward Mach numbers of 3.83 and 3.84. The enclosed
+  mass at the adjacent stellar surface is 0.002611 and 0.002616 solar
+  masses. Both detections persist through the comparison interval.
+
+The radius agreement is limited by the common grid. A finite shock radius
+here means the solver's sonic and velocity-jump tests passed. Establishing
+hydrostatic balance and shock convergence requires separate force and
+resolution checks. Both new intervals reproduced their last step exactly
+after reloading the penultimate checkpoint.
 
 ## Conservation and restart
 
@@ -68,14 +97,21 @@ run_refinement audit "$Q" "$OUT/raw" 270 350 400 435 500
 run_refinement audit "$Q" "$OUT/balanced" 270 350 400 435 500 --balance
 for grid in raw balanced; do run_refinement advance "$OUT/$grid" 270 350 400; done
 previous=balanced
-for interval in first core molecular; do
+for interval in first core molecular formation shock; do
   run_refinement follow "$Q" "$OUT/$previous" "$OUT/$interval" "$interval"
   step=$(awk -F, '$1=="restart"{print $2}' "$OUT/$interval/steps.csv")
   python3 scripts/compare_cloud_states.py "$OUT/$interval/control.h5" \
     "$OUT/$interval/step-$step.h5" > "$OUT/$interval/state.csv"
   previous=$interval
 done
+for interval in formation shock; do
+  if [ "$interval" = formation ]; then start=571; else start=631; fi
+  julia --startup-file=no --project="$SRC" "$d/formation.jl" "$Q" "$OUT/$interval" "$LIT" "$start" > "$OUT/$interval/surfaces.csv"
+done
 export PYTHONPATH=scripts
+python3 "$d/events.py" "$OUT/events.csv" "$Q" "$OUT"/{formation,shock}/surfaces.csv
+python3 "$d/density.py" "$OUT/formation/density.csv" "$Q" "$OUT"/{balanced,first,core,molecular,formation}
+python3 "$d/profiles.py" "$OUT/formation/profiles.csv" "$OUT/formation/density.csv" "$Q" "$OUT"/{balanced,first,core,molecular,formation}
 python3 "$d/density.py" "$OUT/density.csv" "$Q" "$OUT"/{balanced,first,core,molecular}
 python3 "$d/profiles.py" "$OUT/profiles.csv" "$OUT/density.csv" "$Q" "$OUT"/{balanced,first,core,molecular}
 ```
