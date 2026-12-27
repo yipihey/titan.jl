@@ -279,7 +279,8 @@ end
         for j in m:-1:1
             xj = X[j, c, kb]
             xj == 0.0 && continue
-            xj *= inv_d[j]
+            id = inv_d[j]
+            xj = iszero(id) ? xj / A[j, j, kb] : xj * id
             X[j, c, kb] = xj
             @simd for i in 1:(j - 1)
                 X[i, c, kb] -= A[i, j, kb] * xj
@@ -569,7 +570,10 @@ function _elim_penta_blocks!(D::Array{Float64,3}, L1::Array{Float64,3}, L2::Arra
             return 0.0
         end
         @simd for j in 1:mc
-            inv_d[j] = inv(D[j, j, kb])
+            # A subnormal pivot can overflow on inversion even for a
+            # finite ratio. Zero marks direct division in _lus_mat!.
+            d = D[j, j, kb]
+            inv_d[j] = abs(d) < floatmin(Float64) ? 0.0 : inv(d)
         end
         kb < nb     && _lus_mat!(U1, D, inv_d, piv, kb, mc)
         kb < nb - 1 && _lus_mat!(U2, D, inv_d, piv, kb, mc)
