@@ -13,7 +13,6 @@ include("../../../src/Config.jl")
 include("../../../src/Composition.jl")
 include("../../../src/State.jl")
 include("../../../src/IO.jl")
-include("../../../src/solver/BlockSolver.jl")
 include("../../../src/hydro/MeshMotion.jl")
 include("../../../src/hydro/Gravity.jl")
 include("../../../src/radiation/BezierVEF.jl")
@@ -21,7 +20,7 @@ include("../../../src/radiation/TimeRays.jl")
 include("../../../src/radiation/MultigroupRad.jl")
 
 export Constants, Config, Composition, State, IO,
-       BlockSolver, MeshMotion, Gravity, BezierVEF, TimeRays, MultigroupRad
+       MeshMotion, Gravity, BezierVEF, TimeRays, MultigroupRad
 
 @setup_workload begin
     cfg0 = Config.TitanConfig()
@@ -29,15 +28,6 @@ export Constants, Config, Composition, State, IO,
     @compile_workload begin
         Config.validate_config(cfg0)
         st0 = State.SimState(3, cfg0)
-        ps = BlockSolver.PentaSolver(4, 4)
-        E5 = ntuple(_ -> zeros(Float64, 4, 4, 4), 5)
-        for k in 1:4, i in 1:4
-            E5[3][i, i, k] = 2.0
-        end
-        BlockSolver.factorize!(ps, E5)
-        rhs = ones(Float64, 16)
-        sol = zeros(Float64, 16)
-        BlockSolver.solve!(sol, ps, rhs)
 
         for S in (Float64, Constants._NKJvDual, Constants._NKBandDual)
             b = Vector{S}(undef, 6)

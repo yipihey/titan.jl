@@ -44,19 +44,28 @@ using ForwardDiff
         # A subnormal pivot can have an infinite reciprocal even though
         # partial pivoting bounds every multiplier by one.
         if abs(d) < floatmin(Float64)
-            for i in (j + 1):m
+            @simd for i in (j + 1):m
                 A[i, j] /= d
             end
         else
             inv_d = inv(d)
-            for i in (j + 1):m
+            @simd for i in (j + 1):m
                 A[i, j] *= inv_d
             end
         end
+        i_lo = 0
+        i_hi = 0
+        for i in (j + 1):m
+            if A[i, j] != 0.0
+                i_lo == 0 && (i_lo = i)
+                i_hi = i
+            end
+        end
+        i_lo == 0 && continue
         for c in (j + 1):m
             ajc = A[j, c]
             ajc == 0.0 && continue
-            @simd for i in (j + 1):m
+            @simd for i in i_lo:i_hi
                 A[i, c] -= A[i, j] * ajc
             end
         end
@@ -72,7 +81,7 @@ end
                 X[j, c], X[ip, c] = X[ip, c], X[j, c]
             end
         end
-        for j in 1:m
+        for j in 1:(m - 1)
             xj = X[j, c]
             xj == 0.0 && continue
             @simd for i in (j + 1):m
@@ -91,12 +100,127 @@ end
     return nothing
 end
 
+@inline function _ldiv_small_2cols!(A, piv, X, c1::Int, c2::Int, m::Int)
+    @inbounds begin
+        for j in 1:m
+            ip = Int(piv[j])
+            if ip != j
+                X[j, c1], X[ip, c1] = X[ip, c1], X[j, c1]
+                X[j, c2], X[ip, c2] = X[ip, c2], X[j, c2]
+            end
+        end
+        for j in 1:(m - 1)
+            x1 = X[j, c1]; x2 = X[j, c2]
+            if (x1 != 0.0) & (x2 != 0.0)
+                @simd for i in (j + 1):m
+                    aij = A[i, j]
+                    X[i, c1] -= aij * x1
+                    X[i, c2] -= aij * x2
+                end
+            elseif x1 != 0.0
+                @simd for i in (j + 1):m
+                    X[i, c1] -= A[i, j] * x1
+                end
+            elseif x2 != 0.0
+                @simd for i in (j + 1):m
+                    X[i, c2] -= A[i, j] * x2
+                end
+            end
+        end
+        for j in m:-1:1
+            ajj = A[j, j]
+            x1 = X[j, c1] / ajj; X[j, c1] = x1
+            x2 = X[j, c2] / ajj; X[j, c2] = x2
+            j == 1 && break
+            if (x1 != 0.0) & (x2 != 0.0)
+                @simd for i in 1:(j - 1)
+                    aij = A[i, j]
+                    X[i, c1] -= aij * x1
+                    X[i, c2] -= aij * x2
+                end
+            elseif x1 != 0.0
+                @simd for i in 1:(j - 1)
+                    X[i, c1] -= A[i, j] * x1
+                end
+            elseif x2 != 0.0
+                @simd for i in 1:(j - 1)
+                    X[i, c2] -= A[i, j] * x2
+                end
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function _ldiv_small_4cols!(A, piv, X, c1::Int, c2::Int, c3::Int, c4::Int, m::Int)
+    @inbounds begin
+        for j in 1:m
+            ip = Int(piv[j])
+            if ip != j
+                X[j, c1], X[ip, c1] = X[ip, c1], X[j, c1]
+                X[j, c2], X[ip, c2] = X[ip, c2], X[j, c2]
+                X[j, c3], X[ip, c3] = X[ip, c3], X[j, c3]
+                X[j, c4], X[ip, c4] = X[ip, c4], X[j, c4]
+            end
+        end
+        for j in 1:(m - 1)
+            x1 = X[j, c1]; x2 = X[j, c2]; x3 = X[j, c3]; x4 = X[j, c4]
+            if (x1 != 0.0) & (x2 != 0.0) & (x3 != 0.0) & (x4 != 0.0)
+                @simd for i in (j + 1):m
+                    aij = A[i, j]
+                    X[i, c1] -= aij * x1
+                    X[i, c2] -= aij * x2
+                    X[i, c3] -= aij * x3
+                    X[i, c4] -= aij * x4
+                end
+            elseif (x1 != 0.0) | (x2 != 0.0) | (x3 != 0.0) | (x4 != 0.0)
+                x1 != 0.0 && @simd for i in (j + 1):m; X[i, c1] -= A[i, j] * x1; end
+                x2 != 0.0 && @simd for i in (j + 1):m; X[i, c2] -= A[i, j] * x2; end
+                x3 != 0.0 && @simd for i in (j + 1):m; X[i, c3] -= A[i, j] * x3; end
+                x4 != 0.0 && @simd for i in (j + 1):m; X[i, c4] -= A[i, j] * x4; end
+            end
+        end
+        for j in m:-1:1
+            ajj = A[j, j]
+            x1 = X[j, c1] / ajj; X[j, c1] = x1
+            x2 = X[j, c2] / ajj; X[j, c2] = x2
+            x3 = X[j, c3] / ajj; X[j, c3] = x3
+            x4 = X[j, c4] / ajj; X[j, c4] = x4
+            j == 1 && break
+            if (x1 != 0.0) & (x2 != 0.0) & (x3 != 0.0) & (x4 != 0.0)
+                @simd for i in 1:(j - 1)
+                    aij = A[i, j]
+                    X[i, c1] -= aij * x1
+                    X[i, c2] -= aij * x2
+                    X[i, c3] -= aij * x3
+                    X[i, c4] -= aij * x4
+                end
+            elseif (x1 != 0.0) | (x2 != 0.0) | (x3 != 0.0) | (x4 != 0.0)
+                x1 != 0.0 && @simd for i in 1:(j - 1); X[i, c1] -= A[i, j] * x1; end
+                x2 != 0.0 && @simd for i in 1:(j - 1); X[i, c2] -= A[i, j] * x2; end
+                x3 != 0.0 && @simd for i in 1:(j - 1); X[i, c3] -= A[i, j] * x3; end
+                x4 != 0.0 && @simd for i in 1:(j - 1); X[i, c4] -= A[i, j] * x4; end
+            end
+        end
+    end
+    return nothing
+end
+
 @inline function _ldiv_small!(A::Matrix{Float64}, piv::Vector{LinearAlgebra.BlasInt}, X::AbstractMatrix{Float64})
     m, nrhs = size(X)
     Base.require_one_based_indexing(X)
     size(A) == (m,m) && length(piv) == m || throw(DimensionMismatch("incompatible small LU solve"))
-    @inbounds for c in 1:nrhs
-        _ldiv_small_column!(A,piv,X,c,m)
+    c = 1
+    @inbounds while c + 3 <= nrhs
+        _ldiv_small_4cols!(A, piv, X, c, c + 1, c + 2, c + 3, m)
+        c += 4
+    end
+    @inbounds if c + 1 <= nrhs
+        _ldiv_small_2cols!(A, piv, X, c, c + 1, m)
+        c += 2
+    end
+    @inbounds if c <= nrhs
+        _ldiv_small_column!(A, piv, X, c, m)
     end
     return X
 end
@@ -107,10 +231,21 @@ end
     size(A,2) == m && length(piv) == m && size(X,1) == m &&
         (64 - leading_zeros(mask)) <= size(X,2) || throw(DimensionMismatch("invalid masked small LU solve"))
     rem = mask
-    @inbounds while rem != UInt64(0)
-        c = trailing_zeros(rem) + 1
-        rem &= rem - UInt64(1)
-        _ldiv_small_column!(A,piv,X,c,m)
+    @inbounds while count_ones(rem) >= 4
+        c1 = trailing_zeros(rem) + 1; rem &= rem - UInt64(1)
+        c2 = trailing_zeros(rem) + 1; rem &= rem - UInt64(1)
+        c3 = trailing_zeros(rem) + 1; rem &= rem - UInt64(1)
+        c4 = trailing_zeros(rem) + 1; rem &= rem - UInt64(1)
+        _ldiv_small_4cols!(A, piv, X, c1, c2, c3, c4, m)
+    end
+    @inbounds if count_ones(rem) >= 2
+        c1 = trailing_zeros(rem) + 1; rem &= rem - UInt64(1)
+        c2 = trailing_zeros(rem) + 1; rem &= rem - UInt64(1)
+        _ldiv_small_2cols!(A, piv, X, c1, c2, m)
+    end
+    @inbounds if rem != UInt64(0)
+        c1 = trailing_zeros(rem) + 1
+        _ldiv_small_column!(A, piv, X, c1, m)
     end
     return X
 end

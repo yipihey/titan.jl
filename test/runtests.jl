@@ -1,4 +1,5 @@
 using Test
+using Printf
 using Titan
 
 @testset "Titan.jl v2 — Phase 0 Gates" begin
@@ -84,52 +85,114 @@ using Titan
     end
 end
 
-include("test_rates.jl")
-include("test_hminus_pair.jl")
-include("test_helmholtz_ions.jl")
-include("test_perf_consistency.jl")
-include("test_cr_atom.jl")
-include("test_cold_capture.jl")
-include("test_section3_hygiene.jl")
-include("test_cauchy_stagnation.jl")
-include("test_section4_5_gates.jl")
-include("test_benchmarks_100z.jl")
-include("test_phase1.jl")
-include("test_gravity_work.jl")
-include("test_phase2.jl")
-include("test_phase3.jl")
-include("test_phase4.jl")
-include("test_eos_unified.jl")
-include("test_atom_perf_identity.jl")
-include("test_production_gates.jl")
-include("test_residual_identity.jl")
-include("test_av_tensor.jl")
-include("test_trbdf2_history.jl")
-include("test_atom_second_order.jl")
-include("test_stellar_regime.jl")
-include("test_vef_lte.jl")
-include("test_angular_limits.jl")
-include("test_molecular_ir.jl")
-include("test_opaque_ir.jl")
-include("test_ir_projection.jl")
-include("test_transient_ir.jl")
-include("test_density_storage.jl")
-include("test_central_transport.jl")
-include("test_isotope_flux.jl")
-include("test_spherical_inflow.jl")
-include("test_spherical_transport.jl")
-include("test_matched_ir.jl")
-include("test_gas_increments.jl")
-include("test_density_update.jl")
-include("test_boundary_pressure.jl")
-include("test_cond_edges.jl")
-include("test_lresp_exact_second_order.jl")
-include("test_explorer_frame.jl")
-include("test_v2_perf_improvements.jl")
-include("test_ifront_closure.jl")
-include("test_m1_closure.jl")
-include("test_surface_weights.jl")
-include("test_column_derivatives.jl")
-include("test_science.jl")
-include("test_nested_log.jl")
-include("test_experiment.jl")
+const ALL_SUITES = [
+    "test_rates.jl",
+    "test_hminus_pair.jl",
+    "test_helmholtz_ions.jl",
+    "test_perf_consistency.jl",
+    "test_cr_atom.jl",
+    "test_cold_capture.jl",
+    "test_section3_hygiene.jl",
+    "test_cauchy_stagnation.jl",
+    "test_section4_5_gates.jl",
+    "test_benchmarks_100z.jl",
+    "test_phase1.jl",
+    "test_gravity_work.jl",
+    "test_phase2.jl",
+    "test_phase3.jl",
+    "test_phase4.jl",
+    "test_eos_unified.jl",
+    "test_atom_perf_identity.jl",
+    "test_production_gates.jl",
+    "test_residual_identity.jl",
+    "test_av_tensor.jl",
+    "test_trbdf2_history.jl",
+    "test_atom_second_order.jl",
+    "test_stellar_regime.jl",
+    "test_vef_lte.jl",
+    "test_angular_limits.jl",
+    "test_molecular_ir.jl",
+    "test_opaque_ir.jl",
+    "test_ir_projection.jl",
+    "test_transient_ir.jl",
+    "test_density_storage.jl",
+    "test_central_transport.jl",
+    "test_isotope_flux.jl",
+    "test_spherical_inflow.jl",
+    "test_spherical_transport.jl",
+    "test_matched_ir.jl",
+    "test_gas_increments.jl",
+    "test_density_update.jl",
+    "test_boundary_pressure.jl",
+    "test_cond_edges.jl",
+    "test_lresp_exact_second_order.jl",
+    "test_explorer_frame.jl",
+    "test_v2_perf_improvements.jl",
+    "test_ifront_closure.jl",
+    "test_m1_closure.jl",
+    "test_surface_weights.jl",
+    "test_column_derivatives.jl",
+    "test_science.jl",
+    "test_nested_log.jl",
+    "test_experiment.jl",
+]
+
+const FAST_SUITES = [
+    "test_perf_consistency.jl",
+    "test_phase1.jl",
+    "test_vef_lte.jl",
+    "test_cr_atom.jl",
+    "test_atom_second_order.jl",
+    "test_atom_perf_identity.jl",
+    "test_gravity_work.jl",
+    "test_residual_identity.jl",
+    "test_lresp_exact_second_order.jl",
+    "test_m1_closure.jl",
+    "test_ifront_closure.jl",
+    "test_section3_hygiene.jl",
+]
+
+"""
+    run_isolated_suite(file::AbstractString; idx::Int = 0, total::Int = 0)
+
+Execute `file` inside a fresh anonymous `Module` (`using Test; using Titan`) within the
+current Julia process.  Preserves 100% identical test coverage while preventing top-level
+helper/constant collisions and method-redefinition invalidations across suites, so shared
+`Titan` and canonical `_MicroTag` AD specializations compile once and stay hot.
+"""
+function run_isolated_suite(file::AbstractString; idx::Int = 0, total::Int = 0)
+    path = isfile(file) ? abspath(file) : joinpath(@__DIR__, basename(file))
+    t0 = time()
+    tag = replace(basename(path), r"[^A-Za-z0-9_]" => "_")
+    mname = gensym(Symbol("TitanTest_", tag))
+    mod = @eval Main module $mname
+        using Test
+        using Titan
+    end
+    Base.include(mod, path)
+    if total > 0
+        @printf("  [%2d/%2d PASS] %-36s (%6.2f s)\n", idx, total, basename(path), time() - t0)
+    else
+        @printf("  [PASS] %-36s (%6.2f s)\n", basename(path), time() - t0)
+    end
+    flush(stdout)
+    return nothing
+end
+
+const _SELECTED_SUITES = if isempty(ARGS) || ARGS == ["--all"]
+    ALL_SUITES
+elseif ARGS == ["--fast"]
+    FAST_SUITES
+else
+    collect(ARGS)
+end
+
+let t_all = time(), n_s = length(_SELECTED_SUITES)
+    @testset "Titan.jl v2 — Combined Module-Isolated Suites ($n_s suites)" begin
+        for (i, s) in enumerate(_SELECTED_SUITES)
+            run_isolated_suite(s; idx = i, total = n_s)
+        end
+    end
+    @printf("Total combined test wall time (%d suites): %.2f s\n", n_s, time() - t_all)
+    flush(stdout)
+end

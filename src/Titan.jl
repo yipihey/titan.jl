@@ -13,13 +13,13 @@ Base.Experimental.@optlevel 1
 using PrecompileTools
 
 import TitanBase: Constants, Config, Composition, State, IO,
-                  BlockSolver, MeshMotion, Gravity, BezierVEF, TimeRays, MultigroupRad
+                  MeshMotion, Gravity, BezierVEF, TimeRays, MultigroupRad
 import TitanMicrophysics: DualIFT, FermiDirac, FreeEnergyEOS, LteCache,
                           NucNet, Neutrinos, HighTOpacity, AtomicData, LyaPressure,
                           ModelAtom, H2Levels, H2Lines, PrimordialNet, CollisionInduced,
                           MultigroupOpacity, TDC, LinearResponse, Mixing
 import TitanHydro: Residuals
-import TitanSolver: NewtonKrylov, Trbdf2, EnergyLedger, Driver
+import TitanSolver: BlockSolver, NewtonKrylov, Trbdf2, EnergyLedger, Driver
 
 include("experiments/ABN02.jl")
 include("diagnostics/StellarDiagnostics.jl")

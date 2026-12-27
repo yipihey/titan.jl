@@ -311,7 +311,7 @@ end
     (Threads.nthreads() > 1 && (T <: ForwardDiff.Dual ? nz >= 64 : nz >= 128)) ?
     min(Threads.nthreads(), cld(nz, 32)) : 1
 
-function _resid_unpack_geom_range!(rws::_ResidWS{T}, δ::AbstractVector{T},
+@noinline function _resid_unpack_geom_range!(rws::_ResidWS{T}, δ::AbstractVector{T},
                                    st::SimState, old::OldStageData, sc::NewtonScales,
                                    cfg::TitanConfig, L::EqLayout,
                                    dt::Float64, θ::Float64,
@@ -635,7 +635,7 @@ function _resid_eos_zone_pfor!(rws::_ResidWS{T}, old::OldStageData, cfg::TitanCo
     return nothing
 end
 
-function _resid_pre_rad_range!(rws::_ResidWS{T}, old::OldStageData, cfg::TitanConfig,
+@noinline function _resid_pre_rad_range!(rws::_ResidWS{T}, old::OldStageData, cfg::TitanConfig,
                                av_act::Union{Nothing,Vector{Bool}}, av_frz::Union{Nothing,Vector{Bool}},
                                θ::Float64, cA_av::Float64, outer_has_row::Bool,
                                nz::Int, ng::Int, sph::Bool, lrad::Bool, lcond::Bool, is_lag::Bool,
@@ -753,7 +753,7 @@ function _resid_nuc_pfor!(rws::_ResidWS{T}, cfg::TitanConfig, lcache::Union{Noth
     return nothing
 end
 
-function _resid_uz_avchi_range!(rws::_ResidWS{T}, cfg::TitanConfig,
+@noinline function _resid_uz_avchi_range!(rws::_ResidWS{T}, cfg::TitanConfig,
                                 nz::Int, ng::Int, lrad::Bool, use_m1_uv::Bool,
                                 k1::Int, k2::Int, j1::Int, j2::Int) where {T<:Real}
     rθ = rws.rθ; uθ = rws.uθ; dmdt = rws.dmdt; dm_z = rws.dm_z; u_z = rws.u_z
@@ -849,7 +849,7 @@ function _resid_uz_avchi_pfor!(rws::_ResidWS{T}, cfg::TitanConfig,
     return nothing
 end
 
-function _resid_faces_range!(R::AbstractVector{T}, δ::AbstractVector{T}, rws::_ResidWS{T},
+@noinline function _resid_faces_range!(R::AbstractVector{T}, δ::AbstractVector{T}, rws::_ResidWS{T},
                              old::OldStageData, cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              u_grid_prescribed::Union{Nothing,Vector{Float64}},
                              E_cmb::Vector{Float64}, E_in_rad::Vector{Float64}, F_in_rad::Vector{Float64}, bath_dipole::Vector{Float64},
@@ -1137,7 +1137,7 @@ function _resid_faces_range!(R::AbstractVector{T}, δ::AbstractVector{T}, rws::_
     return nothing
 end
 
-function _resid_zones_range!(R::AbstractVector{T}, rws::_ResidWS{T},
+@noinline function _resid_zones_range!(R::AbstractVector{T}, rws::_ResidWS{T},
                              st::SimState, old::OldStageData, sc::NewtonScales,
                              cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              E_cmb::Vector{Float64}, bath_dipole::Vector{Float64},
@@ -1292,7 +1292,7 @@ function _resid_zones_range!(R::AbstractVector{T}, rws::_ResidWS{T},
     return nothing
 end
 
-function _resid_assemble_rows_pfor!(R::AbstractVector{T}, δ::AbstractVector{T}, rws::_ResidWS{T},
+@noinline function _resid_assemble_rows_pfor!(R::AbstractVector{T}, δ::AbstractVector{T}, rws::_ResidWS{T},
                                     st::SimState, old::OldStageData, sc::NewtonScales,
                                     cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                                     u_grid_prescribed::Union{Nothing,Vector{Float64}},
@@ -1883,6 +1883,35 @@ end
                                           nz, ng, ns, ny, neqn, sph, lrad, lchem, lnuc, has_nuc,
                                           ltdc, lcond, freeze_nonlocal, use_m1_uv, nw)
     end
+    return _resid_assemble_rows_serial!(R, δ, rws, st, old, sc, cfg, bc, L, u_grid_prescribed,
+                                        E_cmb, E_in_rad, F_in_rad, bath_dipole, line_loss, ir_power,
+                                        dt, θ, cA_av, nz, ng, ns, ny, neqn, sph, lrad, lchem, lnuc, has_nuc,
+                                        ltdc, lcond, freeze_nonlocal, use_m1_uv, diag_out)
+end
+
+@noinline function _resid_assemble_rows_serial!(R::AbstractVector{T}, δ::AbstractVector{T}, rws::_ResidWS{T},
+                                                st::SimState, old::OldStageData, sc::NewtonScales,
+                                                cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
+                                                u_grid_prescribed::Union{Nothing,Vector{Float64}},
+                                                E_cmb::Vector{Float64}, E_in_rad::Vector{Float64}, F_in_rad::Vector{Float64}, bath_dipole::Vector{Float64},
+                                                line_loss, ir_power, dt::Float64, θ::Float64, cA_av::Float64,
+                                                nz::Int, ng::Int, ns::Int, ny::Int, neqn::Int,
+                                                sph::Bool, lrad::Bool, lchem::Bool, lnuc::Bool, has_nuc::Bool,
+                                                ltdc::Bool, lcond::Bool, freeze_nonlocal::Bool, use_m1_uv::Bool,
+                                                diag_out::Union{Nothing,AbstractDict{Symbol,Any}}) where {T<:Real}
+    nb = nz + 1
+    rn = rws.rn; mn = rws.mn; un = rws.un; dn = rws.dn; en = rws.en
+    En = rws.En; Fn = rws.Fn; xn = rws.xn; Yn = rws.Yn
+    rθ = rws.rθ; rcθ = rws.rcθ; uθ = rws.uθ; mθ = rws.mθ; ur = rws.ur
+    Aθ = rws.Aθ; dVn = rws.dVn; dVθ = rws.dVθ; dmn = rws.dmn; dmθ = rws.dmθ
+    dθ = rws.dθ; Tθ = rws.Tθ; pθ = rws.pθ; eθ = rws.eθ; Ptθ = rws.Ptθ
+    Eθ = rws.Eθ; Fθ = rws.Fθ; xθ = rws.xθ; Yθ = rws.Yθ
+    qf_av = rws.qf_av; r3z = rws.r3z; av_heat = rws.av_heat; dmdt = rws.dmdt; e_face = rws.e_face; dm_z = rws.dm_z; u_z = rws.u_z
+    chi_m = rws.chi_m; kap_E = rws.kap_E; f_edd = rws.f_edd; h_edd = rws.h_edd
+    avchi = rws.avchi; chi_mom = rws.chi_mom; g_out = rws.g_out; kcond = rws.kcond
+    Λ_line = rws.Λ_line; dx_dt = rws.dx_dt; Ydot_z = rws.Ydot_z; eps_n_z = rws.eps_n_z
+    F_conv = rws.F_conv; Q_gas = rws.Q_gas; D_if = rws.D_if; R_tdc = rws.R_tdc
+    w_uv_f = rws.w_uv_f; h_cone_c_f = rws.h_cone_c_f
 
     C_mix = rws.C_mix; fill!(C_mix, zero(T))
     if ltdc && (lchem || lnuc)
