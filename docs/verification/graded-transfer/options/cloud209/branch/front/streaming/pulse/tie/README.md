@@ -60,3 +60,62 @@ for mode in half-depth double-depth; do
 done
 PYTHONPATH=scripts python3 -B "$d/compare.py" --tie "$B" "$OUT" "$OUT"
 ```
+
+## Frozen spherical angular transfer
+
+At each of 13 face-125 maxima, examine the face one shell beyond the
+identified source shell. [Snapshot extraction](angles.jl) uses the
+original continuum coefficients and checks the stored spatial residual
+against the two flux prescriptions. [Faces](angular/faces.csv) lists
+the CMB group energy density in erg cm⁻³, flux factor h = H/J, thin
+weight, mass-weighted drag depth, and powers for the thin and moment
+rows, their zero-storage solution and the evolving flux in solar units.
+The drag depth differs from the depth argument of the weighting ramp.
+
+[Formal solutions](angular/formal.csv) integrate intensities on the
+original tangencies, first with Titan's monotone Bézier reconstruction
+and then with a uniform source within each shell. Both use the same
+frozen scattering contribution, extinction and incident bath.
+[Independent integration](angles.py) uses exponential attenuation
+through exact spherical chords for the uniform-shell case.
+[Quadrature](angular/quadrature.csv) uses divisions zero for native
+tangencies and linear interpolation in angle cosine. Positive counts
+give the number of two-point Gauss panels between shell tangencies
+after a square-root coordinate change.
+
+| Step | Face | Native h | Constant h, same rays | Constant h, 16 panels | Native formal power | Constant formal power, same rays | Evolving power |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 3631 | 111 | 0.420 | 0.652 | 0.642 | 14.12 | 127.68 | 19.79 |
+| 3663 | 111 | 0.381 | 0.719 | 0.713 | 12.72 | 223.18 | 18.65 |
+
+Across all 13 samples, changing the source reconstruction changes h by
+0.210 to 0.354 at fixed angles. Refining angles for the constant source
+changes h by at most 0.01055. Going from 8 to 16 panels changes h by
+less than 2.8e-7 and power by less than 1.3e-7 fractionally. The two
+implementations of uniform-shell transfer agree within 1e-12 relatively
+on native rays. These angular error estimates apply to that reconstruction.
+
+At step 3663, shell 110 has radial depth about 4348 versus 0.86 in
+shell 111. Their source functions differ by a factor of 51. A constant
+source extends the hot interior value right to the emitting surface.
+The large spread calls for resolving this transition spatially.
+Neither static power is an independent prediction of the evolving
+luminosity. Titan uses normalized angular moments with separately
+evolved radiation energy. The frozen calculation omits time dependence
+and motion, and uses Titan's group means and existing scattering field.
+It does not add any H₂ emission to the optical group.
+
+To regenerate in a fresh directory A, use the original f441d875
+project QT and the parent experiment directory d. Run the following
+from the integration repository root. Compare regenerated CSV files
+to the archived angular directory. The tests include vacuum, equilibrium,
+uniform sphere, exterior luminosity conservation and snapshot checks.
+
+```sh
+julia --project="$QT" --startup-file=no --compiled-modules=existing \
+    "$d/tie/angles.jl" "$LIT" "$B" "$A"
+julia --project="$QT" --startup-file=no --compiled-modules=existing \
+    "$d/tie/formal.jl" "$A" > "$A/formal.csv"
+python3 -B "$d/tie/angles.py" "$A" > "$A/quadrature.csv"
+PYTHONPATH="$d/tie" python3 -B -m unittest test_angles
+```
