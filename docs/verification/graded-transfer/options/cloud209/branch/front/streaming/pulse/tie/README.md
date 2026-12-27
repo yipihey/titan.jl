@@ -119,3 +119,58 @@ julia --project="$QT" --startup-file=no --compiled-modules=existing \
 python3 -B "$d/tie/angles.py" "$A" > "$A/quadrature.csv"
 PYTHONPATH="$d/tie" python3 -B -m unittest test_angles
 ```
+
+## Spatial refinement of the frozen source and coupled split tests
+
+[Spatial sweep](angular/spatial.csv) keeps extinction fixed within each
+shell and restricts the original quadratic source exactly to finer
+radial intervals. The fixed columns use the restricted polynomials,
+whereas resampled columns rebuild the controls from the new centre
+values. Width 3 refines three shells on each side of the measurement
+face. Width 6 checks the window size. All original boundaries stay fixed.
+The angular tangencies also refine. No new material information enters.
+
+At step 3663, the fixed-source luminosity goes from 12.722 to 12.911
+solar luminosities at 256 subdivisions per shell. The flux factor falls
+from 0.38074 to 0.37228. At step 3631 the power rises from 14.118 to
+14.350 and the flux factor changes by less than 0.00002 between those
+endpoints. The two-way resampling gives 15.353 at 3631, overshooting the
+fine result. This measures the numerical integration of a prescribed
+profile. Source uncertainty from the underlying gas profile remains open.
+
+For the coupled experiment, split shells 109–112 equally in radius with
+the existing energy-balanced projection. Keep the original solver and
+tolerances. All inputs are from Run 110 at f441d875. The identity
+[control](splits/n1/steps.csv) advances two TR-BDF2 steps and repeats
+the second exactly after loading the first. Neither two-way split is
+suitable for physical comparison.
+
+* At 3629 the [projection](splits/retry2/initial.csv) changes the
+  temperature by up to 365.75 K. Three Newton rejections lead to
+  backward Euler at 1930.45 s. The experiment requires TR-BDF2 and
+  [stops](splits/retry2/failure.csv) before accepting that comparison.
+* At 3210, ahead of the shock, the [projection](splits/early2/initial.csv)
+  changes temperature by up to 55.60 K. All 23 attempts fail the
+  [curvature check](splits/early2/failed-curvature.csv). At the
+  minimum step of 0.0001 s, species component 6 in refined shell 111
+  still scores 1.241 against 1.2. There are zero Newton rejections.
+
+These are failed refinement experiments. Neither altered the ongoing
+simulation. Conserving integrated energy and mass alone did not
+provide smoothly evolving child states. Test an earlier split before
+steep velocity and thermochemical gradients develop.
+
+Use the same setup as above. The last two commands should exit with an
+error after recording their respective logs. OUT is a fresh directory.
+
+```sh
+julia --project="$QT" --startup-file=no --compiled-modules=existing \
+    "$d/tie/spatial.jl" "$A" > "$OUT/spatial.csv"
+split_trial() {
+    julia --project="$QT" --startup-file=no --compiled-modules=existing \
+        "$d/tie/split_front.jl" "$LIT" "$B" "$OUT/$1" "$2" "$3"
+}
+split_trial n1 1 3629
+split_trial retry2 2 3629
+split_trial early2 2 3210
+```

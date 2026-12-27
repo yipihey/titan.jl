@@ -30,10 +30,20 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0
         gm,nt,nr = nk.gmres_total,lines.transfers,lines.reuses
         fixed = label=="fixed" && st.step+1<maximum(keys(references))
         dt_cap = fixed ? references[st.step+1].dt : Inf
-        tm = @timed advance_step!(st,nk,cfg,bc,L;lines,st_g_out=stage,target,dt_cap)
+        error_log,midpoint_log = NamedTuple[],NamedTuple[]
+        tm = @timed advance_step!(st,nk,cfg,bc,L;lines,st_g_out=stage,target,dt_cap,error_log,midpoint_log)
         r = tm.value
-        r.ok && r.mode===:trbdf2 && refinement_clock(before)<refinement_clock(st)<=(target,0.) ||
-            error("Cannot compare physical intervals")
+        if !(r.ok && r.mode===:trbdf2 && refinement_clock(before)<refinement_clock(st)<=(target,0.))
+            for (name,checks) in (("curvature",error_log),("radiation",midpoint_log))
+                for (attempt,check) in enumerate(checks)
+                    Experiment.append_row(joinpath(out,"failed-$name.csv"),(;label,step=before.step+1,attempt,check...))
+                end
+            end
+            Experiment.append_row(joinpath(out,"failure.csv"),(;label,step=before.step+1,r.ok,r.mode,
+                r.dt_used,reject_newton=st.ctrl.n_reject_newton-before.ctrl.n_reject_newton,
+                reject_error=st.ctrl.n_reject_err-before.ctrl.n_reject_err,transfers=lines.transfers-nt))
+            error("Cannot compare physical intervals at step $(before.step+1), mode $(r.mode)")
+        end
         if label=="control" && st.step<maximum(keys(references))
             isequal(st,references[st.step]) || error("Changed archived prefix at $(st.step)")
         elseif fixed
