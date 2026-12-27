@@ -355,3 +355,37 @@ and mesh motion. There is no production change or timing claim.
 PYTHONPATH=scripts:"$d" python3 -B -m unittest test_vacuum test_remap
 PYTHONPATH=scripts python3 -B "$d/remap.py" "$B" "$d/curves.csv" "$OUT"
 ```
+
+## Is the outer segment actually passive?
+
+[Integrated group 2 energy](budget.csv) compares the three coupled
+trajectories from the same initial state to the common target time.
+This uses the signed comoving fluxes at faces 162 and 169 and the
+change in radiation energy in shells 163–169. The calculation checks
+endpoint hashes and face powers and integrates checkpoint energy
+densities over the fixed spherical shells. A positive remainder
+means more energy left or accumulated than entered through these
+two comoving fluxes.
+
+For the 58-step path, local quadratic integration gives
+6.12037e40 erg entering and 6.18390e40 erg leaving. Stored radiation
+decreases by 4.78256e38 erg. The remaining 1.57082e38 erg is 0.257%
+of the incoming energy. Across all three paths, the fraction ranges
+from 0.253% to 0.260% with quadratic fits and 0.267% to 0.273% with
+trapezoids. Interior intervals use the average of the two adjacent
+three-point fits. The end intervals use their one available fit.
+
+The remainder combines matter exchange, radiation work, advection,
+the boundary-spectrum correction and numerical errors. The output
+quadratures use accepted endpoints and omit the TR stage. Their
+difference estimates sensitivity to sample spacing and is not a
+rigorous error bound. These numbers alone cannot determine how
+much gas cooling or heating would be lost in a vacuum treatment.
+
+```sh
+PYTHONPATH=scripts:"$d" python3 -B -m unittest test_budget
+PYTHONPATH=scripts python3 -B "$d/budget.py" "$B" "$OUT" "$d/curves.csv" "$OUT/budget.csv"
+```
+
+Use the exact checkpoints listed in curves.csv. For a fresh replay
+with different file hashes, use its newly generated curves.csv.
