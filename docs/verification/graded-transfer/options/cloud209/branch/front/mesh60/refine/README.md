@@ -70,6 +70,45 @@ hydrostatic balance and shock convergence requires separate force and
 resolution checks. Both new intervals reproduced their last step exactly
 after reloading the penultimate checkpoint.
 
+## Is the slow core supported?
+
+[Endpoint forces](forces/profiles.csv) come from the original solver's
+Explorer diagnostic, with exact H₂ population replay. Face j is the
+outer edge of zone j−1. The face at the origin and the outer boundary
+have separate equations and are omitted. Radius is in cm, dual mass in g,
+velocity in cm/s and force per unit mass in cm/s², positive outward.
+
+[Core sums](forces/support.csv) cover all interior faces from face 2
+through the last contiguous face with Mach below 0.1. This region changes
+between detections. Multiply each acceleration by the mean mass of the
+two adjacent cells and normalize its sum by the summed magnitude of the
+gravitational force. Pressure includes turbulent pressure. Support adds
+radiation. Imbalance sums the absolute local difference from gravity
+before normalization.
+
+| Event | Run | Support / gravity magnitude | Advection | Net momentum rate | Inward faces slowing |
+|---|---|---:|---:|---:|---:|
+| Density flag | Reference | 1.00383 | −0.20666 | −0.20283 | 0/37 |
+| Density flag | Refined | 1.00446 | −0.20462 | −0.20015 | 0/36 |
+| Shock | Reference | 1.03144 | −0.01514 | +0.01563 | 45/45 |
+| Shock | Refined | 1.03138 | −0.01477 | +0.01595 | 45/45 |
+
+Near cancellation of pressure and gravity alone misses ongoing momentum
+transport. At the density flag every sampled face is moving inward faster.
+At shock detection infall is slowing throughout the sampled core. The
+gas still moves inward. Neither snapshot establishes static equilibrium.
+
+For an independent time check, support.py reconstructs dual mass M from
+density and shell volumes. It differentiates M, u and M u separately at
+the middle of three accepted samples using a quadratic through their
+actual times. The conservative momentum rate includes both M du/dt and
+u dM/dt. The separate estimates need not sum exactly under discrete
+differentiation. The mass-weighted sum of absolute discrepancies between
+the momentum rate and the solver RHS is at most 6.4e-5 of the gravity
+normalization. Assembly error compares the five signed instantaneous
+terms with the net RHS and stays below 8e-17. This consistency check
+does not determine the spatial discretization error.
+
 ## Conservation and restart
 
 The raw remap copies cell quantities and splits angular ray volumes.
@@ -109,6 +148,9 @@ for interval in formation shock; do
   julia --startup-file=no --project="$SRC" "$d/formation.jl" "$Q" "$OUT/$interval" "$LIT" "$start" > "$OUT/$interval/surfaces.csv"
 done
 export PYTHONPATH=scripts
+mkdir -p "$OUT/forces"
+julia --startup-file=no --project="$SRC" "$d/forces.jl" "$LIT" "$Q" "$OUT/formation" "$OUT/shock" "$OUT/forces/profiles.csv"
+python3 "$d/support.py" "$OUT/forces/support.csv" "$OUT/forces/profiles.csv" "$Q" "$OUT/formation" "$OUT/shock"
 python3 "$d/events.py" "$OUT/events.csv" "$Q" "$OUT"/{formation,shock}/surfaces.csv
 python3 "$d/density.py" "$OUT/formation/density.csv" "$Q" "$OUT"/{balanced,first,core,molecular,formation}
 python3 "$d/profiles.py" "$OUT/formation/profiles.csv" "$OUT/formation/density.csv" "$Q" "$OUT"/{balanced,first,core,molecular,formation}
