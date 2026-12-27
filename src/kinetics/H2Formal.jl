@@ -175,20 +175,24 @@ end
 # The ALI iterations and the final luminosity sweep have different inner
 # loops. Specialize on this choice once per ray leg.
 function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics::Bool,
-               spans=nothing,tr_range::AbstractUnitRange{Int}=1:length(model.transitions))
+               spans=nothing,tr_range::AbstractUnitRange{Int}=1:length(model.transitions),
+               Λ_cont_out::AbstractVector{Float64}=ws.Λ_cont,
+               lum_out::AbstractVector{Float64}=ws.luminosity)
     # Construct literal tags at the call sites. Passing Val(diagnostics)
     # here boxes the ray and grid arguments for dynamic dispatch.
     if diagnostics
-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans,tr_range)
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans,tr_range,Λ_cont_out,lum_out)
     else
-        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans,tr_range)
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans,tr_range,Λ_cont_out,lum_out)
     end
 end
 
 # One leg of a projected annulus. At a given transition the incident
 # continuum and the line-free solution are flat across its narrow band.
 function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},spans,
-               tr_range::AbstractUnitRange{Int}=1:length(model.transitions)) where diagnostics
+               tr_range::AbstractUnitRange{Int}=1:length(model.transitions),
+               Λ_cont_out::AbstractVector{Float64}=ws.Λ_cont,
+               lum_out::AbstractVector{Float64}=ws.luminosity) where diagnostics
     n = ws.nz
     inward = leg == -1
     previous = 1:0
@@ -275,13 +279,13 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
                 ws.Lstar[i,k] += fraction*L
                 # 4π directions, projected area of the annulus and dν/dv.
                 scale = 4π*ray.area*(tr.ν/C_LIGHT)
-                ws.Λ_cont[k] += scale*c*absorption/volume[k]
+                Λ_cont_out[k] += scale*c*absorption/volume[k]
                 # No ray crosses the inner face of its tangent shell. That
                 # chord turns inside the shell and cancels in the flux sum.
                 if !inward
-                    ws.luminosity[k+1] += scale*power
+                    lum_out[k+1] += scale*power
                 elseif k > ray.first
-                    ws.luminosity[k] -= scale*power
+                    lum_out[k] -= scale*power
                 end
             end
         end
@@ -330,6 +334,29 @@ end
     return nothing
 end
 
+@noinline function _formal_chunk_diag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic_all,
+                                       Λ_cont_part::Matrix{Float64},lum_part::Matrix{Float64},
+                                       tid::Int,i1::Int,i2::Int)
+    i1 <= i2 || return nothing
+    tr_range = i1:i2
+    profile = Vector{Float64}(undef,length(grid.v))
+    spans = Vector{UnitRange{Int}}(undef,ws.nz)
+    Λc_w = view(Λ_cont_part,:,tid)
+    lum_w = view(lum_part,:,tid)
+    for ray in rays
+        active = _ray_bins(ray,grid,spans)
+        isempty(active) && continue
+        @inbounds for i in tr_range
+            Ic_all[i] = coeff.bg[i]
+            fill!(view(D,active,i),0.0)
+        end
+        for leg in (-1,1)
+            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic_all,leg,Val(true),spans,tr_range,Λc_w,lum_w)
+        end
+    end
+    return nothing
+end
+
 function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
     for x in (ws.β_eff,ws.J_eff)
         fill!(x,0.0)
@@ -342,12 +369,30 @@ function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
     end
     (;I,D,Ic,profile) = scratch
     nt = length(model.transitions)
-    if !diagnostics && Threads.nthreads() > 1 && nt > 1
+    if Threads.nthreads() > 1 && nt >= 16
         nw = min(nt, Threads.nthreads())
-        titan_pfor(nw) do tid
-            i1 = ((tid - 1) * nt) ÷ nw + 1
-            i2 = (tid * nt) ÷ nw
-            _formal_chunk_nodiag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic,i1,i2)
+        if !diagnostics
+            titan_pfor(nw) do tid
+                i1 = ((tid - 1) * nt) ÷ nw + 1
+                i2 = (tid * nt) ÷ nw
+                _formal_chunk_nodiag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic,i1,i2)
+            end
+        else
+            Λ_cont_part = zeros(ws.nz, nw)
+            lum_part = zeros(ws.nz + 1, nw)
+            titan_pfor(nw) do tid
+                i1 = ((tid - 1) * nt) ÷ nw + 1
+                i2 = (tid * nt) ÷ nw
+                _formal_chunk_diag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic,Λ_cont_part,lum_part,tid,i1,i2)
+            end
+            @inbounds for tid in 1:nw
+                for k in 1:ws.nz
+                    ws.Λ_cont[k] += Λ_cont_part[k, tid]
+                end
+                for j in 1:(ws.nz + 1)
+                    ws.luminosity[j] += lum_part[j, tid]
+                end
+            end
         end
     else
         spans = Vector{UnitRange{Int}}(undef,ws.nz)
