@@ -1,18 +1,23 @@
-"""Compare the two pulse paths on the union of accepted clocks."""
+"""Compare pulse paths on the union of accepted clocks."""
 from bisect import bisect_left
 from math import fsum, isfinite, pi
 from pathlib import Path
 import sys
 
 from cloud_prefix import file_digest
-from compare_cloud_states import read
+from compare_cloud_states import checkpoint_config, read
 from graded_crossing import write
 from graded_timestep import read as ledger
 from refinement_cost import remaining
 
 
+FIELDS = ("L125","L162","L166","L169","T_c","T110","H2_110","H2_111","H2_162")
+
+
 def at(rows,t,name):
     i = bisect_left(rows,t,key=lambda row:row["seconds"])
+    if i == len(rows):
+        raise ValueError("No extrapolation")
     b = rows[i]
     if b["seconds"]==t:
         return b[name]
@@ -27,7 +32,7 @@ def summarize(ref,trial):
     if ref[0]["seconds"]!=trial[0]["seconds"] or ref[-1]["seconds"]!=trial[-1]["seconds"]:
         raise ValueError("Expected matched interval")
     times = sorted({r["seconds"] for r in ref+trial})
-    for key in ("L125","L162","L166","L169","T_c","T110","H2_110","H2_111","H2_162"):
+    for key in FIELDS:
         a,b = [[at(rows,t,key) for t in times] for rows in (ref,trial)]
         def area(v):
             return fsum((y+x)*(t1-t0)/2 for x,y,t0,t1 in zip(v,v[1:],times,times[1:]))
@@ -46,7 +51,13 @@ def compare(root,out,dest):
     target = (136594496840000.,0.)
     samples,work = [],[]
     paths = {}
-    for label in ("reference","intermediate","trial"):
+    nominal = checkpoint_config(cfg)
+    tight = checkpoint_config(cfg)
+    tight["solver"]["dterr_rtol"] /= 4
+    labels = ["reference","intermediate","trial"]
+    if (out/"tight").exists():
+        labels.append("tight")
+    for label in labels:
         directory = out/label
         for r in ledger(directory/"inputs.csv"):
             if file_digest(ck(int(r["step"])))!=r["hash"]:
@@ -59,7 +70,8 @@ def compare(root,out,dest):
         for j,(i,path) in enumerate(files):
             c,t,s = read(path,precise=True,include_h2=False)
             sec = remaining(start,t)
-            if i!=3629+j or cfg!=c or initial["r"]!=s["r"] or (rows and sec<=rows[-1]["seconds"]):
+            expected = tight if label=="tight" and j else nominal
+            if i!=3629+j or checkpoint_config(c)!=expected or initial["r"]!=s["r"] or (rows and sec<=rows[-1]["seconds"]):
                 raise ValueError("Incompatible trajectory")
             def lum(k):
                 return 4*pi*s["r"][k]**2*s["F_2"][k]/3.828e33
@@ -85,6 +97,10 @@ def compare(root,out,dest):
     write(dest/"curves.csv",samples)
     write(dest/"errors.csv",[dict(label=label,**row) for label in ("intermediate","trial")
                              for row in summarize(paths["reference"],paths[label])])
+    if "tight" in paths:
+        write(dest/"tight-errors.csv",[
+            dict(label=label,**row) for label in labels if label!="tight"
+            for row in summarize(paths["tight"],paths[label])])
     write(dest/"work.csv",work)
 
 
