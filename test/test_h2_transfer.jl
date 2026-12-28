@@ -76,6 +76,24 @@ end
     @test solver._line_secant_weight([1.,-2.], [-2.,4.]) == -1/3
     @test solver._line_secant_weight(defect,defect) == 0.
     @test solver._line_secant_weight([Inf],[0.]) == 0.
+    # Multi-chord Anderson AA(2) recovers an exact 2-mode fixed point in one step.
+    dummy_tables = H2Levels.H2Tables(DEFAULT_H2_MODEL,
+        (H=H2Levels.H2CollisionTable([100.,400.],[(2,1)],fill(1e-12,1,2)),
+         He=H2Levels.H2CollisionTable([100.,400.],[(2,1)],fill(1e-12,1,2)),
+         Hp=H2Levels.H2CollisionTable([100.,400.],[(2,1)],fill(1e-12,1,2)),
+         H2o=H2Levels.H2CollisionTable([100.,400.],[(2,1)],fill(1e-12,1,2)),
+         H2p=H2Levels.H2CollisionTable([100.,400.],[(2,1)],fill(1e-12,1,2))))
+    mkf(b1, b2) = H2Lines.H2MaterialField(dummy_tables, [b1 b2], [1.0 1.0], [0.75, 0.75], [1.0, 1.0], [0.0, 0.0])
+    # Exact fixed point at (0.6, 0.8): d(b1, b2) = [b1 - 0.6, b2 - 0.8]
+    h_aa = solver._LineHistoryEntry[
+        (field = mkf(0.2, 0.4), defect = [-0.4, -0.4]),
+        (field = mkf(0.4, 0.2), defect = [-0.2, -0.6]),
+    ]
+    f_cur = mkf(0.5, 0.5)
+    d_cur = [-0.1, -0.3]
+    aa_pred = solver._line_anderson_prediction(h_aa, f_cur, d_cur)
+    @test isapprox(aa_pred.β[1, 1], 0.6; atol = 1e-8)
+    @test isapprox(aa_pred.β[1, 2], 0.8; atol = 1e-8)
 end
 
 @testset "Constant-source transport from vacuum to diffusion" begin

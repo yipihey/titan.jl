@@ -1534,11 +1534,15 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         is_rescue_step = did_cauchy || did_crease
         step_conv = (!is_rescue_step && dmax_acc <= tol)
         qs_conv   = (!is_rescue_step && it >= 2 && dmax_qs_acc <= tol && merit1_acc <= max(2.0 * tol, 1.0e-9))
+        fast_res_conv = (!is_rescue_step && it == 1 && α_acc == 1.0 &&
+                         dmax_acc <= min(1.0e-3, 50.0 * tol) &&
+                         merit1_acc <= min(0.02 * tol, 1.0e-8))
         res_conv  = (is_rescue_step && merit1_acc <= max(2.0 * tol, 1.0e-9))
-        if step_conv || qs_conv || res_conv
+        if step_conv || qs_conv || fast_res_conv || res_conv
             tr_f = _final_merit(st,L,trace_x_weight,nk.R_try,row_mer)
             tr_cap = step_conv ? max(10.0 * tol, 1.0e-8) :
-                     (qs_conv  ? max(0.25 * tol, 1.0e-12) : _rescue_limit(tol))
+                     (qs_conv  ? max(0.25 * tol, 1.0e-12) :
+                     (fast_res_conv ? min(0.02 * tol, 1.0e-8) : _rescue_limit(tol)))
             if tr_f <= tr_cap
                 if _admissible_convection(st, L, cfg, sc_it, tol)
                     d_ret = (qs_conv && !step_conv) ? dmax_qs_acc : (step_conv ? dmax_acc : min(dmax_acc, 0.25 * tol))

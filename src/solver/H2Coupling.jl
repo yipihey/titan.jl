@@ -45,6 +45,7 @@ mutable struct H2Coupling
     midpoint::Union{Nothing,H2Balance}
     endpoint::Union{Nothing,H2Balance}
     last::Union{Nothing,_LastTransfer}
+    last_warm::Union{Nothing,_LastTransfer}
     transfers::Int
     reuses::Int
     predictions::Int
@@ -57,7 +58,7 @@ mutable struct H2Coupling
 end
 
 H2Coupling(tables::H2Tables,nz::Int) = H2Coupling(tables,H2ALIWorkspace(nz,tables.model),
-    nothing,nothing,nothing,0,0,0,0,0,Float64[],Float64[])
+    nothing,nothing,nothing,nothing,0,0,0,0,0,Float64[],Float64[])
 
 function check_h2_mode(st::SimState,cfg::TitanConfig,lines=nothing)
     m = cfg.microphysics
@@ -90,7 +91,7 @@ function _with_lines(old::OldStageData,field,nz)
     OldStageData(history...,H2Stage(field,nz))
 end
 
-function _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
+@noinline function _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
     δ = zeros((st.nz+1)*L.neqn)
     sink = Dict{Symbol,Any}()
     rows = similar(δ)
@@ -214,7 +215,7 @@ function _line_continuum(x,transitions)
     SpectralContinuum(χ,jν)
 end
 
-function _transfer!(lines::H2Coupling,sink,cfg,bc;guess=nothing)
+@noinline function _transfer!(lines::H2Coupling,sink,cfg,bc;guess=nothing,allow_warm_reuse::Bool=false)
     input = _transfer_inputs(sink,cfg,bc)
     last = lines.last
     if last !== nothing && isequal(input,last.inputs)
@@ -223,15 +224,28 @@ function _transfer!(lines::H2Coupling,sink,cfg,bc;guess=nothing)
         lines.reuses += 1
         return last.field
     end
+    if allow_warm_reuse && guess === nothing
+        warm = lines.last_warm
+        if warm !== nothing && isequal(input,warm.inputs)
+            lines.reuses += 1
+            return warm.field
+        end
+    end
     # A failed sweep may have overwritten any workspace array.
     lines.last = nothing
+    lines.last_warm = nothing
     lines.transfers += 1
     (;r,u,ρ,T,n,T_cmb) = input
     continuum = _line_continuum(input,lines.tables.model.transitions)
     field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,continuum;u,T_cmb,tol=1e-12,guess)
     # Cache only fields that an explorer or a restart can reconstruct
     # from the input alone, down to the last bit of each population.
-    guess === nothing && (lines.last = _LastTransfer(input,field))
+    cached = _LastTransfer(input,field)
+    if guess === nothing
+        lines.last = cached
+    else
+        lines.last_warm = cached
+    end
     field
 end
 
@@ -285,6 +299,99 @@ function _line_prediction(f,p,a)
     absorbed = f.ρ .* mix.(f.absorbed ./ f.ρ,p.absorbed ./ p.ρ)
     all(x->0<=x<Inf,β) && all(x->0<=x<Inf,J) && all(isfinite,absorbed) || return f
     H2MaterialField(f.tables,β,J,f.ortho,f.ρ,absorbed)
+end
+
+const _LineHistoryEntry = @NamedTuple{field::H2MaterialField, defect::Vector{Float64}}
+
+@noinline function _solve_small_gram(G::Matrix{Float64}, b::Vector{Float64}, m::Int)
+    if m == 2
+        det = G[1,1]*G[2,2] - G[1,2]*G[2,1]
+        (isfinite(det) && det > 1.0e-24 * G[1,1] * G[2,2]) || return nothing
+        return [(G[2,2]*b[1] - G[1,2]*b[2])/det, (G[1,1]*b[2] - G[2,1]*b[1])/det]
+    elseif m == 3
+        c11 = G[2,2]*G[3,3] - G[2,3]*G[3,2]
+        c12 = -(G[2,1]*G[3,3] - G[2,3]*G[3,1])
+        c13 = G[2,1]*G[3,2] - G[2,2]*G[3,1]
+        det = G[1,1]*c11 + G[1,2]*c12 + G[1,3]*c13
+        scale = G[1,1]*G[2,2]*G[3,3]
+        (isfinite(det) && scale > 0.0 && det > 1.0e-24 * scale) || return nothing
+        c21 = -(G[1,2]*G[3,3] - G[1,3]*G[3,2])
+        c22 = G[1,1]*G[3,3] - G[1,3]*G[3,1]
+        c23 = -(G[1,1]*G[3,2] - G[1,2]*G[3,1])
+        c31 = G[1,2]*G[2,3] - G[1,3]*G[2,2]
+        c32 = -(G[1,1]*G[2,3] - G[1,3]*G[2,1])
+        c33 = G[1,1]*G[2,2] - G[1,2]*G[2,1]
+        return [(c11*b[1] + c21*b[2] + c31*b[3])/det,
+                (c12*b[1] + c22*b[2] + c32*b[3])/det,
+                (c13*b[1] + c23*b[2] + c33*b[3])/det]
+    end
+    return nothing
+end
+
+@noinline function _line_anderson_prediction(history::Vector{_LineHistoryEntry}, f::H2MaterialField, defect::Vector{Float64})
+    nh = length(history)
+    nh == 0 && return f
+    if nh >= 2
+        d_norm2 = sum(abs2, defect)
+        if d_norm2 > 0.0 && isfinite(d_norm2)
+            for m in min(3, nh):-1:2
+                sub = @view history[(nh - m + 1):nh]
+                G = zeros(Float64, m, m)
+                rhs = zeros(Float64, m)
+                trG = 0.0
+                @inbounds for i in 1:m
+                    di = sub[i].defect
+                    for j in i:m
+                        dj = sub[j].defect
+                        s = 0.0
+                        for k in eachindex(defect)
+                            s += (defect[k] - di[k]) * (defect[k] - dj[k])
+                        end
+                        G[i, j] = G[j, i] = s
+                    end
+                    trG += G[i, i]
+                    sb = 0.0
+                    for k in eachindex(defect)
+                        sb -= (defect[k] - di[k]) * defect[k]
+                    end
+                    rhs[i] = sb
+                end
+                (trG > 0.0 && isfinite(trG)) || continue
+                reg = 1.0e-12 * (trG / m)
+                for i in 1:m
+                    G[i, i] += reg
+                end
+                θ = _solve_small_gram(G, rhs, m)
+                θ === nothing && continue
+                (all(isfinite, θ) && sum(abs, θ) <= 8.0) || continue
+                pred_norm2 = 0.0
+                @inbounds for k in eachindex(defect)
+                    rk = defect[k]
+                    for i in 1:m
+                        rk += θ[i] * (defect[k] - sub[i].defect[k])
+                    end
+                    pred_norm2 += rk * rk
+                end
+                pred_norm2 < 0.95 * d_norm2 || continue
+                β = copy(f.β)
+                J = copy(f.J)
+                abs_m = f.absorbed ./ f.ρ
+                @inbounds for i in 1:m
+                    wi = θ[i]
+                    hi = sub[i].field
+                    @. β += wi * (f.β - hi.β)
+                    @. J += wi * (f.J - hi.J)
+                    @. abs_m += wi * ((f.absorbed / f.ρ) - (hi.absorbed / hi.ρ))
+                end
+                absorbed = f.ρ .* abs_m
+                if all(x -> 0 <= x < Inf, β) && all(x -> 0 <= x < Inf, J) && all(isfinite, absorbed)
+                    return H2MaterialField(f.tables, β, J, f.ortho, f.ρ, absorbed)
+                end
+            end
+        end
+    end
+    prev = history[end]
+    return _line_prediction(f, prev.field, _line_secant_weight(defect, prev.defect))
 end
 
 # The converged TR transfer samples the gas at a fraction GAMMA/2
@@ -362,7 +469,7 @@ function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=noth
     result
 end
 
-function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
+@noinline function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
                        u_grid_prescribed=nothing,allow_cross_stage_reuse=false,line_seed=nothing,kwargs...)
     gm_start, pred_start = nk.gmres_total, lines.predictions
     predicted = line_seed !== nothing
@@ -371,11 +478,11 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
         lines.predictions += 1
     else
         sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
-        field = _transfer!(lines,sink,cfg,bc)
+        field = _transfer!(lines,sink,cfg,bc;allow_warm_reuse=(cfg.solver.h2_local_start && θ == 1.0))
     end
     initial = field
     niters = ncauchy = 0
-    previous = nothing
+    history = _LineHistoryEntry[]
     first_refresh = nothing
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
@@ -415,15 +522,15 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
             end
             continue
         end
-        # A predicted iteration cannot close the endpoint. Keep every
-        # potential checkpoint on the ordinary, reproducible LTE start.
-        guess = cfg.solver.h2_local_start && (θ == 0.5 || predicted) ? field : nothing
+        # Keep every potential θ == 1 checkpoint on the canonical, reproducible LTE start
+        # so predicted endpoint iterations can also close immediately when small.
+        guess = cfg.solver.h2_local_start && θ == 0.5 ? field : nothing
         field = _transfer!(lines,sink,cfg,bc;guess)
         balance, defect = _line_balance(sink,lines.ws,dt,iteration;newton=niters,
             gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_refresh)
         isnothing(first_refresh) && (first_refresh = balance)
         small = max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
-        if small && !predicted
+        if small
             status = _finish_ir!(status,st,old,sink,L,dt,θ)
             status.converged || return status
             if θ == 1
@@ -433,28 +540,22 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
             else
                 lines.midpoint = balance
                 lines.midpoint_rows = sink[:residual]
-                # Only predict if a TR refresh actually failed line closure.
-                # Otherwise a prediction would force a second endpoint gas
-                # solve even when one might suffice. The returned field lives
-                # only for this attempt, never in a checkpoint or a later step.
-                if cfg.solver.h2_iteration === :midpoint_secant && previous !== nothing
+                # Only predict if a TR refresh actually failed line closure on iteration 1.
+                if cfg.solver.h2_iteration === :midpoint_secant && !isempty(history)
                     return (;status...,line_seed=_endpoint_prediction(field,initial))
                 end
             end
             return status
         end
-        # A predictor can never supply the accepted gas solve. Reserve
-        # a full iteration after it using the freshly transferred field.
         predicted = false
         if cfg.solver.h2_iteration in (:secant,:midpoint_secant)
             fresh = field
-            if !small && previous !== nothing && iteration+2 <= cfg.solver.newton_max_iter
-                weight = _line_secant_weight(defect,previous.defect)
-                field = _line_prediction(fresh,previous.field,weight)
+            if !isempty(history) && iteration+1 <= cfg.solver.newton_max_iter
+                field = _line_anderson_prediction(history, fresh, defect)
                 predicted = field !== fresh
                 predicted && (lines.predictions += 1)
             end
-            previous = (;field=fresh,defect)
+            push!(history, (;field=fresh,defect))
         end
     end
     (;converged=false,niters,dmax=Inf,trueres=Inf,ncauchy)

@@ -343,6 +343,67 @@ end
     return nothing
 end
 
+@noinline function _ng_accelerate!(pops::Matrix{Float64}, x0::Matrix{Float64},
+                                   x1::Matrix{Float64}, x2::Matrix{Float64}, tol::Float64)
+    nlev, nz = size(pops)
+    A11 = A12 = A22 = b1 = b2 = d3_2 = 0.0
+    @inbounds for k in 1:nz, i in 1:nlev
+        p3 = pops[i, k]
+        p2 = x2[i, k]
+        p1 = x1[i, k]
+        p0 = x0[i, k]
+        d3 = p3 - p2
+        u  = d3 - (p2 - p1)
+        v  = d3 - (p1 - p0)
+        d3_2 += d3 * d3
+        A11  += u * u
+        A12  += u * v
+        A22  += v * v
+        b1   += u * d3
+        b2   += v * d3
+    end
+    (d3_2 > 0.0 && isfinite(d3_2) && isfinite(A11) && isfinite(A22)) || return false
+    det = A11 * A22 - A12 * A12
+    a = b = 0.0
+    if det > 1.0e-20 * A11 * A22 && A11 > 0.0 && A22 > 0.0
+        inv_det = 1.0 / det
+        a = (A22 * b1 - A12 * b2) * inv_det
+        b = (A11 * b2 - A12 * b1) * inv_det
+    elseif A11 > 0.0
+        a = b1 / A11
+        b = 0.0
+    else
+        return false
+    end
+    (isfinite(a) && isfinite(b) && (abs(a) + abs(b) <= 8.0)) || return false
+    res2 = d3_2 - 2.0 * (a * b1 + b * b2) + a * a * A11 + 2.0 * a * b * A12 + b * b * A22
+    res2 < 0.85 * d3_2 || return false
+    c3 = 1.0 - a - b
+    neg_floor = -min(0.1 * tol, 1.0e-13)
+    @inbounds for k in 1:nz
+        s = 0.0
+        for i in 1:nlev
+            val = c3 * pops[i, k] + a * x2[i, k] + b * x1[i, k]
+            (val >= neg_floor && isfinite(val)) || return false
+            s += max(val, 0.0)
+        end
+        (0.999 <= s <= 1.001) || return false
+    end
+    @inbounds for k in 1:nz
+        s = 0.0
+        for i in 1:nlev
+            val = max(c3 * pops[i, k] + a * x2[i, k] + b * x1[i, k], 0.0)
+            pops[i, k] = val
+            s += val
+        end
+        inv_s = 1.0 / s
+        for i in 1:nlev
+            pops[i, k] *= inv_s
+        end
+    end
+    return true
+end
+
 function _solve_opaque_core!(ws::H2ALIWorkspace, k_core::Int,
                              T::AbstractVector{Float64}, nH::AbstractVector{Float64},
                              nH2::AbstractVector{Float64}, nHe::AbstractVector{Float64},
@@ -521,6 +582,10 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     dp_max = zeros(nw_k)
     nit = 0
     max_dp = Inf
+    ng_stage = 0
+    ng_x0 = max_iter >= 4 ? copy(ws.pops) : Matrix{Float64}(undef, 0, 0)
+    ng_x1 = Matrix{Float64}(undef, 0, 0)
+    ng_x2 = Matrix{Float64}(undef, 0, 0)
     for iter in 1:max_iter
         nit = iter
         _update_lines!(coeff,model,ws.pops,nH2)
@@ -532,6 +597,28 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
         end
         max_dp = maximum(dp_max)
         max_dp < tol && break
+        if max_iter >= 4 && iter < max_iter
+            ng_stage += 1
+            if ng_stage == 1
+                if isempty(ng_x1)
+                    ng_x1 = similar(ws.pops)
+                    ng_x2 = similar(ws.pops)
+                end
+                copyto!(ng_x1, ws.pops)
+            elseif ng_stage == 2
+                copyto!(ng_x2, ws.pops)
+            elseif ng_stage == 3
+                if _ng_accelerate!(ws.pops, ng_x0, ng_x1, ng_x2, tol)
+                    copyto!(ng_x0, ws.pops)
+                    ng_stage = 0
+                else
+                    copyto!(ng_x0, ng_x1)
+                    copyto!(ng_x1, ng_x2)
+                    copyto!(ng_x2, ws.pops)
+                    ng_stage = 2
+                end
+            end
+        end
     end
     _update_lines!(coeff,model,ws.pops,nH2)
     _formal!(ws,coeff,model,rays,grid,chi_c,volume,scratch,true)

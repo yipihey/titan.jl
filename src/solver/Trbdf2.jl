@@ -280,6 +280,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     radiation_retry = false
 
     for attempt in 1:cfg.solver.max_retries
+        lines !== nothing && (lines.last_warm = nothing)
         # An error retry can change a proposed landing on target into
         # a step leaving less than dt_min. Recheck the shortened proposal.
         if isfinite(target)

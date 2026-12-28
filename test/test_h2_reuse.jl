@@ -23,15 +23,19 @@ include("../scripts/h2_inputs.jl")
         warm = H2Coupling(tables,st.nz)
         Trbdf2._transfer!(warm,sink,trial,bc;guess=baseline.field)
         @test isnothing(warm.last)
+        @test !isnothing(warm.last_warm)
+        @test Trbdf2._transfer!(warm,sink,trial,bc;allow_warm_reuse=true) === warm.last_warm.field
+        @test (warm.transfers,warm.reuses) == (1,1)
         # The preliminary populations can differ in the last bits.
         # The public ALI tolerance applies to fractional populations.
         @test maximum(abs,warm.ws.pops-st.h2_pops) <= 1e-12
         restored = Trbdf2._transfer!(warm,sink,trial,bc)
-        @test (warm.transfers,warm.reuses) == (2,0)
+        @test (warm.transfers,warm.reuses) == (2,1)
+        @test isnothing(warm.last_warm)
         @test isequal(warm.ws.pops,st.h2_pops)
         @test isequal(warm.ws.luminosity,lines.ws.luminosity)
         @test Trbdf2._transfer!(warm,sink,trial,bc) === restored
-        @test warm.reuses == 1
+        @test warm.reuses == 2
     end
     @testset "Secant material predictors preserve the formal field" begin
         d = Titan.Config.config_to_dict(cfg)
