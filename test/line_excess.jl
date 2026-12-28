@@ -166,3 +166,15 @@ end
         end
     end
 end
+
+@testset "Opaque excess matches the general segment on either side of LTE" begin
+    for c in (746.,1024.,1e8), a in (746.0 - c,-eps(c),0.,eps(c),0.125,c),
+        S in (0.,c/2,c,2c), D in (-1.,0.,1.)
+        H2Lines._opaque_profile(a,c,1.) || continue
+        e,q,w = H2Lines._weights(c+a)
+        ec,qc,wc = H2Lines._weights(c)
+        generic = H2Lines._excess(D,1.,S,a,0.25,c,e,q,w,ec,qc,wc)
+        fast = H2Lines._excess_opaque(D,1.,S,a,0.25,c,q,w,qc,wc)
+        @test fast === generic
+    end
+end

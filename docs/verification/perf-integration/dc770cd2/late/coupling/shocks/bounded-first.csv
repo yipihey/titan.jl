@@ -1,0 +1,2 @@
+dt_next,ok,mode,dt_used,err_est,reject_newton,reject_error,niters,gmres,transfers,rad,errors
+24955.882102076856,true,trbdf2,24955.882102076856,0.2804023103453283,0,0,10,71,5,1,1

@@ -54,13 +54,20 @@ function sampled(out)
     end
 end
 
-function allocation_profile(lit,run,out,arg,mode="sample")
+# An optional interval directory supplies a pair produced by the trial
+# solver. The archived run still determines the tables, config and BCs.
+# Both paths require an exact step replay before reporting any timings.
+function allocation_profile(lit,run,out,arg,mode="sample",interval=nothing)
     mode in ("sample","timing") || error("Choose sample or timing")
     tables = replay_tables(lit,run)
-    latest,cfg,bc = Experiment.restore(run;exact_runtime=true)
+    latest,cfg,bc = Experiment.restore(run;exact_runtime=isnothing(interval))
     step = parse(Int,arg)
     0<step<=latest.step && Threads.nthreads()==1 || error("Need published step and one thread")
-    paths = [joinpath(run,"ck",@sprintf("ck_%09d.h5",i)) for i in (step-1,step)]
+    paths = if isnothing(interval)
+        [joinpath(run,"ck",@sprintf("ck_%09d.h5",i)) for i in (step-1,step)]
+    else
+        [joinpath(interval,"step-$i.h5") for i in (step-1,step)]
+    end
     hashes = Experiment.digest.(paths)
     (initial,a),(reference,b) = load_checkpoint.(paths)
     cfg==a==b && initial.step==step-1 && reference.step==step || error("Invalid checkpoints")

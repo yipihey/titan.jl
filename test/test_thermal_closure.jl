@@ -52,14 +52,16 @@ end
     mask[idx_E(L,3)] = true
     # With h=V and cκ=1 the TR slope is 1.5 and the BDF slope is 2.
     h = Titan.MeshMotion.zone_volume(0.,1.,true)
-    @testset "Combined rows include the signed direct atomic response" begin
+    @testset "Combined and separate rows include the signed direct atomic response" begin
         slopes=zeros(L.ng,2)
         slopes[2,1]=-1/h
         slopes[4,1]=3/h
-        for θ in (0.5,1.)
+        for θ in (0.5,1.), combined in (true,false)
             trial=copy(st)
+            # Trigger the correction on a separate gas row as well.
+            rows[L.it] = 1.0
             rows[idx_E(L,2)] = rows[idx_E(L,4)] = 0.125
-            TR._thermal_proposal!(trial,L,h,θ,rows,dm,cs,κ,[true,false],mask,0.5,0.25;
+            TR._thermal_proposal!(trial,L,h,θ,rows,dm,cs,κ,[combined,false],mask,0.5,0.25;
                                   line_slope=slopes)
             @test trial.E[2,1] ≈ 1-0.125/(1+2θ)
             @test trial.E[4,1] == 1.0 # Nonpositive total slope

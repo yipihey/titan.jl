@@ -122,3 +122,5 @@ Use the archived factor 1 replay for the reference and run the
 integration checkout's scripts/compare_cloud_states.py with the two
 step-4476.h5 paths, archived first. The mixing run preceded logging
 of individual error peaks. Its stage and summary records are preserved.
+
+[Shock tests and matched replays](shocks/README.md) examine local kinetic heating, the next upstream H₂ update and EOS allocations.

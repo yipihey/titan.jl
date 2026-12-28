@@ -1,6 +1,5 @@
-function check_noh(hydro)
+function noh_metrics(hydro,nz)
     # 5b. Spherical Noh high-Mach shock (exact r_s = |u0| t / 3, ρ = 64 ρ0, T = T_RH)
-    nz = 100
     γ = 5.0 / 3.0
     R = 1e10; RIN = 0.0; ρ0 = 1e-10; T0 = 0.1; u0 = -1e6   # wall at r = 0 (regular centre, as the analytic solution requires); T0 = 0.1 K: Mach ~ 110 at the shock, so the infinite-Mach reference holds (T0 = 10 K gives Mach ~ 11, rho 3.5 % off)
     tend = 0.6 * R / abs(u0)
@@ -38,12 +37,17 @@ function check_noh(hydro)
     @test ish !== nothing
     # shock position: interpolated rho = 32 rho0 crossing (zone-quantized rc[ish] is only good to ~1 zone/r_s = 5 %)
     rsh = ish < nz ? rc[ish] + (32.0 * ρ0 - st.rho[ish]) / (st.rho[ish + 1] - st.rho[ish]) * (rc[ish + 1] - rc[ish]) : rc[ish]
-    @test abs(rsh / rs_exact - 1) <= 0.01
     T_rh = (γ - 1.0) * M_H * 0.5 * u0^2 / K_BOLTZ
     sel = findall(x -> 0.30 * rs_exact < x < 0.80 * rs_exact, rc)
     @test !isempty(sel)
     med_T = sort(st.T[sel] ./ T_rh)[(length(sel) + 1) ÷ 2]
     med_d = sort(st.rho[sel] ./ (64.0 * ρ0))[(length(sel) + 1) ÷ 2]
+    return (;rsh,rs_exact,med_d,med_T,wall_T=st.T[1]/T_rh,wall_d=st.rho[1]/(64ρ0),steps=st.step)
+end
+
+function check_noh(hydro)
+    (;rsh,rs_exact,med_d,med_T) = noh_metrics(hydro,100)
+    @test abs(rsh / rs_exact - 1) <= 0.01
     @info "Noh 5b (T0 = 0.1 K, n = 100)" rsh_over_rs = rsh / rs_exact med_d med_T
     # The inner wall is at r = 0 (regular centre) because the analytic Noh solution requires it.  A finite RIN is a different
     # problem: flow onto a sphere, with a resolved hot low-density inner layer.

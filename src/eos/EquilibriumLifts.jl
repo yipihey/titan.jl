@@ -440,6 +440,14 @@ function _populate_pslot_jhi!(pslot::_MetalPrimalSlot, m_tup::NTuple{5,Float64},
     return pslot.jhi_valid
 end
 
+# Pack derivatives in a separate scope so the tuple closure only captures
+# the typed matrix. Every inactive column was zeroed by the caller.
+@inline function _pack_ion_lanes(::Type{S},hi0,P7) where {Tag,C,S<:ForwardDiff.Dual{Tag,Float64,C}}
+    mkS(v0::Float64, r::Int) = S(v0, ForwardDiff.Partials{C,Float64}(ntuple(c -> @inbounds(P7[r, c]), Val(C))))
+    return HeavyIons{S}(hi0.active, mkS(hi0.n_I, 1), mkS(hi0.n_I_ion, 2), mkS(hi0.ne_I, 3),
+                        mkS(hi0.S53_I, 4), mkS(hi0.v_ub_I, 5), mkS(hi0.f_id_I, 6), mkS(hi0.e_ion_I, 7))
+end
+
 function _metal_ions_fixed_batch1_or_8(::Type{S}, memo::_MetalFixedMemo, pslot::_MetalPrimalSlot,
                                        m_tup::NTuple{5,Float64}, Tf::Float64, spf::NTuple{6,Float64}, nekf::Float64,
                                        T_S::S, sp_S::NTuple{6,S}, ne_S::S, mc_S::GasComp{S},
@@ -471,37 +479,15 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, memo::_MetalFixedMemo, pslot::
     hi0 = pslot.hi_f
     nact == 0 && return _lift_hi_zero_outer(S, hi0)
     kw = (; pairs, coulomb, hs, par)
+    P7 = size(memo.P7_buf, 2) >= C ? memo.P7_buf : zeros(Float64, 7, C)
+    @inbounds for c in 1:C, r in 1:7
+        P7[r, c] = 0.0
+    end
     if !has_nonfin && (pslot.jhi_valid || _populate_pslot_jhi!(pslot, m_tup, Tf, spf, nekf, mc_S.metals, kw))
         J_hi = pslot.J_hi
-        if nact == 1
-            c1  = @inbounds act_buf[1]
-            dT  = @inbounds ForwardDiff.partials(T_S)[c1]
-            ds1 = @inbounds ForwardDiff.partials(sp_S[1])[c1]; ds2 = @inbounds ForwardDiff.partials(sp_S[2])[c1]
-            ds3 = @inbounds ForwardDiff.partials(sp_S[3])[c1]; ds4 = @inbounds ForwardDiff.partials(sp_S[4])[c1]
-            ds5 = @inbounds ForwardDiff.partials(sp_S[5])[c1]; ds6 = @inbounds ForwardDiff.partials(sp_S[6])[c1]
-            dne = @inbounds ForwardDiff.partials(ne_S)[c1]
-            @inline function _dot_row1(r::Int)
-                @inbounds s = J_hi[r, 1] * dT + J_hi[r, 2] * ds1 + J_hi[r, 3] * ds2 + J_hi[r, 4] * ds3 +
-                              J_hi[r, 5] * ds4 + J_hi[r, 6] * ds5 + J_hi[r, 7] * ds6 + J_hi[r, 8] * dne
-                @inbounds for i in 1:nm
-                    s += J_hi[r, 8 + i] * ForwardDiff.partials(mc_S.metals.ns[i])[c1]
-                end
-                return s
-            end
-            mkj1(v0::Float64, d1::Float64) = S(v0, ForwardDiff.Partials{C,Float64}(ntuple(c -> c == c1 ? d1 : 0.0, Val(C))))
-            return HeavyIons{S}(hi0.active,
-                                mkj1(hi0.n_I,     _dot_row1(1)),
-                                mkj1(hi0.n_I_ion, _dot_row1(2)),
-                                mkj1(hi0.ne_I,    _dot_row1(3)),
-                                mkj1(hi0.S53_I,   _dot_row1(4)),
-                                mkj1(hi0.v_ub_I,  _dot_row1(5)),
-                                mkj1(hi0.f_id_I,  _dot_row1(6)),
-                                mkj1(hi0.e_ion_I, _dot_row1(7)))
-        end
-        P7 = size(memo.P7_buf, 2) >= C ? memo.P7_buf : zeros(Float64, 7, C)
-        @inbounds for c in 1:C, r in 1:7
-            P7[r, c] = 0.0
-        end
+        # Use the same Jacobian product for one or many active lanes.
+        # A nested scalar dot product here captured the batched loop's
+        # accumulators and boxed each multiply-add.
         @inbounds for ka in 1:nact
             c   = act_buf[ka]
             dT  = ForwardDiff.partials(T_S)[c]
@@ -518,9 +504,7 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, memo::_MetalFixedMemo, pslot::
                 P7[r, c] = s
             end
         end
-        mkjS(v0::Float64, r::Int) = S(v0, ForwardDiff.Partials{C,Float64}(ntuple(c -> @inbounds(P7[r, c]), Val(C))))
-        return HeavyIons{S}(hi0.active, mkjS(hi0.n_I, 1), mkjS(hi0.n_I_ion, 2), mkjS(hi0.ne_I, 3),
-                            mkjS(hi0.S53_I, 4), mkjS(hi0.v_ub_I, 5), mkjS(hi0.f_id_I, 6), mkjS(hi0.e_ion_I, 7))
+        return _pack_ion_lanes(S,hi0,P7)
     end
     if nact == 1
         c1 = @inbounds act_buf[1]
@@ -544,10 +528,6 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, memo::_MetalFixedMemo, pslot::
                             mk1(hi0.v_ub_I,  ForwardDiff.partials(hi1.v_ub_I)[1]),
                             mk1(hi0.f_id_I,  ForwardDiff.partials(hi1.f_id_I)[1]),
                             mk1(hi0.e_ion_I, ForwardDiff.partials(hi1.e_ion_I)[1]))
-    end
-    P7 = size(memo.P7_buf, 2) >= C ? memo.P7_buf : zeros(Float64, 7, C)
-    @inbounds for c in 1:C, r in 1:7
-        P7[r, c] = 0.0
     end
     @inbounds for k0 in 1:8:nact
         nb = min(8, nact - k0 + 1)
@@ -573,9 +553,7 @@ function _metal_ions_fixed_batch1_or_8(::Type{S}, memo::_MetalFixedMemo, pslot::
             P7[7, c] = ForwardDiff.partials(hi8.e_ion_I)[j]
         end
     end
-    mkS(v0::Float64, r::Int) = S(v0, ForwardDiff.Partials{C,Float64}(ntuple(c -> @inbounds(P7[r, c]), Val(C))))
-    return HeavyIons{S}(hi0.active, mkS(hi0.n_I, 1), mkS(hi0.n_I_ion, 2), mkS(hi0.ne_I, 3),
-                        mkS(hi0.S53_I, 4), mkS(hi0.v_ub_I, 5), mkS(hi0.f_id_I, 6), mkS(hi0.e_ion_I, 7))
+    return _pack_ion_lanes(S,hi0,P7)
 end
 
 @inline function _has_outer_lane(x::ForwardDiff.Dual{TagI,ForwardDiff.Dual{TagO,Float64,W},C}, w::Int) where {TagI,TagO,W,C}

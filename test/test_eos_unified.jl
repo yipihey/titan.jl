@@ -225,3 +225,5 @@ _rel(a, b) = abs(a - b) / max(abs(b), 1e-300)
         @test all(isfinite, st.rho) && all(isfinite, st.T)
     end
 end
+
+include("ion_lanes.jl")

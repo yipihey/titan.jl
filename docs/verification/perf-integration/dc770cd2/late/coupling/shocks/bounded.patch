@@ -1,0 +1,29 @@
+--- a/src/hydro/ResidualAssembly.jl
++++ b/src/hydro/ResidualAssembly.jl
+@@ -298,8 +298,11 @@
+-@inline function _momentum_fraction(sL,sR,phi_max)
+-    phi0 = if value(sL) * value(sR) > 0.0
+-        q = abs(value(sL)) <= abs(value(sR)) ? (sL / sR) : (sR / sL)
+-        q2 = q*q
+-        opq2 = 1.0 + q2
+-        (2.0*q2)/(opq2*opq2)
+-    else
+-        zero(sL)
++# Limit the correction from donor to reconstructed momentum only if
++# the net transport contribution to internal energy would be negative.
++# Power is affine in velocity. A donor that also fails cannot guarantee
++# positivity, so keep the endpoint with the larger gas heating rate.
++@inline function _limit_kinetic_work(left,right,candidate,flux,divergence)
++    donor = value(flux) >= 0 ? left : right
++    slope = flux * (right-left)
++    available = 0.5 * slope * (right-left) * (value(flux) >= 0 ? 1 : -1) - divergence
++    cost = slope * (candidate-donor)
++    if value(cost) <= 0 || value(cost) <= value(available)
++        return candidate
+@@ -307 +310,2 @@
+-    return 0.5 * (phi0 + phi_max - sqrt((phi0 - phi_max)^2 + 1.0e-16))
++    value(available) <= 0 && return donor
++    return donor + available / slope
+@@ -782,0 +787,2 @@
++        u_z[k] = _limit_kinetic_work(uθ[k],uθ[k+1],u_z[k],dm_zk,
++                                     _kinetic_divergence(dmdt,uθ,k,nz))
