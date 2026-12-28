@@ -99,3 +99,80 @@ opacity rows in the parent directory and a fresh output directory OUT.
     cmp "$OUT/face.csv" "$s/face.csv"
     julia -t1 --project=. --startup-file=no "$s/benchmark.jl" "$OUT"
     julia -t1 --project=. --startup-file=no test/test_ifront_closure.jl
+
+## Evolving radiation and gas together
+
+[The coupled test](evolve.jl) uses Titan's existing planar grey ideal-gas
+setup, fixed Eulerian mesh, power-law absorption, static variable Eddington
+factors and TR-BDF2. Both gas boundaries are walls. Gravity, convection,
+chemical and nuclear reactions are absent in this synthetic problem.
+Initial temperatures are 10000 and 6666.67 K, densities 10⁻⁸ and
+10⁻¹¹ g cm⁻³. The hotter side starts with unit mass opacity, giving
+a mean free path of 10⁸ cm. Each half spans eight such lengths. The
+right-to-left initial mass opacity ratio is 0.001 × 1.5^3.5.
+Radiation begins isotropic in local equilibrium with zero flux.
+The pressure jump launches material motion.
+
+The inner radiation boundary reflects. The outer radiation boundary
+either reflects or has zero incident intensity. The diagnostic stops at
+0.00083391 s, one quarter hot mean free path divided by c. A signal
+from the outer edge needs 32 times that duration to reach the interface.
+The exact time-dependent transport initial value problem therefore
+has the same central flux in the two cases. Titan's static angular
+closure can respond across the entire domain within a single solve.
+
+[All 96 runs](coupled.csv) reached the same clock. The table gives
+the central flux divided by c a T_hot⁴ at 128 cells per side, 32 steps.
+The two opacity settings agree to the precision shown here.
+
+| Flux tie | Reflecting | Zero incident | Absolute difference | Largest change from 16 to 32 steps |
+|---|---:|---:|---:|---:|
+| Default | 0.0000271 | 0.365728 | 0.365701 | 0.0000130 |
+| Disabled | 0.185401 | 0.162091 | 0.023310 | 0.000536 |
+
+The boundary sensitivity exceeds the measured timestep effect even
+with the flux tie disabled. The static angular sweep still supplies
+pressure ratios. Spatial refinement from 64 to 128 cells per side
+with the default tie changes the two fluxes from 0.0000267 and 0.3896.
+In the 128-cell default tie cases the adjacent hot cell ends at
+10000.28 K and 9997.37 K. The largest sum of absolute step energy
+ledger defects divided by c a T_hot⁴ times duration is 1.67e−11.
+Energy closure alone cannot establish finite propagation speed.
+Disabling the flux tie is a diagnostic and has not been adopted.
+
+In the CSV, n counts cells per side, parts specifies the timestep
+cap as duration/parts and steps counts accepted steps. Gain is the net
+right-half radiation energy change per area normalized by c a T_hot⁴
+times duration, including outer losses. Temperatures are in K and
+interface gas velocity in cm/s.
+
+## Optical response on the actual Run 110 grid
+
+[The frozen probe](response.jl) independently reconstructs the group 2
+angular solve at checkpoint 5324 with zero increments. It checks both
+factor arrays for exact agreement with the residual calculation before
+and after each perturbation. Only one shell's angular source function
+is increased. Neither opacity nor stored radiation energy changes.
+[Selected rows](response.csv) record the source shell, fractional change,
+unperturbed source strength, target shell k, light time from the source's
+outer edge to the target outer face, stage duration (both seconds),
+flux tie weight, face H/J, shell K/J and their absolute changes.
+
+At the outer face of shell 162, a 1% increase in shell 123 changes H/J
+by +1.273e−5 from 0.9975443. A 0.5% increase gives +6.382e−6.
+The earliest radial light time is 47491 s versus 2328 s for this stage.
+At shell 160, which controlled the archived step, the 1% change gives
++1.548e−5. Shell 121 produces no detectable change at either face.
+This measures an instantaneous closure response, not a measured change
+in the gas trajectory or an explanation of the entire timestep drop.
+The optical group uses a static sweep. The time-dependent IR group
+requires its own propagation check.
+
+For the archived project QT, table directory LIT and Run 110 root B,
+run the following with one Julia and BLAS thread. Use a fresh OUT folder.
+Only the three selected target faces are retained in the repository.
+
+    julia --project=. --startup-file=no "$s/evolve.jl" > "$OUT/coupled.csv"
+    julia --project="$QT" --startup-file=no --compiled-modules=existing "$s/response.jl" "$LIT" "$B" "$OUT/all.csv"
+    awk -F, 'NR==1||$4==160||$4==162||$4==166' "$OUT/all.csv" > "$OUT/response.csv"
+    python3 -B "$s/check.py" "$OUT"
