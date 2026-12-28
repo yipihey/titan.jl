@@ -105,3 +105,37 @@ script scripts/compare_cloud_states.py using step 964 for defaults,
 967 for reuse and --h2-precond-reuse for the latter comparisons.
 Run summarize.py with case directories in table order to regenerate
 summary.csv.
+
+## Which equation remains large?
+
+A separate 7a3b90d2 replay recorded the [weighted residual maximum](late/residuals.csv)
+at the start of each linear solve. The aggregate result matched first-40.csv
+exactly, as did every stage field except wall time. Each TR interval has
+length (2 − √2) times the proposed full step. Rebuilt linearizations
+can repeat an iteration number. Outer refreshes restart the counter.
+
+| Full step (s) | Last recorded TR peak | Shell | Equation |
+|---:|---:|---:|---|
+| 24955.88 | 3.43e-5 | 117 | D⁺ |
+| 12477.94 | 4.09e-5 | 117 | H-ionizing energy |
+| 6238.97 | 4.71e-5 | 117 | H-ionizing energy |
+| 3119.49 | 2.98e-5 | 117 | H-ionizing energy |
+| 1559.74 | 2.59e-9 | 117 | H-ionizing energy |
+
+With six groups, row 22 is species 5 and row 12 is group 4 energy
+(13.58994–24.58739 eV). The latter is distinct from LW in group 3.
+Both rows peak in the shell where H₂ is dissociating. The table
+identifies the largest scaled equation before the final update.
+It cannot establish the cause of stagnation or explain why the fifth
+TR attempt failed despite a small residual. Check the update and outer
+convergence criteria before considering changes to numerical tolerances.
+
+To reproduce, apply the [diagnostic patch](late/trace.patch) in an
+isolated clean 7a3b90d2 checkout and rerun the late test. Use a new
+output prefix and allow Julia to rebuild the modified solver.
+
+```sh
+git apply --unidiff-zero "$AUDIT/late/trace.patch"
+julia --project=. --startup-file=no "$FRONT/first.jl" "$LIT" "$B" "$OUT/trace" 40 > "$OUT/trace.log"
+grep '^PEAK,' "$OUT/trace.log" | cut -d, -f2- | diff - <(tail -n +2 "$AUDIT/late/residuals.csv")
+```

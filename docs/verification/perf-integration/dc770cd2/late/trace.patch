@@ -1,0 +1,9 @@
+--- a/src/solver/NewtonKrylov.jl
++++ b/src/solver/NewtonKrylov.jl
+@@ -779,0 +780 @@
++            peak_idx = 1
+@@ -784 +785 @@
+-                v > trueres && (trueres = v)
++                v > trueres && (trueres = v; peak_idx=idx)
+@@ -786,0 +788 @@
++            println("PEAK,",dt,",",it,",",div(peak_idx-1,L.neqn)+1,",",mod1(peak_idx,L.neqn),",",trueres,",",w_row[peak_idx],",",row_mer[peak_idx],",",nk.R0[peak_idx],",",L.ng,",",L.ns)
