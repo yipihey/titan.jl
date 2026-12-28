@@ -99,15 +99,31 @@ const _SPIN_ITERS = 50
 # Re-evaluate the local equilibrium used by the gas solve, now retaining
 # each population vector for the first ray sweep. No radiation history
 # from another iteration or another step is required.
+@noinline function _seed_local_chunk!(ws,field,T,nH,nH2,nHe,nHp,k1::Int,k2::Int)
+    k1 <= k2 || return nothing
+    work = _LocalLevels(field.tables.model,Float64)
+    for k in k1:k2
+        gas = (T[k],nH[k],nH2[k],nHe[k],nHp[k])
+        _local_solution!(work,field,k,gas,_SPIN_TOL,_SPIN_ITERS)
+        copyto!(view(ws.pops,:,k),work.p)
+    end
+    return nothing
+end
+
 function _seed_local!(ws,field,T,nH,nH2,nHe,nHp)
     size(field.β)==size(field.J)==(ws.ntrans,ws.nz) &&
         all(v -> length(v)==ws.nz,(field.ortho,T,nH,nH2,nHe,nHp)) ||
         throw(DimensionMismatch("H₂ guess and transfer grid differ"))
-    work = _LocalLevels(field.tables.model,Float64)
-    for k in 1:ws.nz
-        gas = (T[k],nH[k],nH2[k],nHe[k],nHp[k])
-        _local_solution!(work,field,k,gas,_SPIN_TOL,_SPIN_ITERS)
-        copyto!(view(ws.pops,:,k),work.p)
+    nz = ws.nz
+    nw = min(nz, max(Threads.nthreads(), 1))
+    if nw > 1 && nz >= 16
+        titan_pfor(nw) do tid
+            k1 = ((tid - 1) * nz) ÷ nw + 1
+            k2 = (tid * nz) ÷ nw
+            _seed_local_chunk!(ws,field,T,nH,nH2,nHe,nHp,k1,k2)
+        end
+    else
+        _seed_local_chunk!(ws,field,T,nH,nH2,nHe,nHp,1,nz)
     end
 end
 

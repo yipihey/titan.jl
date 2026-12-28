@@ -1,4 +1,4 @@
-using ..Constants: SIGMA_SB, H_PLANCK, K_BOLTZ, EV_ERG, C_LIGHT
+using ..Constants: SIGMA_SB, H_PLANCK, K_BOLTZ, EV_ERG, C_LIGHT, titan_pfor
 using ..H2Levels: H2Tables
 using ..H2Lines: H2ALIWorkspace, H2Stage, H2MaterialField, material_field!
 using ..H2Lines: SpectralContinuum
@@ -147,39 +147,69 @@ end
 # spontaneous emission independently, with a Planck shape within the band
 # so that 4π ∫ jν dν = ρ emiss[g,k]. Scaling both Bν and its integral by
 # exp(hν_low/kT) avoids 0/0 in cold gas. No division by signed extinction.
-function _line_continuum(x,transitions)
-    pt = get_photo_table(size(x.κ,1),x.edges)
-    groups = [searchsortedlast(pt.lo_ev,H_PLANCK*tr.ν/EV_ERG) for tr in transitions]
-    χ = zeros(length(groups),length(x.T))
-    jν = similar(χ)
-    for g in unique(groups)
-        ids = findall(==(g),groups)
-        ν0 = pt.lo_ev[g]*EV_ERG/H_PLANCK
-        for (k,T) in enumerate(x.T)
+@noinline function _line_continuum_chunk!(χ::Matrix{Float64}, jν::Matrix{Float64},
+                                          x, transitions, pt, group_ids::Vector{Tuple{Int,Float64,Vector{Int}}},
+                                          cia, k1::Int, k2::Int)
+    k1 <= k2 || return nothing
+    has_cia = cia !== nothing
+    @inbounds for (g, ν0, ids) in group_ids
+        for k in k1:k2
+            T = x.T[k]
             norm = 4SIGMA_SB*T^4*_b_group_scaled_bs(pt,g,T)
             norm > 0 && isfinite(norm) || error("Invalid Planck integral in group $g at $T K")
+            ρk = x.ρ[k]
+            χ_gk = ρk*x.κ[g,k]
+            em_norm = ρk*x.emiss[g,k]/norm
+            inv_kT = 1.0/(K_BOLTZ*T)
             for i in ids
                 ν = transitions[i].ν
                 scaled_B = (2H_PLANCK*ν^3/C_LIGHT^2) *
-                    exp(-H_PLANCK*(ν-ν0)/(K_BOLTZ*T))/(-expm1(-H_PLANCK*ν/(K_BOLTZ*T)))
-                χ[i,k] = x.ρ[k]*x.κ[g,k]
-                jν[i,k] = x.ρ[k]*x.emiss[g,k]*(scaled_B/norm)
+                    exp(-H_PLANCK*(ν-ν0)*inv_kT)/(-expm1(-H_PLANCK*ν*inv_kT))
+                χ[i,k] = χ_gk
+                jν[i,k] = em_norm*scaled_B
             end
         end
     end
-    if !isempty(get(x,:cia_sha,""))
-        cia = get_opacity_table(pt.ng,x.edges,x.cia_sha).cia
-        cia.transitions == getproperty.(transitions,:ν) || error("CIA line frequencies changed")
+    if has_cia
         nH,nH2,nHe = x.n
-        for (k,T) in enumerate(x.T)
+        @inbounds for k in k1:k2
+            T = x.T[k]
+            inv_kT = 1.0/(K_BOLTZ*T)
             b = CIA.brackets(cia.spectrum,T)
             for (i,ν) in enumerate(cia.transitions)
                 α = CIA.absorption(cia.spectrum,cia.first_line+i-1,b,nH2[k],nHe[k],nH[k])
                 χ[i,k] += α
-                y = H_PLANCK*ν/(K_BOLTZ*T)
+                y = H_PLANCK*ν*inv_kT
                 jν[i,k] += α*(2H_PLANCK*ν^3/C_LIGHT^2)*exp(-y)/(-expm1(-y))
             end
         end
+    end
+    return nothing
+end
+
+function _line_continuum(x,transitions)
+    nz = length(x.T)
+    pt = get_photo_table(size(x.κ,1),x.edges)
+    groups = [searchsortedlast(pt.lo_ev,H_PLANCK*tr.ν/EV_ERG) for tr in transitions]
+    χ = zeros(length(groups),nz)
+    jν = similar(χ)
+    group_ids = Tuple{Int,Float64,Vector{Int}}[(g, pt.lo_ev[g]*EV_ERG/H_PLANCK, findall(==(g),groups)) for g in unique(groups)]
+    cia = if !isempty(get(x,:cia_sha,""))
+        c = get_opacity_table(pt.ng,x.edges,x.cia_sha).cia
+        c.transitions == getproperty.(transitions,:ν) || error("CIA line frequencies changed")
+        c
+    else
+        nothing
+    end
+    nw = min(nz, max(Threads.nthreads(), 1))
+    if nw > 1 && nz >= 16
+        titan_pfor(nw) do tid
+            k1 = ((tid - 1) * nz) ÷ nw + 1
+            k2 = (tid * nz) ÷ nw
+            _line_continuum_chunk!(χ, jν, x, transitions, pt, group_ids, cia, k1, k2)
+        end
+    else
+        _line_continuum_chunk!(χ, jν, x, transitions, pt, group_ids, cia, 1, nz)
     end
     SpectralContinuum(χ,jν)
 end
@@ -376,7 +406,15 @@ function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
             lines.thermal_accepted += 1
             required = false
         end
-        required && continue
+        if required
+            # If the Newton state is already converged to machine-level step precision with
+            # consistent combined-row flags and local group correction still cannot close the
+            # held gas row, repeating the identical held-field solve cannot make progress.
+            if result.dmax <= 1.0e-3 * cfg.solver.newton_tol && check !== nothing && check.combined == sink[:rad_therm]
+                return (;status..., converged = false)
+            end
+            continue
+        end
         # A predicted iteration cannot close the endpoint. Keep every
         # potential checkpoint on the ordinary, reproducible LTE start.
         guess = cfg.solver.h2_local_start && (θ == 0.5 || predicted) ? field : nothing

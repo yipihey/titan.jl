@@ -20,10 +20,9 @@ function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room;
             i = (k-1)*L.neqn+idx_E(L,g)
             mask[i] && continue
             slope = _group_slope(storage,θ,dm[k],κ[g,k])
-            # A combined thermal row hides the line response from the
-            # gas correction. The radiation row contains -V Λ(Eθ).
-            # Freeze populations, continuum coefficients and transport.
-            if combined[k] && line_slope !== nothing
+            # The radiation row R[idx_E(L,g)] always contains -V Λ_line(Eθ),
+            # whether the thermal row is combined or separate.
+            if line_slope !== nothing
                 slope -= θ*volume*line_slope[g,k]
             end
             isfinite(slope) && slope>0 || continue

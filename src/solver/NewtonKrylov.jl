@@ -413,11 +413,16 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
     w_val_prev        = (L.iw > 0 && cfg.convection.enabled) ? zeros(Float64, st.nz + 1) : Float64[]
     has_heavy_eos     = (cfg.microphysics.eos != :ideal) || (L.ns > 0) || (L.ny > 0)
 
-    # Bank et al. (1985) TR-BDF2 Stage-1 -> Stage-2 band reuse (`θ₁ γ dt == θ₂ C₂ dt`)
+    # Bank et al. (1985) TR-BDF2 Stage-1 -> Stage-2 band reuse (`θ₁ γ dt == θ₂ C₂ dt`).
+    # Require `rad_therm` at `(st, dt)` to match `nk.rad_therm_saved` so a Stage-1 -> Stage-2
+    # `dt` change (`γ dt` vs `C₂ dt`) never solves with a stale combined/separate row split
+    # that disagrees with `H2Coupling._line_snapshot` / `ThermalClosure._correct_thermal_groups!`.
+    sc_init = compute_scales(st, cfg; dt = dt)
     rad_therm_solve::Union{Nothing,Vector{Bool}} = nothing
     if allow_cross_stage_reuse && cfg.solver.use_krylov && has_heavy_eos &&
        cfg.solver.precond_reuse_max > 0 && nk.have_saved_band && nk.saved_theta > 0.0 &&
-       isapprox(nk.saved_theta_dt, θ * dt; rtol = 1.0e-6)
+       isapprox(nk.saved_theta_dt, θ * dt; rtol = 1.0e-6) &&
+       nk.rad_therm_saved == sc_init.rad_therm
         _fill_cross_stage_scales!(nk.r_scale, row_mer, nk.row_mer_saved, row_jmax, nk.row_jmax_saved,
                                   nk.w_reg_saved, cfg, bc, L, nk.nb, θ / nk.saved_theta)
         if L.iw > 0 && cfg.convection.enabled
@@ -445,12 +450,14 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                 trial_pre_cur = LRespCache(st.nz)
             end
         end
-        cs_reuse = (sc_prev !== nothing && prev_dmax_qs <= 0.05) ? sc_prev.cs : nothing
-        sc_it = compute_scales(st, cfg; dt = dt, rad_therm_fixed = rad_therm_solve, cs_cached = cs_reuse)
-        sc_prev = sc_it
-        if rad_therm_solve === nothing
-            rad_therm_solve = copy(sc_it.rad_therm)
+        sc_it = if it == 1
+            rad_therm_solve = copy(sc_init.rad_therm)
+            sc_init
+        else
+            cs_reuse = (sc_prev !== nothing && prev_dmax_qs <= 0.05) ? sc_prev.cs : nothing
+            compute_scales(st, cfg; dt = dt, rad_therm_fixed = rad_therm_solve, cs_cached = cs_reuse)
         end
+        sc_prev = sc_it
         eos_nuc_pre = (use_lcache && warm_pre !== nothing) ? warm_pre : precomp_nuc_eos(st, old, cfg, θ)
         tpre_it = trial_pre_cur
         w_row = _row_weights(st, L, trace_x_weight)   # frozen across trueres, dmax, merit0 and merit1
