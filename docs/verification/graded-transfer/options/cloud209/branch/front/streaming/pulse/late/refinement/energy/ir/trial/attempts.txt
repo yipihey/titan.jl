@@ -1,0 +1,7 @@
+(step = 4916, bins = 1, bin = 1, dt_used = 55773.48577779244, same = true, mode = :trbdf2, niters = 10, err_est = 0.7353418575646945)
+(step = 4916, bins = 2, bin = 1, dt_used = 27886.74288889622, same = true, mode = :trbdf2, niters = 9, err_est = 0.7689393846427557)
+(step = 4916, bins = 2, bin = 2, dt_used = 27886.74288889622, same = true, mode = :trbdf2, niters = 9, err_est = 1.1208618572464666)
+(step = 4916, bins = 4, bin = 1, dt_used = 13943.37144444811, same = true, mode = :trbdf2, niters = 8, err_est = 0.8223846378350201)
+(step = 4916, bins = 4, bin = 2, dt_used = 13943.37144444811, same = true, mode = :trbdf2, niters = 8, err_est = 1.193561889396536)
+(step = 4916, bins = 4, bin = 3, dt_used = 7664.055223294451, same = false, mode = :trbdf2, niters = 8, err_est = 0.931160221244892)
+ERROR: LoadError: Schedule changed

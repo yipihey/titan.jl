@@ -4,7 +4,7 @@ import Titan.PrimordialNet as P
 include(abspath("scripts/graded_held.jl"))
 using Titan.Residuals: _internal_storage, _group_exchange
 
-function measure(s,prev,cfg,bc,L,h,θ,expected,k,initial)
+function measure(s,prev,cfg,bc,L,h,θ,expected,k,initial;observe_ir=nothing)
     saved,field = held[θ]
     @assert saved==expected
     probe = inspect_stage(s,prev,cfg,bc,L,h,θ,field)
@@ -25,25 +25,28 @@ function measure(s,prev,cfg,bc,L,h,θ,expected,k,initial)
              ir=exchange(1),optical=exchange(2),higher=sum(exchange,3:L.ng))
     rest = (de-row.gas_erg)/h-sum(values(rates))
     e = w.en[k]
+    isnothing(observe_ir) || observe_ir(s,prev,probe,w,h,θ,exchange)
     next = build_old_stage(s,cfg)
     (;theta=θ,h,dm,de,e,e0,reloaded=next.e_int[k],m=next.dm[k],T=s.T[k],
       x=s.x_chem[I_H2,k],row.thermal,row.gas_erg,row.continuum_erg,row.scale,rates...,rest)
 end
 
-function run(lit,root,out,levels)
-    k = 120
+function run(lit,root,out,levels,step_arg="4916";observe_ir=nothing)
+    step = parse(Int,step_arg)
+    k = Dict(4916=>120,5092=>121)[step]
     tables = replay_tables(lit,root)
-    start,cfg = load_checkpoint(joinpath(root,"ck/ck_000004915.h5"))
+    start,cfg = load_checkpoint(joinpath(root,"ck","ck_"*lpad(string(step-1),9,'0')*".h5"))
     initial = build_old_stage(start,cfg)
     function observe(before,stage,st,cfg,bc,L,info,lines,res,ledger)
         old = build_old_stage(before,cfg)
         history = combine_bdf2_old(before,stage,cfg;bc,old_n=old)
+        observer = isnothing(observe_ir) ? nothing : observe_ir(info,k,cfg,bc,L,out)
         for (s,p,θ,h,rows) in ((stage,old,0.5,GAMMA*info.dt_used,lines.midpoint_rows),
                                (st,history,1.,C2*info.dt_used,lines.endpoint_rows))
-            a = measure(s,p,cfg,bc,L,h,θ,rows,k,initial)
+            a = measure(s,p,cfg,bc,L,h,θ,rows,k,initial;observe_ir=observer)
             Experiment.append_row(joinpath(out,"stages.csv"),(;info.step,info.bins,info.bin,k,a...))
         end
     end
-    refine_cloud_step(tables,root,out,4916,[1<<i for i in 0:parse(Int,levels)-1];observe)
+    refine_cloud_step(tables,root,out,step,[1<<i for i in 0:parse(Int,levels)-1];observe)
 end
-run(ARGS...)
+abspath(PROGRAM_FILE)==(@__FILE__) && run(ARGS...)

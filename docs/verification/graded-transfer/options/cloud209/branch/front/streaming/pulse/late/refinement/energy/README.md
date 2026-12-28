@@ -46,3 +46,6 @@ f="$e/refinement/energy"
 julia --project="$QT" --startup-file=no --compiled-modules=existing "$f/stages.jl" "$LIT" "$B" "$OUT/grid/energy" 4
 PYTHONPATH=scripts python3 -B "$f/integrate.py" "$OUT/grid/energy"
 ```
+
+The [infrared face audit](ir/README.md) repeats the test in the next
+shell and separates outgoing ray power from the matching correction.
