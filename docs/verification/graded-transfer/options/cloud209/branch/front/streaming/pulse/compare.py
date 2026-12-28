@@ -45,7 +45,8 @@ def summarize(ref,trial,fields=FIELDS):
 
 
 def compare(root,out,dest,*,variants=("intermediate","trial"),
-            first=3629,last=3687,target=(136594496840000.,0.),front=None):
+            first=3629,last=3687,target=(136594496840000.,0.),front=None,
+            tolerance_factors=None,reference="reference"):
     def ck(i):
         return root/"ck"/f"ck_{i:09d}.h5"
     cfg,start,initial = read(ck(first),precise=True)
@@ -53,13 +54,14 @@ def compare(root,out,dest,*,variants=("intermediate","trial"),
     samples,work = [],[]
     paths = {}
     nominal = checkpoint_config(cfg)
-    tight = checkpoint_config(cfg)
-    tight["solver"]["dterr_rtol"] /= 4
-    labels = ["reference",*variants]
-    if (out/"tight").exists():
+    factors = {"tight":0.25} if tolerance_factors is None else tolerance_factors
+    labels = [reference,*variants]
+    if tolerance_factors is None and (out/"tight").exists():
         labels.append("tight")
     for label in labels:
         directory = out/label
+        trial = checkpoint_config(cfg)
+        trial["solver"]["dterr_rtol"] *= factors.get(label,1.)
         for r in ledger(directory/"inputs.csv"):
             if file_digest(ck(int(r["step"])))!=r["hash"]:
                 raise ValueError("Changed source")
@@ -75,7 +77,7 @@ def compare(root,out,dest,*,variants=("intermediate","trial"),
         for j,(i,path) in enumerate(files):
             c,t,s = read(path,precise=True,include_h2=False)
             sec = remaining(start,t)
-            expected = tight if label=="tight" and j else nominal
+            expected = trial if j else nominal
             if i!=first+j or checkpoint_config(c)!=expected or initial["r"]!=s["r"] or (rows and sec<=rows[-1]["seconds"]):
                 raise ValueError("Incompatible trajectory")
             def lum(k):
@@ -104,7 +106,7 @@ def compare(root,out,dest,*,variants=("intermediate","trial"),
                          gmres=total("gmres","gmres"),newton=total("newton","niters")))
     write(dest/"curves.csv",samples)
     write(dest/"errors.csv",[dict(label=label,**row) for label in variants
-                             for row in summarize(paths["reference"],paths[label],fields)])
+                             for row in summarize(paths[reference],paths[label],fields)])
     if "tight" in paths:
         write(dest/"tight-errors.csv",[
             dict(label=label,**row) for label in labels if label!="tight"

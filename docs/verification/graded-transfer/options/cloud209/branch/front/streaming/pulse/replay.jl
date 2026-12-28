@@ -2,7 +2,8 @@
 # Trial uses the same source plus optical.patch in a separate checkout.
 include(abspath("scripts/graded_line_interval.jl"))
 
-function run_pulse(lit,root,out,mode; first_step=3629, last_step=3687, target=136594496840000.)
+function run_pulse(lit,root,out,mode; first_step=3629, last_step=3687, target=136594496840000.,
+                   rtol_factor=1.)
     mode in ("reference","trial","tight") || error("Unknown pulse path")
     (;cfg,bc) = Experiment.restore(root)
     tables = replay_tables(lit,cfg)
@@ -17,12 +18,11 @@ function run_pulse(lit,root,out,mode; first_step=3629, last_step=3687, target=13
     end
     first = mode=="reference" ? last_step-1 : first_step
     start = checkpoint(first)
-    @assert refinement_clock(start)<(target,0.)<refinement_clock(checkpoint(last_step))
-    if mode=="tight"
-        # Quarter the global curvature tolerance to target half steps
-        # for smooth evolution, including changes of the limiting family.
+    @assert refinement_clock(start)<(target,0.)<=refinement_clock(checkpoint(last_step))
+    @assert isfinite(rtol_factor) && rtol_factor>0 && (mode=="trial" || rtol_factor==1.)
+    if mode=="tight" || rtol_factor!=1.
         settings = Titan.Config.config_to_dict(cfg)
-        settings["solver"]["dterr_rtol"] /= 4
+        settings["solver"]["dterr_rtol"] *= (mode=="tight" ? 0.25 : rtol_factor)
         cfg = Titan.Config.config_from_dict(settings)
         @assert Titan.Config.config_to_dict(cfg)==settings
     end
