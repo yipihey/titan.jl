@@ -56,3 +56,5 @@ thread. Run from the analysis checkout.
         julia --project="$QT" --startup-file=no --compiled-modules=existing "$t/replay.jl" "$LIT" "$B" "$OUT/x$m" "$m" || exit 1
     done
     PYTHONPATH=scripts python3 -B "$t/analyze.py" "$B" "$OUT" "$OUT/results"
+
+The [next shell study](next/README.md) tests the same fourfold change and a one-step growth limit after error rejection.

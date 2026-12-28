@@ -44,6 +44,25 @@ def summarize(ref,trial,fields=FIELDS):
                    end_delta=delta[-1],integral_fraction=area(delta)/area(a) if area(a) else "")
 
 
+def accepted_errors(path,fields,labels,reference):
+    """Interpolate only the fine trajectory to each trial's accepted clocks."""
+    paths = {label:[] for label in labels}
+    for row in ledger(path):
+        paths[row["label"]].append({k:float(row[k]) for k in ("seconds",*fields)})
+    fine = paths[reference]
+    samples = []
+    for label,rows in paths.items():
+        if label==reference:
+            continue
+        for key in fields:
+            peak = max(abs(r[key]) for r in fine)
+            delta = max(abs(r[key]-at(fine,r["seconds"],key)) for r in rows)
+            samples.append(dict(label=label,field=key,max_abs=delta,
+                                relative_sup=delta/peak if peak else "",
+                                end_delta=rows[-1][key]-fine[-1][key]))
+    return paths,samples
+
+
 def compare(root,out,dest,*,variants=("intermediate","trial"),
             first=3629,last=3687,target=(136594496840000.,0.),front=None,
             tolerance_factors=None,reference="reference"):

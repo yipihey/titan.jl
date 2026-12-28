@@ -1,0 +1,5 @@
+label,wall_s,newton_retries,error_retries
+reference,3180.144050705,0,8
+trial,2031.671176625,0,5
+hold,2501.927833542,0,3
+tight,4677.553166709,0,5

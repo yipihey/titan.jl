@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from compare import at, compare, ledger, read, write, summarize
+from compare import accepted_errors, compare, ledger, read, write, summarize
 
 FACTORS = {"x1":1, "x4":4, "x64":64, "x0.25":0.25}
 
@@ -12,20 +12,9 @@ def analyze(root,out,dest):
     compare(root,out,dest,reference="x1", variants=("x4","x64","x0.25"),first=4915,last=4931,
             target=(136594543667000.,0.),front=120,tolerance_factors=FACTORS)
     fields = ("T120","H2_120","L125","T_c")
-    paths = {label:[] for label in FACTORS}
-    for row in ledger(dest/"curves.csv"):
-        paths[row["label"]].append({k:float(row[k]) for k in ("seconds",*fields)})
+    paths,samples = accepted_errors(dest/"curves.csv",fields,FACTORS,"x0.25")
     write(dest/"fine.csv",[dict(label=label,**r) for label in FACTORS if label!="x0.25"
                            for r in summarize(paths["x0.25"],paths[label],fields)])
-    fine = paths["x0.25"]
-    samples = []
-    for label, rows in paths.items():
-        if label=="x0.25":
-            continue
-        for key in fields:
-            peak = max(abs(r[key]) for r in fine)
-            delta = max(abs(r[key]-at(fine,r["seconds"],key)) for r in rows)
-            samples.append(dict(label=label,field=key,max_abs=delta,relative_sup=delta/peak))
     write(dest/"accepted.csv",samples)
     costs, errors = [], []
     for label in FACTORS:
