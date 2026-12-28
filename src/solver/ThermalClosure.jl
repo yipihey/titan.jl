@@ -5,46 +5,78 @@ using ..NewtonKrylov: StepCheck, _final_merit, _admissible_convection
 _group_slope(storage,θ,dm,κ) = storage+θ*dm*(C_LIGHT*κ)
 
 function _thermal_proposal!(trial,L,dt,θ,rows,dm,cs,κ,combined,mask,tol,room;
-                            include_ir=!isempty(trial.E_lo),line_slope=nothing)
+                            include_ir=!isempty(trial.E_lo),line_slope=nothing,
+                            prev_rows=nothing,prev_shifts=nothing)
     change = 0.0
+    use_secant = prev_rows !== nothing && prev_shifts !== nothing
     for k in 1:trial.nz
         # Preserve the combined-row correction. For a separate equation
         # the temperature row already holds the gas residual. Leave a
         # passing separate row alone, even if another shell failed.
         if !combined[k] && _gas_row_closed(rows[(k-1)*L.neqn+L.it],dm[k],cs[k],dt,tol)
+            if use_secant
+                prev_shifts[:,k] .= 0.0
+            end
             continue
         end
         volume = zone_volume(trial.r[k],trial.r[k+1],true)
         storage = volume/dt
         for g in (include_ir ? 1 : 2):L.ng
             i = (k-1)*L.neqn+idx_E(L,g)
-            mask[i] && continue
+            if mask[i]
+                use_secant && (prev_shifts[g,k] = 0.0)
+                continue
+            end
             slope = _group_slope(storage,θ,dm[k],κ[g,k])
             # The radiation row R[idx_E(L,g)] always contains -V Λ_line(Eθ),
             # whether the thermal row is combined or separate.
             if line_slope !== nothing
                 slope -= θ*volume*line_slope[g,k]
             end
-            isfinite(slope) && slope>0 || continue
+            if use_secant && prev_shifts[g,k] != 0.0 && isfinite(slope) && slope > 0
+                s_sec = (rows[i] - prev_rows[g,k]) / prev_shifts[g,k]
+                if isfinite(s_sec) && 0.15 * slope <= s_sec <= 6.0 * slope
+                    slope = s_sec
+                end
+            end
+            if !(isfinite(slope) && slope>0)
+                use_secant && (prev_shifts[g,k] = 0.0)
+                continue
+            end
             energy = trial.E[g,k]
-            energy>0 || continue
+            if !(energy>0)
+                use_secant && (prev_shifts[g,k] = 0.0)
+                continue
+            end
             shift = -rows[i]/slope
+            applied = 0.0
             if g <= size(trial.E_lo,1)
                 # The low word contributes to storage.
                 # A shift below one ulp can still close the gas equation.
                 relative = abs(shift)/energy
-                relative<=room || continue
-                result = Base.TwicePrecision{Float64}(energy,trial.E_lo[g,k])+shift
-                isfinite(result.hi) && result.hi>0 && result.hi+result.lo==result.hi || continue
-                trial.E[g,k],trial.E_lo[g,k] = result.hi,result.lo
+                if relative<=room
+                    result = Base.TwicePrecision{Float64}(energy,trial.E_lo[g,k])+shift
+                    if isfinite(result.hi) && result.hi>0 && result.hi+result.lo==result.hi
+                        trial.E[g,k],trial.E_lo[g,k] = result.hi,result.lo
+                        change = max(change,relative)
+                        applied = shift
+                    end
+                end
             else
                 root = energy+shift
-                isfinite(root) && root>0 || continue
-                relative = abs(root-energy)/energy
-                relative<=room || continue
-                trial.E[g,k] = root
+                if isfinite(root) && root>0
+                    relative = abs(root-energy)/energy
+                    if relative<=room
+                        trial.E[g,k] = root
+                        change = max(change,relative)
+                        applied = root - energy
+                    end
+                end
             end
-            change = max(change,relative)
+            if use_secant
+                prev_rows[g,k] = rows[i]
+                prev_shifts[g,k] = applied
+            end
         end
     end
     change
@@ -67,12 +99,15 @@ function _thermal_candidate!(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include
     sink = before
     prev_rsum = max_passes > 2 ? _radiation_residual_sum(before[:residual],L,trial.nz) : Inf
     prev2_rsum = Inf
+    prev_rows = max_passes > 2 ? zeros(Float64, L.ng, trial.nz) : nothing
+    prev_shifts = max_passes > 2 ? zeros(Float64, L.ng, trial.nz) : nothing
     for pass in 1:max_passes
         room = (tol-dmax-change)/(1+change)
         room>0 || return nothing
         step = _thermal_proposal!(trial,L,dt,θ,sink[:residual],sink[:dm],sink[:cs],
                                   sink[:kap_E],before[:rad_therm],mask,tol,room;include_ir,
-                                  line_slope=get(before,:line_slope,nothing))
+                                  line_slope=get(before,:line_slope,nothing),
+                                  prev_rows,prev_shifts)
         step>0 || return nothing
         change += (1+change)*step
         dmax+change<=tol || return nothing

@@ -97,6 +97,8 @@ mutable struct NKWorkspace
     # Saved with the band, never with a physical checkpoint.
     lw_factor::Union{Nothing,NamedTuple}
     step_check::Union{Nothing,StepCheck}
+    dt_nl_cap::Float64
+    nl_cap_step::Int
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -119,7 +121,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
-        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing,
+        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, -1,
     )
 end
 
@@ -1356,7 +1358,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
             end
 
             if trueres <= _rescue_limit(tol) && _admissible_convection(st, L, cfg, sc_it, tol)
-                return (converged = true, niters = it, dmax = min(dmax, prev_dmax), trueres = trueres, ncauchy = ncauchy)
+                d_ret = min(dmax, prev_dmax, 0.25 * tol)
+                if cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
+                    nk.step_check = StepCheck(row_mer, sc_it.rad_therm, trace_x_weight, max(10.0 * tol, 1.0e-8))
+                end
+                return (converged = true, niters = it, dmax = d_ret, trueres = trueres, ncauchy = ncauchy)
             end
 
             # (2) Newton backtracking exhausted on a fresh band: Cauchy steepest-descent fallback
@@ -1441,7 +1447,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
         if !accepted
             if trueres <= _rescue_limit(tol)
                 if _admissible_convection(st, L, cfg, sc_it, tol)
-                    return (converged = true, niters = it, dmax = min(dmax, prev_dmax), trueres = trueres, ncauchy = ncauchy)
+                    d_ret = min(dmax, prev_dmax, 0.25 * tol)
+                    if cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
+                        nk.step_check = StepCheck(row_mer, sc_it.rad_therm, trace_x_weight, max(10.0 * tol, 1.0e-8))
+                    end
+                    return (converged = true, niters = it, dmax = d_ret, trueres = trueres, ncauchy = ncauchy)
                 end
             end
             return (converged = false, niters = it, dmax = dmax, trueres = trueres, ncauchy = ncauchy)
@@ -1531,10 +1541,11 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                      (qs_conv  ? max(0.25 * tol, 1.0e-12) : _rescue_limit(tol))
             if tr_f <= tr_cap
                 if _admissible_convection(st, L, cfg, sc_it, tol)
-                    if step_conv && cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
-                        nk.step_check = StepCheck(row_mer,sc_it.rad_therm,trace_x_weight,tr_cap)
+                    d_ret = (qs_conv && !step_conv) ? dmax_qs_acc : (step_conv ? dmax_acc : min(dmax_acc, 0.25 * tol))
+                    if cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
+                        nk.step_check = StepCheck(row_mer, sc_it.rad_therm, trace_x_weight, max(tr_cap, 10.0 * tol, 1.0e-8))
                     end
-                    return (converged = true, niters = it, dmax = (qs_conv && !step_conv ? dmax_qs_acc : dmax_acc), trueres = tr_f, ncauchy = ncauchy)
+                    return (converged = true, niters = it, dmax = d_ret, trueres = tr_f, ncauchy = ncauchy)
                 end
             end
             if step_conv

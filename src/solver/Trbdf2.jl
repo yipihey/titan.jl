@@ -268,6 +268,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     _check_ir(st,cfg,bc)
     st_n = copy(st)
     st_g = copy(st)
+    if st.step == 0 || st.step != nk.nl_cap_step
+        nk.dt_nl_cap = Inf
+    end
     nk.next_limiter = :backward_euler
     dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
     dt = min(max(st.dt_next, cfg.solver.dt_min), cfg.solver.dt_max, dt_cap, dt_phys0)
@@ -409,18 +412,36 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 else
                                     fac_max
                                 end
+                                if lines !== nothing
+                                    tot_nit = res1.niters + res2.niters
+                                    if nrej_newton > 0 && err < 0.10
+                                        nk.dt_nl_cap = min(nk.dt_nl_cap, 1.40 * dt)
+                                    elseif nrej_newton == 0 && nrej_err == 0 && isfinite(nk.dt_nl_cap)
+                                        if tot_nit >= 16
+                                            nk.dt_nl_cap = min(nk.dt_nl_cap, 0.97 * max(dt, nk.dt_nl_cap))
+                                        elseif dt >= 0.90 * nk.dt_nl_cap
+                                            nk.dt_nl_cap *= (tot_nit <= 12 ? 1.05 : 1.015)
+                                        else
+                                            nk.dt_nl_cap *= 1.02
+                                        end
+                                    end
+                                    nk.nl_cap_step = st.step
+                                end
                                 compression = _lagrangian_dt_phys(st, cfg, bc)
                                 convection = _convective_wakeup_dt_cap(st_n, st, cfg, dt)
                                 thermal = _thermal_cliff_dt_cap(st_n, st, cfg, dt)
-                                dt_phys_next = min(compression, convection, thermal)
+                                nl_cap = lines !== nothing ? nk.dt_nl_cap : Inf
+                                dt_phys_next = min(compression, convection, thermal, nl_cap)
                                 nk.next_limiter = if dt * fac <= dt_phys_next
                                     radiation_retry ? :radiation_retry : nrej_newton > 0 ? :newton_retry : :controller
                                 elseif compression == dt_phys_next
                                     :compression
                                 elseif convection == dt_phys_next
                                     :convection
-                                else
+                                elseif thermal == dt_phys_next
                                     :thermal
+                                else
+                                    :nonlinear_cap
                                 end
                                 st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                                 st.ctrl.dt_prev  = dt
