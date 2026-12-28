@@ -59,8 +59,34 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
     is_eul = cfg.mesh.mode != :lagrangian
     is_fixed_eul = cfg.mesh.mode == :eulerian
     rc1 = is_fixed_eul ? [0.5 * (st_1.r[m] + st_1.r[m + 1]) for m in 1:nz] : Float64[]
+    k_shock_pair = is_fixed_eul ? _accretion_shock_pair(st_n, st_1) : 0
     sph = is_spherical(cfg.mesh)
     dt_c = Inf
+    if sph && k_shock_pair > 0 && k_shock_pair + 2 <= nz
+        kp1 = k_shock_pair + 1
+        r_in  = st_1.r[kp1]
+        r_out = st_1.r[kp1 + 1]
+        if r_in > 0.0 && r_out > r_in
+            ln_q = log(r_out / r_in)
+            m_smooth = st_1.m[k_shock_pair]
+            for m in k_shock_pair:min(kp1, nz)
+                Tm = st_1.T[m]
+                w_m = Tm <= 4000.0 ? 0.0 : (Tm >= 9000.0 ? 1.0 : ((Tm - 4000.0) / 5000.0))
+                m_smooth += w_m * max(st_1.m[m + 1] - st_1.m[m], 0.0)
+            end
+            j1 = kp1 + 1
+            j2 = min(kp1 + 2, nz)
+            ρ_f1 = 0.5 * (st_1.rho[j1 - 1] + st_1.rho[j1])
+            ρ_f2 = 0.5 * (st_1.rho[j2 - 1] + st_1.rho[j2])
+            md1 = -4.0 * π * st_1.r[j1]^2 * ρ_f1 * st_1.u[j1]
+            md2 = -4.0 * π * st_1.r[j2]^2 * ρ_f2 * st_1.u[j2]
+            md_in = 0.5 * (max(md1, 0.0) + max(md2, 0.0))
+            if m_smooth > 0.0 && md_in > 0.0
+                dt_swell = 0.080 * m_smooth * ln_q / md_in
+                dt_swell < dt_c && (dt_c = dt_swell)
+            end
+        end
+    end
     @inbounds for k in 1:nz
         ρ0 = st_n.rho[k]
         ρ1 = st_1.rho[k]
@@ -104,6 +130,9 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
         T1 = st_1.T[k]
         (T0 > 0.0 && T1 > 0.0) || continue
         (max(T0, T1) >= 2800.0 && min(T0, T1) <= 25000.0) || continue
+        if k_shock_pair > 0 && (k == k_shock_pair || k == k_shock_pair + 1)
+            continue
+        end
         dlnT = abs(log(T1 / T0))
         if dlnT > 0.22
             dt_k = max(0.22 * dt / dlnT, 0.25 * dt)

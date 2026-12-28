@@ -5,6 +5,38 @@
     (;family,k,component,value,weight,scale,before,mid,after)
 end
 
+# Outermost hot optically deep post-shock core shell `k_hot` (`(k_hot, k_hot + 1)` 2-zone viscous
+# shock-capture transition pair) when bounded immediately outside by dense (`ρ Δr >= 100 g cm⁻²`)
+# cold supersonic infall. Returns `0` when no dense supersonic accretion shock exists.
+@inline function _accretion_shock_pair(st_n::SimState, st_1::SimState)
+    nz = st_1.nz
+    nz >= 6 || return 0
+    k_hot = 0
+    @inbounds for k in 1:(nz - 2)
+        dr = st_1.r[k + 1] - st_1.r[k]
+        cs_est = 1.3e4 * sqrt(max(st_1.T[k], 1.0))
+        if st_n.T[k] >= 7500.0 && st_1.T[k] >= 7500.0 && dr > 0.0 &&
+           st_1.rho[k] * dr >= 2.0e2 && abs(st_1.u[k]) < 0.65 * cs_est
+            k_hot = k
+        elseif k_hot > 0
+            break
+        end
+    end
+    k_hot >= 3 || return 0
+    kp1 = k_hot + 1
+    kp2 = min(k_hot + 2, nz)
+    dr1 = st_1.r[kp1 + 1] - st_1.r[kp1]
+    (dr1 > 0.0 && st_1.rho[kp1] * dr1 >= 1.0e2) || return 0
+    (st_n.T[kp2] < 6000.0 && st_1.T[kp2] < 6800.0) || return 0
+    u_ahead = min(st_1.u[kp1], st_1.u[kp1 + 1], st_1.u[min(kp1 + 2, nz + 1)])
+    u_ahead < -3.0e5 || return 0
+    abs(st_1.u[k_hot]) < 0.45 * abs(u_ahead) || return 0
+    m_in = st_1.m[kp1]
+    dm_1 = st_1.m[kp1 + 1] - m_in
+    (m_in > 0.0 && dm_1 <= 0.65 * m_in) || return 0
+    return k_hot
+end
+
 """Normalized TR-BDF2 curvature and its controlling term.
 
 Indices are one based. u and w use a face and a speed scale. All
@@ -118,7 +150,9 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
 
     k_bleach_single = 0
     k_recomb_single = 0
+    k_shock_pair    = 0
     if cfg.mesh.mode == :eulerian && ns >= 4
+        k_shock_pair = _accretion_shock_pair(st_n, st_1)
         n_bl = 0
         n_rc = 0
         @inbounds for k in 2:nz
@@ -145,14 +179,18 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
 
     @inbounds for k in 1:nz
         wc = w_core[k]
+        is_sh = (k_shock_pair > 0 && (k == k_shock_pair || k == k_shock_pair + 1))
         w_ifr = if (k_bleach_single > 0 && k == k_bleach_single) || (k_recomb_single > 0 && k == k_recomb_single)
             clamp(0.8 * rtol, 0.01, 1.0)
         elseif (k_bleach_single > 0 && k == k_bleach_single + 1 && st_1.x_chem[1, k] < 0.50) ||
                (k_recomb_single > 0 && k == k_recomb_single + 1 && st_1.x_chem[1, k] < 0.50)
             clamp(5.0 * rtol, 0.05, 1.0)
+        elseif is_sh
+            clamp(4.0 * rtol, 0.05, 0.20)
         else
             1.0
         end
+        w_x = is_sh ? min(w_ifr, clamp(1.5 * rtol, 0.02, 0.08)) : w_ifr
         e_rho = wc * fac * abs((log(st_1.rho[k]) - log(st_g.rho[k])) * inv_1g -
                                (log(st_g.rho[k]) - log(st_n.rho[k])) * inv_g) / rtol
         e_T   = wc * w_ifr * fac * abs((log(st_1.T[k])   - log(st_g.T[k]))   * inv_1g -
@@ -197,7 +235,7 @@ function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanCo
         end
         if ns > 0
             # Include the factor in the reported weight so diagnostics use the global rtol.
-            wx = wc * w_ifr / cfg.solver.chemistry_rtol_factor
+            wx = wc * w_x / cfg.solver.chemistry_rtol_factor
             for s in 1:ns
                 xflr = s <= 4 ? 5.0e-2 : 0.50
                 lx1 = log(st_1.x_chem[s, k] + xflr)

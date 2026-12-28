@@ -54,6 +54,16 @@ end
 
 _photo(τ) = (k = findlast(>(2 / 3), τ); k === nothing ? 0 : k)
 
+function _photo_interp(τ::AbstractVector, r::AbstractVector)
+    k = findlast(>(2 / 3), τ)
+    k === nothing && return (0, 0.0, NaN)
+    if k < length(r) && τ[k] > τ[k + 1]
+        α = clamp((τ[k] - (2 / 3)) / (τ[k] - τ[k + 1]), 0.0, 1.0)
+        return (k, α, Float64(r[k] + α * (r[k + 1] - r[k])))
+    end
+    return (k, 0.0, Float64(r[k]))
+end
+
 """
     explorer_frame(st, cfg; bc, L = EqLayout(cfg), dt = ..., sink = Dict{Symbol,Any}()) -> ExplorerFrameData
 
@@ -216,9 +226,10 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     sn = String[]; sv = Float64[]
     adds!(k, v) = (push!(sn, k); push!(sv, Float64(v)); nothing)
     surface = surfaces(st, cfg)
-    kph = _photo(τR)
-    Lph = kph == 0 ? NaN : Lrad[kph]
-    Teff = (kph == 0 || !(Lph > 0)) ? NaN : (Lph * L_SUN / (A[kph] * SIGMA_SB))^0.25
+    kph, αph, rph_cm = _photo_interp(τR, r)
+    Lph = kph == 0 ? NaN : (kph < nb ? ((1.0 - αph) * Lrad[kph] + αph * Lrad[kph + 1]) : Lrad[kph])
+    Aph = kph == 0 ? NaN : face_area(rph_cm, sph)
+    Teff = (kph == 0 || !(Lph > 0 && Aph > 0)) ? NaN : (Lph * L_SUN / (Aph * SIGMA_SB))^0.25
     j4 = findfirst(>=(1e4 * R_SUN), r)
     adds!("step", st.step); adds!("t_yr", st.time / YR_S); adds!("dt_s", st.dt)
     adds!("logn_c", _l10(ρ[1] / M_H)); adds!("T_c", T[1])
@@ -227,7 +238,7 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     for key in keys(surface)
         adds!(string(key), surface[key])
     end
-    adds!("r_ph", kph == 0 ? NaN : r[kph] / R_SUN); adds!("T_eff_lum", Teff); adds!("L_ph", Lph)
+    adds!("r_ph", kph == 0 ? NaN : rph_cm / R_SUN); adds!("T_eff_lum", Teff); adds!("L_ph", Lph)
     adds!("Mdot_1e4", j4 === nothing ? NaN : md[j4]); adds!("u_min", minimum(st.u) / 1e5)
     dm = has(:dm) ? sink[:dm] : nanv
     Ln = has(:eps_nuc) ? sum(sink[:eps_nuc] .* dm) / L_SUN : NaN
@@ -237,11 +248,14 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     adds!("L_3a", pr[6] + pr[7]); adds!("L_heavy", pr[8] + pr[9])
     adds!("nz", n); adds!("time_s", st.time)
     adds!("time_lo_s", st.time_lo)
-    adds!("L_conv_ph", kph == 0 ? NaN : Lcv[kph]); adds!("L_cond_ph", kph == 0 ? NaN : Lcd[kph])
+    Lcv_ph = kph == 0 ? NaN : (kph < nb ? ((1.0 - αph) * Lcv[kph] + αph * Lcv[kph + 1]) : Lcv[kph])
+    Lcd_ph = kph == 0 ? NaN : (kph < nb ? ((1.0 - αph) * Lcd[kph] + αph * Lcd[kph + 1]) : Lcd[kph])
+    adds!("L_conv_ph", Lcv_ph); adds!("L_cond_ph", Lcd_ph)
     for g in 1:ng
-        kg = _photo(τg[g])
-        adds!("r_ph_$g", kg == 0 ? NaN : r[kg] / R_SUN)
-        adds!("L_ph_$g", kg == 0 ? NaN : A[kg] * st.F[g, kg] / L_SUN)
+        kg, αg, rg_cm = _photo_interp(τg[g], r)
+        adds!("r_ph_$g", kg == 0 ? NaN : rg_cm / R_SUN)
+        Lg_ph = kg == 0 ? NaN : (kg < nb ? ((1.0 - αg) * A[kg] * st.F[g, kg] + αg * A[kg + 1] * st.F[g, kg + 1]) / L_SUN : A[kg] * st.F[g, kg] / L_SUN)
+        adds!("L_ph_$g", Lg_ph)
     end
     if lines !== nothing
         ws = lines.ws
