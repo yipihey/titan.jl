@@ -80,3 +80,5 @@ output directory. All method substitutions are process-local.
 
 The last command verifies the committed records. For the fresh outputs,
 copy check.py into OUT and run it there as well.
+
+The [planar interface benchmarks](slab/README.md) compare both means with analytic smooth and discontinuous profiles at increasing resolution.

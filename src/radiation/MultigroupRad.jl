@@ -6,7 +6,7 @@ Key v2 design properties:
   unified code path with lab-frame radiation energy conservation in EVERY group.
 - Exact, C∞, ForwardDiff-safe Planck group fractions `planck_group_fracs` summing to 1
   to machine precision.
-- Scharfetter-Gummel `SLABFLUX` interface opacity and smooth `FLUXTIE` / `SLABTIE`.
+- Depth-dependent `SLABFLUX` interface opacity and smooth `FLUXTIE` / `SLABTIE`.
 """
 module MultigroupRad
 
@@ -113,10 +113,14 @@ end
 Interface effective opacity `avchi` [cm² g⁻¹] between zones `j-1` and `j`:
 - Standard mass-weighted arithmetic mean `(dm_m * χ_m + dm_p * χ_p) / (dm_m + dm_p)` when `slab_flux == false`
   or optically thin (`τ_m + τ_p ≤ 0.05`).
-- When `slab_flux == true` and `τ_m + τ_p ≥ 0.50`, uses the `n = 2` (`χ ∝ (τ + τ_0)²`) geometric slab mean
-  `√(χ_m * χ_p)` from the `POPIII_SLABFLUX` family, avoiding both `n = 1` photospheric blackout/fold damming
-  and `n = ∞` over-cooling oscillations in convective stellar envelopes, with a smooth log-opacity ramp across
-  `0.05 < τ_m + τ_p < 0.50`.
+- When `slab_flux == true` and `τ_m + τ_p ≥ 0.50`, uses `√(χ_m * χ_p)`.
+  This integrates opacity exactly between point samples when the inverse
+  square root of opacity is linear in mass column. The transition blends
+  the logarithms of the two means over `0.05 < τ_m + τ_p < 0.50`.
+
+Here τ denotes the optical depth across each half-zone using the face
+area. Neither mean guarantees accurate transport at a discontinuous
+surface. The absorbing-front correction and flux tie are separate.
 """
 @inline function interface_chi(chi_m, chi_p, dm_m, dm_p, A_j, slab_flux::Bool)
     m_tot = dm_m + dm_p

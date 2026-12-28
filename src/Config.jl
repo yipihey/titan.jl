@@ -38,7 +38,7 @@ Base.@kwdef struct RadiationConfig
     edges_ev::Vector{Float64} = collect(DEFAULT_MG6_EDGES_EV)
     t_cmb::Float64         = 54.5          # outer incident blackbody temperature [K]
     outer_bc::Symbol       = :cmb          # :cmb, :zero_incident, :marshak
-    slab_flux::Bool        = true          # Scharfetter-Gummel sub-zone interface opacity
+    slab_flux::Bool        = true          # blend toward geometric interface opacity at high depth
     slab_tie::Bool         = true          # thin-zone flux tie on slab operator
     flux_tie_lo::Float64   = 0.1           # lower optical-depth ramp for flux tie
     flux_tie_hi::Float64   = 1.0           # upper optical-depth ramp for flux tie

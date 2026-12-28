@@ -8,6 +8,29 @@ using Titan.Config
 using Titan.MultigroupRad: interface_chi, flux_tie_weight
 using Titan.Residuals: _absorbing_front_chi, _face_tie
 
+@testset "Planar constant-flux diffusion" begin
+    # The steady first moment integrates dP = -(F/c) χ dΣ. Use one
+    # unit of column between point samples and unit area. Both half
+    # columns sum to one even when the face is off centre.
+    for (left,right) in ((0.25,1.75),(1.,1.),(1.75,0.25))
+        for b in (-0.75,0.,2.)
+            # χ(Σ) = 10/(1+bΣ)^2 has integral 10/(1+b).
+            chi = interface_chi(10.,10/(1+b)^2,left,right,1.,true)
+            @test chi ≈ 10/(1+b)
+        end
+        # Constant half-zone values require optical depths in series.
+        @test interface_chi(2.,12.,left,right,1.,false) ≈ left+6right
+        @test interface_chi(0.002,0.012,left,right,1.,true) ≈ 0.001left+0.006right
+    end
+    # On a different smooth profile, χ(Σ)=10 exp(Σ), measure the
+    # convergence order of the inferred flux on uniform thick slabs.
+    function flux_error(n)
+        depth = sum(interface_chi(10exp(i/n),10exp((i+1)/n),1/n,1/n,1.,true)/n for i in 0:n-1)
+        abs(10expm1(1.)/depth-1)
+    end
+    @test log2(flux_error(8)/flux_error(16)) ≈ 2 atol=0.001
+end
+
 @testset "Transparent-to-opaque absorbing front closure" begin
     @testset "Exact diffusive, photospheric, scattering, and I-front limits" begin
         A_j  = 7.08e32
