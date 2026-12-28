@@ -28,11 +28,11 @@ def at(rows,t,name):
     return a[name]+f*(b[name]-a[name])
 
 
-def summarize(ref,trial):
+def summarize(ref,trial,fields=FIELDS):
     if ref[0]["seconds"]!=trial[0]["seconds"] or ref[-1]["seconds"]!=trial[-1]["seconds"]:
         raise ValueError("Expected matched interval")
     times = sorted({r["seconds"] for r in ref+trial})
-    for key in FIELDS:
+    for key in fields:
         a,b = [[at(rows,t,key) for t in times] for rows in (ref,trial)]
         def area(v):
             return fsum((y+x)*(t1-t0)/2 for x,y,t0,t1 in zip(v,v[1:],times,times[1:]))
@@ -44,11 +44,12 @@ def summarize(ref,trial):
                    end_delta=delta[-1],integral_fraction=area(delta)/area(a) if area(a) else "")
 
 
-def compare(root,out,dest,*,variants=("intermediate","trial")):
+def compare(root,out,dest,*,variants=("intermediate","trial"),
+            first=3629,last=3687,target=(136594496840000.,0.),front=None):
     def ck(i):
         return root/"ck"/f"ck_{i:09d}.h5"
-    cfg,start,initial = read(ck(3629),precise=True)
-    target = (136594496840000.,0.)
+    cfg,start,initial = read(ck(first),precise=True)
+    fields = FIELDS if front is None else (*FIELDS,f"T{front}",f"H2_{front}")
     samples,work = [],[]
     paths = {}
     nominal = checkpoint_config(cfg)
@@ -62,8 +63,8 @@ def compare(root,out,dest,*,variants=("intermediate","trial")):
         for r in ledger(directory/"inputs.csv"):
             if file_digest(ck(int(r["step"])))!=r["hash"]:
                 raise ValueError("Changed source")
-        prefix = list(range(3630,3687)) if label=="reference" else []
-        files = [(i,ck(i)) for i in [3629]+prefix]
+        prefix = list(range(first+1,last)) if label=="reference" else []
+        files = [(i,ck(i)) for i in [first]+prefix]
         attempts = ledger(directory/"steps.csv")
         steps = [r for r in attempts if r["label"]=="both"]
         if (not steps or attempts[:-1]!=steps or attempts[-1]["label"]!="restart" or
@@ -75,7 +76,7 @@ def compare(root,out,dest,*,variants=("intermediate","trial")):
             c,t,s = read(path,precise=True,include_h2=False)
             sec = remaining(start,t)
             expected = tight if label=="tight" and j else nominal
-            if i!=3629+j or checkpoint_config(c)!=expected or initial["r"]!=s["r"] or (rows and sec<=rows[-1]["seconds"]):
+            if i!=first+j or checkpoint_config(c)!=expected or initial["r"]!=s["r"] or (rows and sec<=rows[-1]["seconds"]):
                 raise ValueError("Incompatible trajectory")
             def lum(k):
                 return 4*pi*s["r"][k]**2*s["F_2"][k]/3.828e33
@@ -83,6 +84,9 @@ def compare(root,out,dest,*,variants=("intermediate","trial")):
                        L166=lum(166),L169=lum(169),T_c=s["T"][0],T110=s["T"][109],
                        H2_110=s["x_chem_2"][109],H2_111=s["x_chem_2"][110],
                        H2_162=s["x_chem_2"][161],sha256=file_digest(path))
+            if front is not None:
+                row[f"T{front}"] = s["T"][front-1]
+                row[f"H2_{front}"] = s["x_chem_2"][front-1]
             if not all(isfinite(x) for x in row.values() if isinstance(x,float)):
                 raise ValueError("Nonfinite measurement")
             rows.append(row)
@@ -100,11 +104,11 @@ def compare(root,out,dest,*,variants=("intermediate","trial")):
                          gmres=total("gmres","gmres"),newton=total("newton","niters")))
     write(dest/"curves.csv",samples)
     write(dest/"errors.csv",[dict(label=label,**row) for label in variants
-                             for row in summarize(paths["reference"],paths[label])])
+                             for row in summarize(paths["reference"],paths[label],fields)])
     if "tight" in paths:
         write(dest/"tight-errors.csv",[
             dict(label=label,**row) for label in labels if label!="tight"
-            for row in summarize(paths["tight"],paths[label])])
+            for row in summarize(paths["tight"],paths[label],fields)])
     write(dest/"work.csv",work)
 
 

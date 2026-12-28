@@ -7,16 +7,16 @@ import sys
 from compare import at, summarize, write, FIELDS
 
 
-def decompose(ref, trial):
+def decompose(ref, trial,fields=FIELDS):
     for rows in (ref, trial):
         if len(rows)<2 or any(a["seconds"]>=b["seconds"] for a,b in zip(rows,rows[1:])):
             raise ValueError("Expected strictly increasing clocks")
-        if not all(isfinite(r[k]) for r in rows for k in ("seconds", *FIELDS)):
+        if not all(isfinite(r[k]) for r in rows for k in ("seconds", *fields)):
             raise ValueError("Nonfinite sample")
     # Reconstruct the reference using only the trial output times.
-    sampled = [dict(seconds=r["seconds"], **{k:at(ref,r["seconds"],k) for k in FIELDS})
+    sampled = [dict(seconds=r["seconds"], **{k:at(ref,r["seconds"],k) for k in fields})
                for r in trial]
-    for full, sparse in zip(summarize(ref,trial),summarize(ref,sampled),strict=True):
+    for full, sparse in zip(summarize(ref,trial,fields),summarize(ref,sampled,fields),strict=True):
         key = full["field"]
         # The two interpolants on the trial grid differ most at a knot.
         node = max(abs(a[key]-b[key]) for a,b in zip(trial,sampled,strict=True))

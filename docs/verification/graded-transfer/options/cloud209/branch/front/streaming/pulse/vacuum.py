@@ -108,11 +108,11 @@ def refine(grid,rows,*,slope=False):
                        peak=max(signal),exact_peak=max(exact),low=min(signal),exact_low=min(exact))
 
 
-def main(root,curves,out):
-    _,_,s = read(root/"ck/ck_000003629.h5",precise=True,include_h2=False)
+def main(root,curves,out,*,first=3629):
+    _,_,s = read(root/"ck"/f"ck_{first:09d}.h5",precise=True,include_h2=False)
     rows = [dict(step=int(r["step"]),seconds=float(r["seconds"]),L162=float(r["L162"]),
                  L169=float(r["L169"])) for r in ledger(curves) if r["label"]=="reference"]
-    if rows[0]["step"]!=3629 or rows[0]["seconds"]!=0:
+    if rows[0]["step"]!=first or rows[0]["seconds"]!=0:
         raise ValueError("Expected archived pulse interval")
     for j in (162,169):
         if rows[0][f"L{j}"]!=4*pi*s["r"][j]**2*s["F_2"][j]/LSUN:

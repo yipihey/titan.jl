@@ -41,19 +41,19 @@ def load_endpoint(path,row):
     return clock,s
 
 
-def budgets(root,replays,curves):
+def budgets(root,replays,curves,*,first=3629,target=(136594496840000.,0.)):
     paths = {}
     for r in ledger(curves):
         paths.setdefault(r["label"],[]).append(r)
     for label,rows in paths.items():
-        if label not in ("reference","intermediate","trial","tight"):
+        if label not in ("reference","intermediate","trial","tight","fine"):
             raise ValueError("Unknown trajectory")
-        start,a = load_endpoint(root/"ck/ck_000003629.h5",rows[0])
+        start,a = load_endpoint(root/"ck"/f"ck_{first:09d}.h5",rows[0])
         end,b = load_endpoint(replays/label/f"step-{int(rows[-1]['step'])}.h5",rows[-1])
         t = [float(r["seconds"]) for r in rows]
         if (a["r"]!=b["r"] or t[0]!=0 or remaining(start,end)!=t[-1] or
-                end!=(136594496840000.,0.) or
-                [int(r["step"]) for r in rows]!=list(range(3629,3629+len(rows)))):
+                end!=target or
+                [int(r["step"]) for r in rows]!=list(range(first,first+len(rows)))):
             raise ValueError("Wrong interval or grid")
         inner,outer = [integrate(t,[float(r[f"L{j}"])*LSUN for r in rows]) for j in (162,169)]
         change = stored(b)-stored(a)

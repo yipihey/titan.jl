@@ -477,3 +477,5 @@ PYTHONPATH=scripts python3 -B "$d/exchange.py" "$B" "$OUT/reference" \
 ```
 
 [Optical flux transition sensitivity](tie/README.md) tests how the choice of closure affects both peaks and local gas evolution.
+
+[Later dissociation and optical pulse](late/README.md) separates chemistry, advection and radiation limits in Run 110.
