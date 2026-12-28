@@ -43,17 +43,23 @@ def track(folder, peaks):
                    x_in=a["xH2"],x_out=b["xH2"],jump=b["xH2"]-a["xH2"])
 
 
-def budgets(folder):
+def budgets(folder, levels=3):
     work = read(folder/"substeps.csv")
     start,end = stamp(work[0],"from"),stamp(work[0],"time")
     dt = float(work[0]["dt_used"])
     data = numeric(folder/"front.csv")
     shells = sorted({r["k"] for r in data})
-    if not shells or len(data)!=7*len(shells) or len(work)!=7:
+    if not 3 <= levels < sys.maxsize.bit_length()+1:
+        raise ValueError("Expected at least three representable refinement levels")
+    count = (1 << levels)-1
+    if not shells or len(data)!=count*len(shells) or len(work)!=count:
         raise ValueError("Expected one accepted step per bin and shell")
     initial = {}
-    for n in (1,2,4):
+    for level in range(levels):
+        n = 1 << level
         rows = [r for r in work if int(r["bins"])==n]
+        if [int(r["bin"]) for r in rows]!=list(range(1,n+1)):
+            raise ValueError("Expected exactly one step per refinement bin")
         interval(rows,start[0],end[0],n,tails=(start[1],end[1]),free_dt=dt)
         for k in shells:
             terms = [r for r in data if r["bins"]==n and r["k"]==k]
@@ -76,7 +82,7 @@ def budgets(folder):
                        outer_u=last["outer_u"],x=last["final_x"],inferred_x=inferred,**change)
 
 
-def compare(folder, peaks):
+def compare(folder, peaks, levels=3):
     """Compare the controlling H₂ curvature with local endpoint differences."""
     work = read(folder/"substeps.csv")
     step = work[0]["step"]
@@ -84,12 +90,13 @@ def compare(folder, peaks):
     if (peak["family"],peak["component"])!=("x","2"):
         raise ValueError("Expected H₂ control")
     k = int(peak["k"])
-    states = {r["bins"]:r for r in budgets(folder) if r["k"]==k}
+    states = {r["bins"]:r for r in budgets(folder, levels) if r["k"]==k}
     if (float(peak["dt_s"])!=float(work[0]["dt_used"]) or
             float(peak["value"])!=float(work[0]["err_est"]) or
             float(peak["after"])!=states[1]["x"]):
         raise ValueError("Original step and replay disagree")
-    for n in (1,2):
+    for level in range(levels-1):
+        n = 1 << level
         a,b = states[n],states[2*n]
         delta = b["x"]-a["x"]
         change = log1p(delta/(a["x"]+float(peak["scale"])))

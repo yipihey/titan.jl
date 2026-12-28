@@ -129,3 +129,5 @@ and omits zeros. The original plot averages signed face powers before
 taking the magnitude. On the mobile layout the new CSV values agreed
 with nine positive face powers from checkpoints at steps 4745, 4793
 and 4840 to 1.67 parts per million.
+
+[Stage-integrated H₂ budgets and refinement](refinement/README.md) reveal unresolved timestep drift. [Retry comparisons](retry/README.md) measure the cost of immediate growth at two fronts.

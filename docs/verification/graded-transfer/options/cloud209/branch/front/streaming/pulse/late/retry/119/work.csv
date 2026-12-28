@@ -1,0 +1,4 @@
+label,seconds,accepted,transfers,gmres,newton
+reference,207056.0784676228,7,54,1081,75
+control,207056.0784676228,7,54,1081,75
+trial,207056.0784676228,6,35,731,67

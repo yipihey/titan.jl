@@ -25,7 +25,7 @@ function tracer_terms(w,st,L,rows,shells,species)
     end
 end
 
-function front_replay(lit,root,out,step,lo,hi)
+function front_replay(lit,root,out,step,lo,hi,levels="3")
     shells = parse(Int,lo):parse(Int,hi)
     function observe(before,stage,st,cfg,bc,L,info,lines,res,ledger)
         cfg.mesh.geometry===:spherical && cfg.mesh.mode===:eulerian &&
@@ -48,7 +48,9 @@ function front_replay(lit,root,out,step,lo,hi)
             Experiment.append_row(joinpath(out,"front.csv"),row)
         end
     end
-    refine_cloud_step(replay_tables(lit,root),root,out,parse(Int,step),[1,2,4];observe)
+    depth = parse(Int,levels)
+    3 <= depth < 8*sizeof(Int) || error("Expected at least three representable refinement levels")
+    refine_cloud_step(replay_tables(lit,root),root,out,parse(Int,step),[1<<i for i in 0:depth-1];observe)
 end
 
 abspath(PROGRAM_FILE)==(@__FILE__) && front_replay(ARGS...)

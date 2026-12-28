@@ -18,7 +18,7 @@ function passage_sample(st,cfg,out,label,n,faces)
     end
 end
 
-function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0,faces=(15,16),observe=nothing)
+function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0,faces=(15,16),observe=nothing,proposal_cap=nothing)
     st,stage = copy(start),copy(start)
     L = Experiment.check_layout(st,cfg)
     nk = NKWorkspace(L.neqn,st.nz+1;max_gmres=cfg.solver.gmres_max_iter)
@@ -30,6 +30,9 @@ function evolve_interval(tables,cfg,bc,start,target,out,label,references;split=0
         gm,nt,nr = nk.gmres_total,lines.transfers,lines.reuses
         fixed = label=="fixed" && st.step+1<maximum(keys(references))
         dt_cap = fixed ? references[st.step+1].dt : Inf
+        if !isnothing(proposal_cap)
+            dt_cap = min(dt_cap,proposal_cap(st))
+        end
         error_log,midpoint_log = NamedTuple[],NamedTuple[]
         tm = @timed advance_step!(st,nk,cfg,bc,L;lines,st_g_out=stage,target,dt_cap,error_log,midpoint_log)
         r = tm.value
