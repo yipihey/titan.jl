@@ -48,3 +48,5 @@ julia --project="$QT" --startup-file=no --compiled-modules=existing "$f/toleranc
 awk -F, 'NR==1 || $1==4916' "$B/step_errors.csv" > "$OUT/grid/peak.csv"
 PYTHONPATH=scripts python3 -B "$f/check.py" "$B" "$OUT/grid"
 ```
+
+[Stage gas energy](energy/README.md) separates storage from the exchange terms through eight steps.
