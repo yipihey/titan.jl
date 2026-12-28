@@ -345,6 +345,37 @@ end
         reference = copy(work.luminosity)
         @test run_spectral(spectra).converged
         @test work.luminosity ≈ reference rtol=1e-12
+        @testset "Opaque interior preserves exterior quadrature" begin
+            # Transparent shells and inner cavities must retain the full sweep.
+            baseline = deepcopy(work)
+            @test run_spectral(spectra;opaque_core=true).converged
+            @test work.Λ_net == baseline.Λ_net
+            @test work.luminosity == baseline.luminosity
+            velocity = [0.,2e5,-3e5,2e5,-1e5,2e5,0.]
+            depths = [1e5,1e5,1e5,1e5,1e5,1e-3]
+            χthick = depths ./ diff(r)
+            c = H2Lines.SpectralContinuum(repeat(χthick',2,1),
+                [χthick[k]*H2Lines._planck_Bnu(tr.ν,T_vec[k]) for tr in trs,k in 1:nz])
+            grid = H2Lines._grid(T_vec,velocity,2)
+            prefix(edges) = H2Lines._opaque_prefix(edges,grid.widths,nH2_v,c,trs)
+            @test prefix(r) == 3
+            @test prefix(r .+ 1.) == 0
+            for (a,b) in zip(H2Lines._rays(r,velocity,2),H2Lines._rays(r,velocity,2,3))
+                @test a.area == b.area
+                @test b.first == max(4,a.first)
+                @test a.path[4:end] == b.path[4:end]
+                @test a.shift[4:end] == b.shift[4:end]
+            end
+            full = run_spectral(c;u=velocity,rays_per_shell=2)
+            saved = deepcopy(work)
+            fast = run_spectral(c;u=velocity,rays_per_shell=2,opaque_core=true)
+            @test full.converged && fast.converged
+            @test (full.rays,full.bins) == (fast.rays,fast.bins)
+            @test work.Λ_cont[1:3] == work.Λ_net[1:3]
+            @test all(iszero,work.luminosity[1:4])
+            @test work.luminosity[end] ≈ saved.luminosity[end] rtol=1e-12
+            @test work.Jbar[:,6] ≈ saved.Jbar[:,6] rtol=1e-12
+        end
         @test_throws DimensionMismatch run_spectral(H2Lines.SpectralContinuum(zeros(nz,2),spectra.jν))
         @test_throws ArgumentError run_spectral(spectra;emission_chi=χ)
         spectra.jν[1,1] = -1

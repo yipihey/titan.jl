@@ -100,3 +100,5 @@ status, and 31 Explorer server tests. Additional direct Julia tests covered
 small LU and trace carbon, Rosseland tails, cloud eddy opacity, surface
 weights, M1, front closure, columns, atomic and response derivatives,
 Explorer frames and Cauchy stagnation.
+
+[Opaque H₂ core audit](opaque/README.md) tests upstream angular sampling and a single-workspace alternative in four coupled steps.
