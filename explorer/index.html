@@ -921,13 +921,14 @@ const hDensityNote = "H nuclei density in cm⁻³ uses ρ (X_H + X_D) / m_H from
 const hStepNote = "Step / H₂ chemical time is Δt |R_net| / n(H₂) at the endpoint. It estimates fractional change from local chemistry alone. It cannot measure relaxation time or bound integration error. The initial frame and zero H₂ abundance have no ratio. " + chemicalPrecision;
 const hChangeNote = "H₂ fraction change per step is (x_end − x_start) / x_start in the same zone, including chemistry and transport. Negative values mean depletion. At the density peak both samples use the current peak zone. Requires consecutive profiles with unchanged stored radii and positive initial abundance. Float32 rounding can hide small changes.";
 function consecutiveGrid(previous,s,f) {
-  return previous && previous.f?.logr_o && previous.s.step+1 === s.step && previous.n === f.logr_o.length &&
+  return previous && f?.logr_o && previous.f?.logr_o && previous.s.step+1 === s.step && previous.n === f.logr_o.length &&
     f.logr_o.every((r,i)=>finite(r) && r === previous.f.logr_o[i]);
 }
 const travelNote = "Estimated travel at a fixed face since this run’s first saved frame. Integrate 2|w|/ℓ using consecutive endpoint rates and the accepted timestep. One means half a mixing length. This estimate samples local speeds without following individual eddies. Missing steps, invalid clocks or a change in stored radii end the estimate. Float32 radii can hide small grid changes.";
 function turbulentTravel(previous,s,f) {
   const rates = f.parcel_renewal;
-  const advance = consecutiveGrid(previous,s,f) && validAdvance(previous.s,s,s.dt_s);
+  const advance = consecutiveGrid(previous,s,f) && validAdvance(previous.s,s,s.dt_s) &&
+    Boolean(previous.f?.parcel_crossings && previous.f?.parcel_renewal);
   return mapZones(rates,(rate,k)=>{
     if (k===rates.length-1 || !finite(rate)) return NaN;
     if (!previous) return 0;
@@ -1728,7 +1729,7 @@ function coreBalance(f, s, previous) {
   s.core_static_at_peak = s.core_viscosity_at_peak = NaN;
   s.core_previous_extent = NaN;
   const j = corePeakFace(f.static_imbalance,s.j_hydrostatic);
-  if (f.logr_o && previous?.f.logr_o && consecutiveGrid(previous,s,f)) {
+  if (f.logr_o && previous?.f?.logr_o && consecutiveGrid(previous,s,f)) {
     const old = previous.s.j_hydrostatic;
     const prior = old === s.j_hydrostatic ? j : corePeakFace(f.static_imbalance,old);
     if (prior >= 0) s.core_previous_extent = Math.abs(f.static_imbalance[prior]);
@@ -1780,7 +1781,7 @@ function coreMassStep(previous,current) {
   else if (a.R_surface===radius) old=a.M_surface;
   else if (a.R_accretion_shock===radius) old=a.M_enclosed_shock;
   else {
-    const log=previous.f.logm_o[j];
+    const log=previous.f?.logm_o?.[j];
     if (!finite(log)) return;
     old=10**log;
     error=old*Math.expm1(logExportError(log));
@@ -1862,6 +1863,7 @@ function photosphereHistory(frames,key="L_ph",profile="L") {
     }
     const outward=b.r_ph>a.r_ph;
     const {s,f}=frames[outward ? i-1 : i];
+    if (!f?.logr_o) continue;
     const lo=Math.fround(Math.log10(s.r_ph));
     const hi=Math.fround(Math.log10(Math.max(a.r_ph,b.r_ph)));
     const j=f.logr_o.indexOf(lo);
@@ -1895,7 +1897,7 @@ for (const key of Object.keys(fuelLabels))
 
 function enclosedDeuterium({f},face,radius,mass) {
   const j=face-2;
-  if (!Number.isInteger(j) || j<0 || !(mass>0 && radius>0 && finite(mass) && finite(radius)) ||
+  if (!f?.logr_o || !f?.logm_o || !f?.logXD || !Number.isInteger(j) || j<0 || !(mass>0 && radius>0 && finite(mass) && finite(radius)) ||
       f.logr_o[j]!==Math.fround(Math.log10(radius)) ||
       f.logm_o[j]!==Math.fround(Math.log10(mass))) return;
   let left=0, dleft=0, total=0, error=0, uniform=true;
@@ -1952,7 +1954,7 @@ function fuelHistory(frames) {
 function fixedSurfaceChange(start,{s,f}) {
   // j_surface includes the origin. Array index zero is shell one's outer face.
   const j = start.j_surface-2, r = start.R_surface;
-  if (!Number.isInteger(j) || j<0 || f.logr_o[j]!==Math.fround(Math.log10(r))) return;
+  if (!f?.logr_o || !f?.logm_o || !Number.isInteger(j) || j<0 || f.logr_o[j]!==Math.fround(Math.log10(r))) return;
   const log = f.logm_o[j];
   if (!finite(log)) return;
   const mass = 10**log, error = mass*Math.expm1(logExportError(log));
@@ -2192,7 +2194,7 @@ const acousticLabels = {
 };
 const acousticNote = "Acoustic time is the first outer radius divided by the local sound speed, inferred from the saved mean velocity and Mach number. It measures a shell crossing only for a grid starting at zero radius. Zero velocity or Mach leaves a gap.";
 function sameCentre(previous,s,f) {
-  return previous && previous.s.step+1 === s.step && validAdvance(previous.s,s,s.dt_s) &&
+  return previous && f?.logr_o && previous.f?.logr_o && previous.s.step+1 === s.step && validAdvance(previous.s,s,s.dt_s) &&
     finite(f.logr_o[0]) && previous.f.logr_o[0] === f.logr_o[0];
 }
 function acousticSample(previous, s, f, lineHeat) {
@@ -2960,7 +2962,8 @@ async function loadRun(e, retry=true) {
             frames.push({ f: oldFr.f, s, n: fr.n, _off: fr.off, _idx: idx, _loaded: true, _backbone: isBack });
             lru.push(idx);
           } else if (sparseSlices.has(idx)) {
-            const f = populateFrame(sparseSlices.get(idx), fr, frames.at(-1), s);
+            const prevLoaded = frames.length && frames.at(-1)._loaded ? frames.at(-1) : null;
+            const f = populateFrame(sparseSlices.get(idx), fr, prevLoaded, s);
             frames.push({ f, s, n: fr.n, _off: fr.off, _idx: idx, _loaded: true, _backbone: isBack });
             lru.push(idx);
           } else {
@@ -3014,6 +3017,7 @@ async function loadRun(e, retry=true) {
       // The first profile entry is face 2, never the zero-area origin.
       // Keep missing samples missing, including the unadvanced initial state.
       for (const {f,s} of frames) {
+        if (!f.lw_power || !f.lw_required) continue;
         const measured = f.lw_power[0], required = f.lw_required[0];
         if (!finite(measured) || !finite(required)) continue;
         s.lw_centre_power = measured;
