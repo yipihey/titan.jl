@@ -691,12 +691,15 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     v > tr_assem && (tr_assem = v)
                 end
                 fb_eps_arg = (L.iw > 0 && cfg.convection.enabled) ? cfg.convection.fb_eps : -1.0
+                ang_grp = (cfg.solver.precond_lw && L.ng >= 3) ? 3 :
+                          ((it == 1 && !did_wake_lift && angular_response !== nothing) ? angular_response.group : 0)
                 did_floor_proj = _apply_active_floor_projection!(nk, st, L, underflow_guard;
                                                                  extended_isotopes = cfg.solver.isotope_projection === :extended,
                                                                  fb_eps = fb_eps_arg, old = old,
                                                                  w_row = w_row, row_mer = row_mer,
                                                                  tol = tol, trueres = tr_assem,
-                                                                 spherical = is_spherical(cfg.mesh))
+                                                                 spherical = is_spherical(cfg.mesh),
+                                                                 angular_group = ang_grp)
                 if did_floor_proj
                     ok_lu = isfinite(nk.penta.minpiv) && nk.penta.minpiv > 0.0
                     if !ok_lu
@@ -842,11 +845,13 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                     used_reuse && continue
                     return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                 end
+                ang_grp_aug = (cfg.solver.precond_lw && L.ng >= 3) ? 3 : (response !== nothing ? response.group : 0)
                 if _augment_active_floor_mask!(nk, st, L, underflow_guard;
                                                extended_isotopes = cfg.solver.isotope_projection === :extended,
                                                old = old, w_row = w_row, row_mer = row_mer,
                                                tol = tol, trueres = trueres,
-                                               spherical = is_spherical(cfg.mesh))
+                                               spherical = is_spherical(cfg.mesh),
+                                               angular_group = ang_grp_aug)
                     used_reuse && continue
                     _decouple_floor_mask_band!(nk, L)
                     ok_lu = factorize!(nk.penta, nk.E; warm = true, fmask = nk.floor_mask)
