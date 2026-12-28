@@ -1,0 +1,29 @@
+--- a/src/radiation/MultigroupRad.jl
++++ b/src/radiation/MultigroupRad.jl
+@@ -121,0 +122,5 @@
++    # chi_m, chi_p are mass opacities [cm² g⁻¹]; dm_m, dm_p are zone masses [g]
++    # Standard mass-weighted harmonic mean: (dm_m + dm_p) / (dm_m/chi_m + dm_p/chi_p)
++    # Wait: TITAN's standard interface opacity is mass-weighted arithmetic average for
++    # radiation force & diffusion: (dm_m * chi_m + dm_p * chi_p) / (dm_m + dm_p),
++    # while SLABFLUX uses harmonic/Scharfetter-Gummel across jumps.
+@@ -126,0 +132 @@
++    # Half-zone column depths τ_m = χ_m * (dm_m / (2 A_j)), τ_p = χ_p * (dm_p / (2 A_j))
+@@ -131 +137,10 @@
+-    chi_slab = sqrt(chi_m * chi_p)
++    # Harmonic optical-depth mean across slab: τ_eff = (τ_m + τ_p) when smooth,
++    # Scharfetter-Gummel logarithmic mean across large opacity jumps
++    ratio = chi_p / chi_m
++    rv = value(ratio)
++    if abs(rv - 1.0) < 1e-4
++        return chi_arith
++    end
++    # Smooth logarithmic mean χ_lm = (χ_p - χ_m) / ln(χ_p / χ_m)
++    chi_lm = (chi_p - chi_m) / log(ratio)
++    # Blend toward arithmetic when optically thin (τ_m + τ_p ≪ 1) so thin radiation force is exact
+@@ -133,4 +148,2 @@
+-    value(tau_sum) <= 0.05 && return chi_arith
+-    value(tau_sum) >= 0.50 && return chi_slab
+-    w_thick = smooth_ramp(tau_sum, 0.05, 0.50)
+-    return chi_arith * exp(w_thick * log(chi_slab / chi_arith))
++    w_thick = tau_sum / (1.0 + tau_sum)
++    return (1.0 - w_thick) * chi_arith + w_thick * chi_lm

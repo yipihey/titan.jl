@@ -1,0 +1,17 @@
+--- a/src/hydro/ZoneResponse.jl
++++ b/src/hydro/ZoneResponse.jl
+@@ -1300,8 +1299,0 @@
+-        f_sub_j = if !cfg.hydro.hydrostatic && cfg.mesh.mode != :lagrangian
+-            u_rel_j = rws === nothing ? uθ[j] : rws.ur[j]
+-            m2_b = (u_rel_j * u_rel_j) * inv_cs2_j
+-            one(T) / (one(T) + m2_b * m2_b * m2_b)
+-        else
+-            one(T)
+-        end
+-        sup_j = sup_j * f_sub_j
+@@ -1313 +1305 @@
+-        inv_cs2_if[j] = inv_cs2_j
++        inv_cs2_if[j] = zero(T)
+@@ -1315 +1307 @@
+-        D_if[j] = f_sub_j * tdc_dmix(wθ[j], ell_j, cs_j, tdc_par)
++        D_if[j] = tdc_dmix(wθ[j], ell_j, cs_j, tdc_par)

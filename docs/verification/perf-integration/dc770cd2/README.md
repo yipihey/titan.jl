@@ -139,3 +139,5 @@ git apply --unidiff-zero "$AUDIT/late/trace.patch"
 julia --project=. --startup-file=no "$FRONT/first.jl" "$LIT" "$B" "$OUT/trace" 40 > "$OUT/trace.log"
 grep '^PEAK,' "$OUT/trace.log" | cut -d, -f2- | diff - <(tail -n +2 "$AUDIT/late/residuals.csv")
 ```
+
+[The follow-up replay](late/coupling/README.md) identifies the failed gas check and separates changes to mixing, interface opacity and momentum reconstruction.

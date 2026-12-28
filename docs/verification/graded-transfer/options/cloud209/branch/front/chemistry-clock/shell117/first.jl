@@ -21,6 +21,7 @@ function first_check(lit,root,out,limit=nothing)
     stage_log = NamedTuple[]
     extra = isnothing(limit) ? (;) : (;stage_log)
     r = advance_step!(st,nk,cfg,input.bc,L;lines,st_g_out=stage,target=136594524080000.,error_log,midpoint_log,extra...)
+    for row in error_log; Experiment.append_row(out*"-error.csv",row); end
     for row in stage_log
         Experiment.append_row(out*"-stages.csv",row)
     end

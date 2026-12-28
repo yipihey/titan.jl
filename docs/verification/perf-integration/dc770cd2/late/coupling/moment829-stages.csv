@@ -1,0 +1,3 @@
+attempt,stage,dt_s,wall_s,status,newton,gmres,cauchy
+1,tr,24955.882102076856,221.54325775,converged,6,41,0
+1,bdf,24955.882102076856,27.434312667,converged,4,30,0

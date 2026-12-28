@@ -1,0 +1,42 @@
+--- a/src/solver/H2Coupling.jl
++++ b/src/solver/H2Coupling.jl
+@@ -121 +121,4 @@
+-        _gas_row_closed(gas,dm[k],cs[k],dt,tol) || return false
++        if !_gas_row_closed(gas,dm[k],cs[k],dt,tol)
++            println("GAS,",k,",",combined[k],",",gas*dt/(dm[k]*cs[k]^2),",",rows[offset+L.it],",",gas)
++            return false
++        end
+@@ -365,0 +369 @@
++        println("SOLVE,",dt,",",iteration,",",result.niters,",",result.trueres,",",result.dmax,",",required,",",isnothing(check))
+--- a/src/solver/ThermalClosure.jl
++++ b/src/solver/ThermalClosure.jl
+@@ -20,0 +21,3 @@
++            if k==117 && include_ir
++                println("ROW,",dt,",",g,",",mask[i],",",trial.E[g,k],",",rows[i],",",rows[i]*dt/(dm[k]*cs[k]^2),",",κ[g,k],",",line_slope===nothing ? 0. : line_slope[g,k],",",volume,",",dm[k],",",room)
++            end
+@@ -71 +74 @@
+-        room>0 || return nothing
++        room>0 || (println("REJECT,71"); return nothing)
+@@ -75 +78 @@
+-        step>0 || return nothing
++        step>0 || (println("REJECT,75"); return nothing)
+@@ -77 +80 @@
+-        dmax+change<=tol || return nothing
++        dmax+change<=tol || (println("REJECT,77"); return nothing)
+@@ -79 +82 @@
+-        sink[:rad_therm]==before[:rad_therm] || return nothing
++        sink[:rad_therm]==before[:rad_therm] || (println("REJECT,79"); return nothing)
+@@ -89 +92 @@
+-    check.combined==before[:rad_therm] || return nothing
++    check.combined==before[:rad_therm] || (println("REJECT,89"); return nothing)
+@@ -101 +104 @@
+-        include_ir || return nothing
++        include_ir || (println("REJECT,101"); return nothing)
+@@ -113 +116 @@
+-        _radiation_residual_sum(before[:residual],L,st.nz) || return nothing
++        _radiation_residual_sum(before[:residual],L,st.nz) || (println("REJECT,113"); return nothing)
+@@ -115,2 +118,2 @@
+-    merit<=check.cap || return nothing
+-    _admissible_convection(trial,L,cfg,compute_scales(trial,cfg;dt),tol) || return nothing
++    merit<=check.cap || (println("REJECT,115"); return nothing)
++    _admissible_convection(trial,L,cfg,compute_scales(trial,cfg;dt),tol) || (println("REJECT,116"); return nothing)
