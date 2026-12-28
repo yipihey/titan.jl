@@ -7,6 +7,7 @@ With --vary-diffusion only convection.alpha_t may change.
 With --momentum only radiation.flux_tie_hi may change from positive to zero.
 With --compensated-density only hydro.compensated_density may be enabled.
 With --balanced-isotopes only the paired flux and isotope projection may change.
+With --h2-precond-reuse only same-stage preconditioner reuse may be enabled.
 With --chemistry-factor only the chemistry curvature multiplier may change from one.
 With --compensated-exchange only radiation.compensated_exchange may be enabled.
 With --transient-ir only radiation.transient_ir may be enabled. Compare shared fields.
@@ -193,14 +194,21 @@ def outer_fields(a,b):
 
 def compare(ref, trial, *, refine_time=False, vary_diffusion=False, momentum=False, split_core=False,
             no_convection=False, transient_ir=False, compensated_exchange=False, compensated_density=False,
-            balanced_isotopes=False, chemistry_factor=None):
+            balanced_isotopes=False, chemistry_factor=None, h2_precond_reuse=False):
     cfg, clock, a = read(ref,precise=True,include_h2=None if balanced_isotopes else True)
     other, stop, b = read(trial,precise=True,include_h2=None if balanced_isotopes else True)
     if sum((refine_time,vary_diffusion,momentum,split_core,no_convection,transient_ir,
-            compensated_exchange,compensated_density,balanced_isotopes,chemistry_factor is not None))>1:
+            compensated_exchange,compensated_density,balanced_isotopes,h2_precond_reuse,chemistry_factor is not None))>1:
         raise ValueError("Select only one control")
     if refine_time or vary_diffusion or momentum:
         check_control(checkpoint_config(cfg), checkpoint_config(other),diffusion=vary_diffusion,momentum=momentum)
+    elif h2_precond_reuse:
+        base,control = checkpoint_config(cfg),checkpoint_config(other)
+        if base["solver"].get("h2_precond_reuse",False) is not False:
+            raise ValueError("Expected reuse disabled in the reference")
+        base["solver"]["h2_precond_reuse"] = True
+        if base!=control:
+            raise ValueError("Expected only H₂ preconditioner reuse to change")
     elif chemistry_factor is not None:
         base,control = checkpoint_config(cfg),checkpoint_config(other)
         if not 0 < chemistry_factor < math.inf or chemistry_factor == 1:
@@ -307,6 +315,7 @@ if __name__ == "__main__":
     control.add_argument("--vary-diffusion", action="store_true")
     control.add_argument("--compensated-density", action="store_true")
     control.add_argument("--balanced-isotopes", action="store_true")
+    control.add_argument("--h2-precond-reuse", action="store_true")
     control.add_argument("--chemistry-factor", type=float)
     control.add_argument("--compensated-exchange", action="store_true")
     control.add_argument("--transient-ir", action="store_true")
@@ -321,7 +330,8 @@ if __name__ == "__main__":
                        vary_diffusion=args.vary_diffusion,momentum=args.momentum,split_core=args.split_core,
                        no_convection=args.no_convection,transient_ir=args.transient_ir,
                        compensated_exchange=args.compensated_exchange,compensated_density=args.compensated_density,
-                       balanced_isotopes=args.balanced_isotopes, chemistry_factor=args.chemistry_factor):
+                       balanced_isotopes=args.balanced_isotopes, chemistry_factor=args.chemistry_factor,
+                       h2_precond_reuse=args.h2_precond_reuse):
         if writer is None:
             writer = csv.DictWriter(sys.stdout, fieldnames=row, lineterminator="\n")
             writer.writeheader()

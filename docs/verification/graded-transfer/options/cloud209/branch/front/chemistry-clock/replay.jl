@@ -57,4 +57,4 @@ function replay(lit,root,out,interval="shell78",previous=nothing)
     isequal(final,trial) && hashes==Experiment.digest.(files) || error("Changed state")
     println("Verified restart and matched clock at ",trial.step)
 end
-replay(ARGS...)
+abspath(PROGRAM_FILE)==(@__FILE__) && replay(ARGS...)

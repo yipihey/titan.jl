@@ -25,6 +25,17 @@ FIELDS = ("initial_g","final_g","initial_x","final_x","delta_x","advection_x","m
           "normalization_x","accounting_gap_x")
 
 
+def integrate_powers(mode,dt,powers):
+    """Convert ordered H₂ stage powers in erg/s to accepted energy in erg."""
+    if mode not in STAGES or len(powers)!=len(STAGES[mode]):
+        raise ValueError("Incorrect number of H₂ stages for integration method")
+    # Preserve the order of operations used by _with_budget in H2Coupling.jl.
+    power = GAMMA*(1+B)*powers[0]+C2*powers[1] if mode=="trbdf2" else powers[0]
+    if not (0<dt<math.inf and math.isfinite(dt*power)):
+        raise ValueError("Invalid line energy")
+    return dt*power
+
+
 def tracer_change(m0,x0,m,x,dm,adv,mix,chem):
     """Use one initial fraction across the interval to remove advective dilution."""
     mass_gap = m-m0-dm

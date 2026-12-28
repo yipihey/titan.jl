@@ -1,5 +1,7 @@
 # How much does chemistry limit physical timesteps in Run 110?
 
+[Shell 117 at steps 4464–4476](shell117/README.md) covers the dissociation front and a timestep sensitivity test.
+
 The timestep controller takes the largest normalized curvature over
 all shells and variables. At steps 1535–1554 every controlling entry
 was in shell 78, 18 from H₂ and two from H⁺. The median accepted step

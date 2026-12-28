@@ -22,7 +22,6 @@ from urllib.request import urlopen
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import central_h2_budget as tracer
 from explorer_profiles import line_fields
-from cloud_line_budget import integrate_powers
 from cloud_prefix import STAGES
 
 SOLVER = ("newton", "gmres", "error_estimate", "rejected_newton", "rejected_error")
@@ -74,7 +73,7 @@ def check_stage_energy(stats, budget, parts):
     for kind in ("held", "escaped"):
         field = kind + "_erg_s"
         powers = [float(parts[label][field]) for label in STAGES[mode]]
-        energy = integrate_powers(mode,float(stats["dt_s"]),powers)
+        energy = tracer.integrate_powers(mode,float(stats["dt_s"]),powers)
         if energy != float(budget["h2_"+kind+"_erg"]):
             raise ValueError(f"H₂ {kind} stage energy mismatch at step {stats['step']}")
 

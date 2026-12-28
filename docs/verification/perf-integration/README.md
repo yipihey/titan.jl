@@ -1,5 +1,7 @@
 # Upstream performance audit through 6a6ff9a5
 
+[The audit through 7a3b90d2](dc770cd2/README.md) covers compilation, execution, tests and late restart behavior.
+
 The titan-v2-perf checkout followed v2-unified-pisn, merged into main.
 The comparison uses science-upstream-audit c8191dd5 and integrated d193fb8e.
 These are experimental branches of a fixed 209-zone Run 110 checkpoint.
