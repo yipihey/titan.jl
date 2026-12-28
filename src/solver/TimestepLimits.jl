@@ -131,6 +131,17 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
         (T0 > 0.0 && T1 > 0.0) || continue
         (max(T0, T1) >= 2800.0 && min(T0, T1) <= 25000.0) || continue
         if k_shock_pair > 0 && (k == k_shock_pair || k == k_shock_pair + 1)
+            # When the outer swelling photosphere shell `k_shock_pair + 1` crosses the steep
+            # H⁻ Saha cliff (`4350..6800 K`) at high mass (`dt_swell >> τ_KH,shell`), pace
+            # rapid cliff heating linearly (`~250 K/step`) without disturbing quasi-static
+            # Hayashi-limit shells (`dT_heat ~ 10 K/step`) or early swelling (`dT_heat <= 250 K`).
+            if k == k_shock_pair + 1 && ρ1 * drk >= 10.0 && 4350.0 <= T1 <= 6800.0
+                dT_sw = T1 - T0
+                if dT_sw > 250.0
+                    dt_sw_cliff = max(0.85 * (250.0 / dT_sw) * dt, 0.35 * dt)
+                    dt_sw_cliff < dt_c && (dt_c = dt_sw_cliff)
+                end
+            end
             continue
         end
         dlnT = abs(log(T1 / T0))

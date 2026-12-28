@@ -104,7 +104,7 @@ Base.@kwdef struct SolverConfig
     precond_reuse_max::Int = 4             # max Shamanskii band-preconditioner reuses in GMRES (0 = rebuild every iter)
     precond_lw::Bool       = false         # angular response of the LW group in the right preconditioner
     correct_thermal_groups::Bool = false   # retry failed held-gas closure with a local radiation correction
-    compensated_atomic_lines::Bool = false # direct line exchange below the MG6 H ionization edge
+    compensated_atomic_lines::Bool = false # direct line exchange across all 6 MG6 bands
     precond_first_order_lresp::Bool = true # 1st-order LResp in band preconditioner (exact 2nd-order kept in jv_ad!)
     precond_schur_nuc::Bool = true         # block-Schur elimination of passive Y_nuc rows in band preconditioner
     isotope_projection::Symbol = :extended # :underflow keeps positive trace isotope rows active above the guard

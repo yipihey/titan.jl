@@ -341,9 +341,10 @@ end
 # rates. Round once after the products, retaining the original physical
 # derivatives just as for the continuum source in ResidualAssembly.
 const _LineWide = Base.TwicePrecision{Float64}
-# All three MG6 bands below the H ionization edge. Near balance even
-# LW lines lose the net exchange when the two rates round separately.
-const COMPENSATED_LINE_GROUPS = 1:3
+# All six MG6 bands (including He I 21.2 eV and He II 30.4/40.8/48.4 eV lines
+# above 13.6 eV in T ~ 1.5e5..4e5 K stellar interiors). Near balance, bound-bound
+# and two-photon lines lose net exchange if emission and absorption round separately.
+const COMPENSATED_LINE_GROUPS = 1:6
 @inline _line_primal(x::Float64,y) = Float64(y)
 @inline _line_primal(x,y) = (x-pval(x))+Float64(y)
 

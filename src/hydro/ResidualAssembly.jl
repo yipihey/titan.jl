@@ -127,7 +127,8 @@ end
 
 function _correct_atomic_lines!(w,old,θ)
     # Use the same groups as the compensated atomic products.
-    for k in axes(w.En,2), g in COMPENSATED_LINE_GROUPS
+    ng_c = min(last(COMPENSATED_LINE_GROUPS), size(w.En, 1), size(w.E_lo, 1))
+    for k in axes(w.En,2), g in 1:ng_c
         tail = _atomic_remainder(value(w.En[g,k]),w.E_lo[g,k],old.E[g,k],
                                  old.ir.energy_lo[g,k],value(w.Eθ[g,k]),θ)
         w.Λ_line[g,k] += w.cr_trips[k].line_slope[g]*tail

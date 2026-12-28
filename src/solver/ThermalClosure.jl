@@ -66,6 +66,7 @@ function _thermal_candidate!(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include
     change = 0.0
     sink = before
     prev_rsum = max_passes > 2 ? _radiation_residual_sum(before[:residual],L,trial.nz) : Inf
+    prev2_rsum = Inf
     for pass in 1:max_passes
         room = (tol-dmax-change)/(1+change)
         room>0 || return nothing
@@ -80,7 +81,8 @@ function _thermal_candidate!(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include
         _held_gas_closed(sink,L,dt,tol) && return (sink,change)
         if max_passes > 2
             rsum = _radiation_residual_sum(sink[:residual],L,trial.nz)
-            (pass >= 2 && !(rsum <= 0.5 * prev_rsum)) && return nothing
+            (pass >= 3 && !(rsum < 0.98 * max(prev_rsum, prev2_rsum))) && return nothing
+            prev2_rsum = prev_rsum
             prev_rsum = rsum
         end
     end
@@ -97,7 +99,7 @@ function _correct_thermal_groups!(st,old,nk,cfg,bc,L,dt,θ,before,status,check::
     # Reuse the trial storage if the IR-inclusive update fails. Only
     # retry when the original proposal would actually differ.
     for include_ir in (isempty(st.E_lo) ? (false,) : (true,false))
-        candidate = _thermal_candidate!(snapshot,trial,L,dt,θ,before,nk.floor_mask,tol,status.dmax,include_ir,6)
+        candidate = _thermal_candidate!(snapshot,trial,L,dt,θ,before,nk.floor_mask,tol,status.dmax,include_ir,14)
         if candidate !== nothing
             after,change = candidate
             result = _check_thermal_trial!(st,trial,nk,cfg,L,dt,before,status,check,after,change)

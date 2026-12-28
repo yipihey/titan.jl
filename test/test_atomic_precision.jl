@@ -43,7 +43,7 @@ end
         left,right = getproperty(a,name),getproperty(b,name)
         @test left.E_exc==right.E_exc
         @test left.net_ion==right.net_ion
-        @test all(left.Λ_bb_g[g]==right.Λ_bb_g[g] for g in 4:6)
+        @test all(isapprox(left.Λ_bb_g[g],right.Λ_bb_g[g];rtol=1e-12,atol=0.0) for g in 1:6)
     end
     reference = copy(b.buf)
     for seed in (0.,1.)
@@ -103,6 +103,55 @@ end
     power = w.Λ_line[g]
     # Allow one rounding per sum, the line products and the tail update.
     @test abs(power-sum(terms)) <= (length(terms)+2)*eps()*sum(abs,terms)
+end
+
+@testset "Hot stellar interior He II / He I MG6 bands (g = 4..6) detailed balance" begin
+    T = 223173.39
+    E = [57.46, 1.519e5, 1.064e5, 9.512e5, 5.468e6, 1.209e7]
+    prior, old_lo = 5.4679995e6, -1.25e-10
+    endpoint, end_lo = 5.4680005e6, 2.50e-10
+    stage = (BigFloat(prior) + old_lo + BigFloat(endpoint) + end_lo) / 2
+    args = (T, 7.6e17, 1.0e11, 5.7e17, 1.0e11, 2.0e15, 7.4e16,
+            E, 6, collect(Float64, Titan.Constants.DEFAULT_MG6_EDGES_EV))
+    opt = (; dr = 2.0e11, N_col_H = 1.0e24, N_col_He1 = 1.0e25, N_col_He2 = 1.0e27,
+           nc = 8.4e17, dmu_H = 0.01, dmu_He1 = 0.01, dmu_He2 = 0.02)
+    r = Atoms.solve_cr_triplet(args...; opt...)
+    q = solve_cr_triplet_summary(args...; opt..., track_line_slope = true, compensated_lines = true)
+    g = 5
+    kt = K_BOLTZ * T
+    invroot = inv(sqrt(T))
+    terms = BigFloat[]
+    for (a, sol, col) in zip(r.models, (r.H, r.He1, r.He2), (opt.N_col_H, opt.N_col_He1, opt.N_col_He2))
+        lo = a.lo_ev[g] * EV_ERG
+        norm = inv(A_RAD * T^4 * Atoms.planck_frac_scaled(lo / kt, a.hi_ev[g] * EV_ERG / kt))
+        for tp in a.twoph
+            tp.g_mid == g || continue
+            pref = tp.ΔE * tp.A2
+            w = Atoms._exp_neg_safe(opt.nc * tp.dv_ub)
+            rg = stage * norm
+            boltz2 = Atoms._exp_neg_safe((tp.ΔE - 2 * lo) / kt)
+            push!(terms, pref * (BigFloat(sol.n_lev[tp.u]) - BigFloat(sol.n_lev[tp.l]) * tp.g_ratio * w * rg * rg * boltz2))
+        end
+        for l in a.lines
+            l.g_line == g || continue
+            b = l.is_res ? Atoms._voigt_beta(col * (l.sigma0_T1 * invroot), l.av_T1 * invroot) : 1.0
+            b > 0 || continue
+            pref = l.ΔE * (b * l.Aul)
+            w = Atoms._exp_neg_safe(opt.nc * l.dv_ub)
+            occ = stage * norm * Atoms._exp_neg_safe((l.ΔE - lo) / kt) / (-expm1(-l.ΔE / kt))
+            push!(terms, pref * (sol.n_lev[l.u] * (1 + occ) - BigFloat(sol.n_lev[l.l]) * l.g_ratio * w * occ))
+        end
+    end
+    @test !isempty(terms)
+    old = (E = copy(E), ir = (energy_lo = zeros(6),))
+    w = (; En = copy(E), E_lo = zeros(6), Eθ = copy(E), cr_trips = [q], Λ_line = zeros(6))
+    old.E[g], old.ir.energy_lo[g] = prior, old_lo
+    w.En[g], w.E_lo[g] = endpoint, end_lo
+    @test (prior + endpoint) / 2 == E[g]
+    w.Λ_line[g] = q.H.Λ_bb_g[g] + q.He1.Λ_bb_g[g] + q.He2.Λ_bb_g[g]
+    Titan.Residuals._correct_atomic_lines!(w, old, 0.5)
+    power = w.Λ_line[g]
+    @test abs(power - sum(terms)) <= (length(terms) + 4) * eps() * sum(abs, terms)
 end
 
 @testset "Explicit MG6 arithmetic and checkpoint compatibility" begin
