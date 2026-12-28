@@ -11,6 +11,31 @@ include("../scripts/h2_inputs.jl")
     sink = Trbdf2._line_snapshot(st,build_old_stage(st,cfg),cfg,bc,EqLayout(cfg),
                                  st.dt_next,1.0,nothing)
     baseline = lines.last
+    @testset "Opaque core is opt-in and part of the transfer cache key" begin
+        options = Titan.Config.config_to_dict(cfg)
+        @test !haskey(options["solver"],"h2_opaque_core")
+        options["solver"]["h2_opaque_core"] = true
+        trial = Titan.Config.config_from_dict(options)
+        @test trial.solver.h2_opaque_core
+        @test Titan.Config.config_from_toml(Titan.Config.config_to_toml(trial)) == trial
+        mktempdir() do dir
+            path = joinpath(dir,"opaque.h5")
+            initial = copy(st)
+            initialize_h2!(initial,trial,bc,H2Coupling(tables,st.nz))
+            Titan.IO.save_checkpoint(path,initial,trial)
+            restored,settings = Titan.IO.load_checkpoint(path)
+            @test settings == trial
+            @test isequal(restored,initial)
+        end
+        cache = H2Coupling(tables,st.nz)
+        for config in (cfg,trial,trial,cfg)
+            Trbdf2._transfer!(cache,sink,config,bc)
+        end
+        @test (cache.transfers,cache.reuses) == (3,1)
+        @test cache.ws.pops == st.h2_pops
+        options["microphysics"]["h2_tables_sha256"] = ""
+        @test_throws ArgumentError Titan.Config.config_from_dict(options)
+    end
     @testset "Intermediate population starts and canonical replay" begin
         options = Titan.Config.config_to_dict(cfg)
         @test !haskey(options["solver"],"h2_local_start")

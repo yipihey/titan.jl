@@ -99,3 +99,17 @@ julia --project=. --startup-file=no --compiled-modules=existing test/test_h2_tra
 The Python tests audit the committed tables. The report reads both
 plain and gzip-compressed CSV. Timing and allocation samples depend
 on machine load and compilation history.
+
+## Coupled solver setting
+
+For a new Eulerian calculation with verified coupled H₂ tables, set
+`h2_opaque_core = true` in the TOML solver section or set
+`options["solver"]["h2_opaque_core"] = true` before calling
+`Titan.Config.config_from_dict(options)`. This experimental setting
+uses the screen above for the initial ALI field and subsequent coupled
+transfers. It participates in cache identity and checkpoint configuration.
+False is omitted on serialization to preserve previous configuration
+hashes. Existing runs retain full transport.
+
+The [30-step radiation pulse](pulse/README.md) tests the approximation
+on an evolving state. Repeat in each new regime before relying on it.

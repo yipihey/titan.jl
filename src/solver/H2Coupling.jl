@@ -30,7 +30,7 @@ end
 # the fixed tables and fixed solver controls. Own the arrays across calls.
 const _RadiationInputs = @NamedTuple{r::Vector{Float64},u::Vector{Float64},
     ρ::Vector{Float64},T::Vector{Float64},n::NTuple{5,Vector{Float64}},
-    κ::Matrix{Float64},emiss::Matrix{Float64},edges::Vector{Float64},T_cmb::Float64,cia_sha::String}
+    κ::Matrix{Float64},emiss::Matrix{Float64},edges::Vector{Float64},T_cmb::Float64,cia_sha::String,opaque_core::Bool}
 
 struct _LastTransfer
     inputs::_RadiationInputs
@@ -140,7 +140,7 @@ function _transfer_inputs(sink,cfg,bc)
     cia_sha = cfg.microphysics.cia_tables_sha256
     keys = isempty(cia_sha) ? (:kap_P,:emiss) : (:h2_background_kap,:h2_background_emiss)
     (;r,u,ρ,T,n,κ=copy(sink[keys[1]]),emiss=copy(sink[keys[2]]),
-      edges=copy(cfg.radiation.edges_ev),T_cmb=cfg.radiation.t_cmb,cia_sha)
+      edges=copy(cfg.radiation.edges_ev),T_cmb=cfg.radiation.t_cmb,cia_sha,opaque_core=cfg.solver.h2_opaque_core)
 end
 
 # Use the net extinction of the band containing the line. Distribute
@@ -228,7 +228,8 @@ function _transfer!(lines::H2Coupling,sink,cfg,bc;guess=nothing)
     lines.transfers += 1
     (;r,u,ρ,T,n,T_cmb) = input
     continuum = _line_continuum(input,lines.tables.model.transitions)
-    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,continuum;u,T_cmb,tol=1e-12,guess)
+    field = material_field!(lines.ws,lines.tables,r,ρ,T,n...,continuum;u,T_cmb,tol=1e-12,guess,
+                            opaque_core=input.opaque_core)
     # Cache only fields that an explorer or a restart can reconstruct
     # from the input alone, down to the last bit of each population.
     guess === nothing && (lines.last = _LastTransfer(input,field))
