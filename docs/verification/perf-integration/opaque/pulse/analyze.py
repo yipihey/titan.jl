@@ -8,9 +8,9 @@ from compare import accepted_errors, compare, ledger, read, write
 
 
 def analyze(root,out,dest):
-    labels = ("reference","opaque","loose")
+    labels = ("reference","opaque","loose","rtol02")
     compare(root,out,dest,variants=labels[1:],first=5300,last=5330,
-            target=(136594561701500.,0.),front=122,tolerance_factors={"loose":4})
+            target=(136594561701500.,0.),front=122,tolerance_factors={"loose":4,"rtol02":64})
     paths,errors = accepted_errors(dest/"curves.csv",
         ("T122","H2_122","L125","L162","L166","T_c"),labels,"reference")
     write(dest/"accepted.csv",errors)
