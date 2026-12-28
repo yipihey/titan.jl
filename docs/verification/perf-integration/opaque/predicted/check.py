@@ -55,6 +55,33 @@ def check(root):
                 assert len({r[field] for r in rows})==1
 
 
+
+    first = root/"first"
+    assert read(first/"inputs.csv")==read(root/"baseline"/"inputs.csv")
+    a,b = (read(root/name/"work.csv")[1:] for name in ("baseline","first"))
+    assert len(a)==len(b)==4
+    for x,y in zip(a,b):
+        assert y["matched"]=="true"
+        assert all(x[k]==y[k] for k in ("step","dt_used","niters","transfers"))
+    assert [sum(int(r["gmres"]) for r in rows) for rows in (a,b)]==[259,252]
+    stages = read(first/"stages.csv")
+    assert len(stages)==10 and all(max(float(r[k]) for k in ("thermal","relative"))<=1e-6 for r in stages)
+    states = read(first/"states.csv")
+    assert len(states)==5 and all(float(r["max_T"])<=3.14e-14 for r in states)
+    peaks = read(root/"shock"/"peaks.csv")
+    offsets = read(root/"shock"/"offsets.csv")
+    assert sum(int(r["count"]) for r in peaks)==3813
+    assert sum(int(r["count"]) for r in peaks if r["pair_hit"]=="1")==1103
+    for row in peaks:
+        if row["family"]=="u" or row["pair_hit"]=="-1":
+            continue
+        matching = [r for r in offsets if all(r[k]==row[k] for k in ("family","component"))
+                    and (int(r["offset"]) in (0,1))==(row["pair_hit"]=="1")]
+        assert sum(int(r["count"]) for r in matching)==int(row["count"])
+    frozen = read(root/"shock"/"frozen.csv")
+    assert len(frozen)==12 and all(int(r["nz100_zone"])>0 for r in frozen)
+
+
 if __name__=="__main__":
     if len(sys.argv)==3:
         extract(Path(sys.argv[1]),Path(sys.argv[2]))

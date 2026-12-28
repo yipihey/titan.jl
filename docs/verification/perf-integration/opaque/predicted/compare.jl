@@ -20,7 +20,7 @@ if ARGS[4]=="upstream"
 end
 
 function sample(lit,root,out,label,steps...)
-    @assert label in ("baseline","upstream","science")
+    @assert label in ("baseline","upstream","science","first")
     @assert Threads.nthreads()==Experiment.BLAS.get_num_threads()==1
     mkdir(out)
     tables = replay_tables(lit,root)
