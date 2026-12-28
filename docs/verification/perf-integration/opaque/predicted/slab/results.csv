@@ -1,0 +1,3 @@
+screen,ok,mode,dt_used,transfers,gmres_total,nonlinear,error
+true,true,trbdf2,0.38985920247831246,34,421,0,6
+false,true,trbdf2,0.38985920247831246,34,421,0,6

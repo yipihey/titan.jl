@@ -1,0 +1,5 @@
+screen,attempt,stage,dt_s,wall_s,status,newton,gmres,cauchy
+true,1,tr,3974.4537482225937,341.941344542,converged,7,42,0
+true,1,bdf,3974.4537482225937,16.497012,converged,7,42,0
+false,1,tr,3974.4537482225937,45.001720791000004,converged,7,42,0
+false,1,bdf,3974.4537482225937,31.166183875,converged,7,42,0

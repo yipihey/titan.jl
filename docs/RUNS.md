@@ -57,6 +57,12 @@ dependency images. Compare the continued state against an uninterrupted
 control before relying on bitwise identity. Use the original checkout
 to resume an older run. Use `branch` to record a changed runtime.
 
+When comparing revisions, check the radiation discretization even if
+the input files match. With `slab_flux = true`, the [Run 110 replay](verification/perf-integration/opaque/predicted/README.md)
+showed that changing the interface opacity average alone could trigger
+six radiation error retries at a saved state. Compare the initial face
+residuals and the accepted clock before interpreting branch timing.
+
 For the two-step, 12-zone Eulerian check above, one Julia 1.12.6
 thread on Apple silicon advanced 5,000,000 s in each trial. Measurements
 span the launch event to the final status write. They include startup.
