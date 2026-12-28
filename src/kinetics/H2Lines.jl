@@ -59,12 +59,28 @@ const _UNIT_ROUNDING = eps(Float64)/4
     return muladd(-t,q,1.0),q,w
 end
 
+@inline function _opaque_weights(t)
+    q = 1.0/t
+    0.0,q,(1-q)/t
+end
+
 # q = mean transmission, w = path-mean response to integrated emissivity.
 # Both exist for zero extinction, including a finite spontaneous source.
 @inline function _weights(t)
     t isa Float64 && abs(t) <= _UNIT_ROUNDING && return (1.0,1.0,0.5)
     if abs(t) < _THIN_DEPTH
         return _thin_weights(t)
+    end
+    if t isa Float64
+        t >= 746.0 && return _opaque_weights(t)
+        if abs(t) >= 1.0
+            e = exp(-t)
+            q = (1.0 - e) / t
+            return e, q, (1.0 - q) / t
+        end
+        em1 = expm1(-t)
+        q = -em1 / t
+        return 1.0 + em1, q, (1.0 - q) / t
     end
     q = -expm1(-t)/t
     exp(-t),q,(1-q)/t
