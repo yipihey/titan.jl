@@ -59,13 +59,14 @@ function _radiation_residual_sum(rows,L,nz)
 end
 
 # A diagonal update freezes transport and opacity. If the new residual
-# still fails the gas check, use it for one defect correction before
-# returning to the coupled solve. Keep both updates inside the original
+# still fails the gas check, use contracting defect-correction passes before
+# returning to the coupled solve. Keep all updates inside the original
 # Newton budget. Relative bounds a then b compose to a + (1+a)b.
-function _thermal_candidate!(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include_ir)
+function _thermal_candidate!(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include_ir,max_passes::Int=2)
     change = 0.0
     sink = before
-    for pass in 1:2
+    prev_rsum = max_passes > 2 ? _radiation_residual_sum(before[:residual],L,trial.nz) : Inf
+    for pass in 1:max_passes
         room = (tol-dmax-change)/(1+change)
         room>0 || return nothing
         step = _thermal_proposal!(trial,L,dt,θ,sink[:residual],sink[:dm],sink[:cs],
@@ -77,6 +78,11 @@ function _thermal_candidate!(snapshot,trial,L,dt,θ,before,mask,tol,dmax,include
         sink = snapshot(trial)
         sink[:rad_therm]==before[:rad_therm] || return nothing
         _held_gas_closed(sink,L,dt,tol) && return (sink,change)
+        if max_passes > 2
+            rsum = _radiation_residual_sum(sink[:residual],L,trial.nz)
+            (pass >= 2 && !(rsum <= 0.5 * prev_rsum)) && return nothing
+            prev_rsum = rsum
+        end
     end
     nothing
 end
@@ -91,7 +97,7 @@ function _correct_thermal_groups!(st,old,nk,cfg,bc,L,dt,θ,before,status,check::
     # Reuse the trial storage if the IR-inclusive update fails. Only
     # retry when the original proposal would actually differ.
     for include_ir in (isempty(st.E_lo) ? (false,) : (true,false))
-        candidate = _thermal_candidate!(snapshot,trial,L,dt,θ,before,nk.floor_mask,tol,status.dmax,include_ir)
+        candidate = _thermal_candidate!(snapshot,trial,L,dt,θ,before,nk.floor_mask,tol,status.dmax,include_ir,6)
         if candidate !== nothing
             after,change = candidate
             result = _check_thermal_trial!(st,trial,nk,cfg,L,dt,before,status,check,after,change)

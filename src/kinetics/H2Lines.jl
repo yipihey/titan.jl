@@ -259,6 +259,143 @@ supplies ws.Jbar, ws.β_eff, ws.J_eff and the budget. Compare the volume
 integral of ws.Λ_net - ws.Λ_cont [erg cm^-3 s^-1] to ws.luminosity[end]
 [erg/s]. This transport check is distinct from population convergence.
 """
+# Symmetrized 8-point Gauss-Hermite nodes `exp(-x_m^2)` and weights `2 w_m`
+# (`sum(_GH4_W) === 1.0`) for `(1/√π) ∫_{-∞}^{∞} e^{-x^2} f(x^2) dx` in opaque stellar interiors.
+const _GH4_EXP = (0.864759780085123, 0.26208214649406597, 0.019703411190335602, 0.00018620996273166783)
+const _GH4_W   = (0.7460245153581547, 0.23447981532351803, 0.019270440241576533, 0.00022522907675073554)
+const _OPAQUE_CORE_DEPTH = 2.0e3
+
+function _find_opaque_core(r::AbstractVector{Float64}, T::AbstractVector{Float64},
+                           nH2::AbstractVector{Float64}, chi_c::SpectralContinuum,
+                           trans::Vector)
+    nz = length(T)
+    (nz >= 4 && r[1] == 0.0) || return 0
+    nt = length(trans)
+    max_B = 0.0
+    @inbounds for i in 1:nt
+        tr = trans[i]
+        b = max(tr.Blu, tr.Bul)
+        b > max_B && (max_B = b)
+    end
+    k_opaque = 0
+    @inbounds for k in 1:(nz - 1)
+        dr = r[k + 1] - r[k]
+        χ_min = Inf
+        ok = true
+        for i in 1:nt
+            χ_ik = chi_c.χ[i, k]
+            if !(χ_ik * dr >= _OPAQUE_CORE_DEPTH && chi_c.jν[i, k] > 0.0)
+                ok = false
+                break
+            end
+            χ_ik < χ_min && (χ_min = χ_ik)
+        end
+        ok || break
+        width_k = sqrt((K_BOLTZ / M_H) * T[k])
+        α_bound = (H_PLANCK * C_LIGHT / (4π)) * nH2[k] * max_B / (sqrt(π) * width_k)
+        (α_bound <= 1.0e-4 * χ_min) || break
+        k_opaque = k
+    end
+    # Keep two full `c >= 2000` (`exp(-c) === 0.0`) shield shells inside the
+    # ray-traced outer envelope so all exterior shells and emerging luminosity
+    # are bit-isolated from the locally solved interior `1:k_core`.
+    return k_opaque >= 3 ? (k_opaque - 2) : 0
+end
+
+@noinline function _opaque_core_moments_chunk!(ws::H2ALIWorkspace, T::AbstractVector{Float64},
+                                               nH2::AbstractVector{Float64}, chi_c::SpectralContinuum,
+                                               model::H2Model, k1::Int, k2::Int)
+    k1 <= k2 || return nothing
+    trans = model.transitions
+    nt = ws.ntrans
+    @inbounds for k in k1:k2
+        inv_sqrtpi_w = 1.0 / (sqrt(π) * sqrt((K_BOLTZ / M_H) * T[k]))
+        scale_k = (H_PLANCK * C_LIGHT / (4π)) * nH2[k]
+        for i in 1:nt
+            tr = trans[i]
+            α = scale_k * (ws.pops[tr.l, k] * tr.Blu - ws.pops[tr.u, k] * tr.Bul)
+            η = scale_k * ws.pops[tr.u, k] * tr.Aul
+            χ_c = chi_c.χ[i, k]
+            j_c = chi_c.jν[i, k]
+            β_acc = L_acc = Je_acc = J_acc = 0.0
+            for m in 1:4
+                wm = _GH4_W[m]
+                ϕm = _GH4_EXP[m] * inv_sqrtpi_w
+                χ_tot = max(χ_c + α * ϕm, 0.5 * χ_c)
+                inv_χ = 1.0 / χ_tot
+                j_tot = (j_c + η * ϕm) * inv_χ
+                J_acc += wm * j_tot
+                if α > 0.0
+                    β_acc  += wm * (χ_c * inv_χ)
+                    L_acc  += wm * ((α * ϕm) * inv_χ)
+                    Je_acc += wm * (j_c * inv_χ)
+                else
+                    β_acc  += wm
+                    Je_acc += wm * j_tot
+                end
+            end
+            ws.β_eff[i, k] = β_acc
+            ws.Lstar[i, k] = L_acc
+            ws.J_eff[i, k] = Je_acc
+            ws.Jbar[i, k]  = J_acc
+        end
+    end
+    return nothing
+end
+
+function _solve_opaque_core!(ws::H2ALIWorkspace, k_core::Int,
+                             T::AbstractVector{Float64}, nH::AbstractVector{Float64},
+                             nH2::AbstractVector{Float64}, nHe::AbstractVector{Float64},
+                             nHp::AbstractVector{Float64}, chi_c::SpectralContinuum,
+                             tables::Union{Nothing,H2Tables}, model::H2Model,
+                             C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}},
+                             max_iter::Int, tol::Float64, warm_start::Bool)
+    levels = model.levels
+    nlev = ws.nlev
+    if !warm_start || sum(view(ws.pops, :, 1:k_core)) <= 0.0
+        @inbounds for k in 1:k_core
+            kT = K_BOLTZ * T[k]
+            Z = 0.0
+            for i in 1:nlev
+                ex = -levels[i].E_erg / kT
+                v  = ex > -700.0 ? levels[i].g * exp(ex) : 0.0
+                ws.pops[i, k] = v
+                Z += v
+            end
+            for i in 1:nlev
+                ws.pops[i, k] /= Z
+            end
+        end
+    end
+    nw_c = min(k_core, max(Threads.nthreads(), 1))
+    dp_max = zeros(nw_c)
+    nit = 0
+    max_dp = Inf
+    for iter in 1:max_iter
+        nit = iter
+        titan_pfor(nw_c) do tid
+            k1 = ((tid - 1) * k_core) ÷ nw_c + 1
+            k2 = (tid * k_core) ÷ nw_c
+            _opaque_core_moments_chunk!(ws, T, nH2, chi_c, model, k1, k2)
+            _ali_pop_chunk!(ws, dp_max, T, nH, nH2, nHe, nHp, tables, model, C_deexc_zones, tid, k1, k2)
+        end
+        max_dp = maximum(dp_max)
+        max_dp < tol && break
+    end
+    titan_pfor(nw_c) do tid
+        k1 = ((tid - 1) * k_core) ÷ nw_c + 1
+        k2 = (tid * k_core) ÷ nw_c
+        _opaque_core_moments_chunk!(ws, T, nH2, chi_c, model, k1, k2)
+        _ali_energy_chunk!(ws, T, nH, nH2, nHe, nHp, tables, model, C_deexc_zones, k1, k2)
+    end
+    @inbounds for k in 1:k_core
+        ws.Λ_cont[k] = ws.Λ_net[k]
+        ws.luminosity[k] = 0.0
+    end
+    ws.luminosity[k_core + 1] = 0.0
+    return (niters = nit, max_dp = max_dp, converged = max_dp < tol)
+end
+
 function solve_h2_ali!(ws::H2ALIWorkspace,
                        r::AbstractVector{Float64}, T::AbstractVector{Float64},
                        nH::AbstractVector{Float64}, nH2::AbstractVector{Float64},
@@ -319,6 +456,43 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     ntrans > 0 || error("H₂ transfer requires a line table")
     all(t -> 1 <= t.u <= nlev && 1 <= t.l <= nlev && t.ν > 0,trans) ||
         throw(ArgumentError("Invalid H₂ transition"))
+
+    if chi_c isa SpectralContinuum
+        k_core = _find_opaque_core(r, T, nH2, chi_c, trans)
+        if k_core > 0
+            core_stats = _solve_opaque_core!(ws, k_core, T, nH, nH2, nHe, nHp, chi_c,
+                                             tables, model, C_deexc_zones, max_iter, tol, warm_start)
+            k_act = (k_core + 1):nz
+            n_act = nz - k_core
+            ws_act = H2ALIWorkspace(n_act, model)
+            if warm_start
+                copyto!(ws_act.pops, view(ws.pops, :, k_act))
+            end
+            chi_act = SpectralContinuum(chi_c.χ[:, k_act], chi_c.jν[:, k_act])
+            C_act = C_deexc_zones === nothing ? nothing : C_deexc_zones[k_act]
+            u_act = u === nothing ? nothing : view(u, (k_core + 1):(nz + 1))
+            act_stats = solve_h2_ali!(ws_act, view(r, (k_core + 1):(nz + 1)),
+                                      view(T, k_act), view(nH, k_act), view(nH2, k_act),
+                                      view(nHe, k_act), view(nHp, k_act), view(ne, k_act), chi_act;
+                                      u = u_act, T_cmb, tables, model, C_deexc_zones = C_act,
+                                      max_iter, tol, warm_start, rays_per_shell, samples_per_width)
+            copyto!(view(ws.pops, :, k_act), ws_act.pops)
+            copyto!(view(ws.Jbar, :, k_act), ws_act.Jbar)
+            copyto!(view(ws.Lstar, :, k_act), ws_act.Lstar)
+            copyto!(view(ws.β_eff, :, k_act), ws_act.β_eff)
+            copyto!(view(ws.J_eff, :, k_act), ws_act.J_eff)
+            copyto!(view(ws.Λ_net, k_act), ws_act.Λ_net)
+            copyto!(view(ws.Λ_coll, k_act), ws_act.Λ_coll)
+            copyto!(view(ws.Λ_cont, k_act), ws_act.Λ_cont)
+            copyto!(view(ws.luminosity, (k_core + 1):(nz + 1)), ws_act.luminosity)
+            all(x -> all(isfinite,x),(ws.Λ_net,ws.Λ_cont,ws.luminosity,ws.Λ_coll)) ||
+                error("Nonfinite H₂ energy accounting")
+            return (niters = max(core_stats.niters, act_stats.niters),
+                    max_dp = max(core_stats.max_dp, act_stats.max_dp),
+                    converged = core_stats.converged && act_stats.converged,
+                    bins = act_stats.bins, rays = act_stats.rays)
+        end
+    end
     volume = [zone_volume(r[k],r[k+1],true) for k in 1:nz]
     rays = _rays(r,u,rays_per_shell)
     grid = _grid(T,u,samples_per_width)
