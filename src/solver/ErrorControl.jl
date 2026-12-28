@@ -29,11 +29,11 @@ end
     (dr1 > 0.0 && st_1.rho[kp1] * dr1 >= 1.0e2) || return 0
     (st_n.T[kp2] < 6000.0 && st_1.T[kp2] < 6800.0) || return 0
     u_ahead = min(st_1.u[kp1], st_1.u[kp1 + 1], st_1.u[min(kp1 + 2, nz + 1)])
-    u_ahead < -3.0e5 || return 0
+    u_ahead < -1.0e5 || return 0
     abs(st_1.u[k_hot]) < 0.45 * abs(u_ahead) || return 0
     m_in = st_1.m[kp1]
     dm_1 = st_1.m[kp1 + 1] - m_in
-    (m_in > 0.0 && dm_1 <= 0.65 * m_in) || return 0
+    (m_in > 0.0 && dm_1 <= 0.85 * m_in) || return 0
     return k_hot
 end
 

@@ -416,14 +416,14 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 if lines !== nothing
                                     tot_nit = res1.niters + res2.niters
                                     if nrej_newton > 0 && err < 0.10
-                                        nk.dt_nl_cap = min(nk.dt_nl_cap, 1.40 * dt)
+                                        nk.dt_nl_cap = min(nk.dt_nl_cap, 1.02 * dt)
                                     elseif nrej_newton == 0 && nrej_err == 0 && isfinite(nk.dt_nl_cap)
                                         if tot_nit >= 16
                                             nk.dt_nl_cap = min(nk.dt_nl_cap, 0.97 * max(dt, nk.dt_nl_cap))
                                         elseif dt >= 0.90 * nk.dt_nl_cap
-                                            nk.dt_nl_cap *= (tot_nit <= 12 ? 1.05 : 1.015)
+                                            nk.dt_nl_cap *= 1.01
                                         else
-                                            nk.dt_nl_cap *= 1.02
+                                            nk.dt_nl_cap *= 1.012
                                         end
                                     end
                                     nk.nl_cap_step = st.step

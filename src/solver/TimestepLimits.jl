@@ -125,20 +125,26 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
         cfg.radiation.enabled || continue
         ρ1 >= 5.0e-10 || continue
         drk = st_1.r[k + 1] - st_1.r[k]
-        (drk > 0.0 && ρ1 * drk >= 0.8) || continue
+        col_k = ρ1 * drk
+        (drk > 0.0 && col_k >= 0.8) || continue
         T0 = st_n.T[k]
         T1 = st_1.T[k]
         (T0 > 0.0 && T1 > 0.0) || continue
         (max(T0, T1) >= 2800.0 && min(T0, T1) <= 25000.0) || continue
         if k_shock_pair > 0 && (k == k_shock_pair || k == k_shock_pair + 1)
-            # When the outer swelling photosphere shell `k_shock_pair + 1` crosses the steep
-            # H⁻ Saha cliff (`4350..6800 K`) at high mass (`dt_swell >> τ_KH,shell`), pace
-            # rapid cliff heating linearly (`~250 K/step`) without disturbing quasi-static
-            # Hayashi-limit shells (`dT_heat ~ 10 K/step`) or early swelling (`dT_heat <= 250 K`).
-            if k == k_shock_pair + 1 && ρ1 * drk >= 10.0 && 4350.0 <= T1 <= 6800.0
+            # Only pace `k_shock_pair + 1` when its column is translucent/photospheric
+            # (`10 <= ρ Δr <= 2.2e4 g cm⁻²`, τ_R ~ O(0.5–15) in primordial gas before H⁻ turns on).
+            # Optically deep adiabatic/viscous shock zones (`ρ Δr > 2.2e4 g cm⁻²`, early swelling)
+            # follow the smooth `dt_swell` envelope undisturbed. Use C⁰-continuous proportional
+            # pacing (`= dt` at `dT_sw == dT_lim`, no 0.85 step-down discontinuity) to prevent
+            # 1.20x/0.85x limit-cycle sawtoothing.
+            if k == k_shock_pair + 1 && 10.0 <= col_k <= 2.2e4 && 3600.0 <= T1 <= 7200.0
                 dT_sw = T1 - T0
-                if dT_sw > 250.0
-                    dt_sw_cliff = max(0.85 * (250.0 / dT_sw) * dt, 0.35 * dt)
+                dT_lim = 300.0
+                dT_eff = (3850.0 <= T1 <= 4550.0 && dT_sw > 0.0) ?
+                         dT_sw * exp(clamp((T1 - 3850.0) / 220.0, 0.0, 1.8)) : dT_sw
+                if dT_eff > dT_lim
+                    dt_sw_cliff = max((dT_lim / dT_eff) * dt, 0.45 * dt)
                     dt_sw_cliff < dt_c && (dt_c = dt_sw_cliff)
                 end
             end
@@ -149,12 +155,13 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
             dt_k = max(0.22 * dt / dlnT, 0.25 * dt)
             dt_k < dt_c && (dt_c = dt_k)
         end
-        # Proactive Frank-Kamenetskii blowup pacing on the Saha H⁻ opacity cliff (4850 ≤ T ≤ 6600 K,
-        # e-folding scale T_s ≈ 150 K where dT/dt ∝ exp(T / T_s) accelerates super-exponentially).
+        # Proactive Frank-Kamenetskii radiative H⁻ cliff pacing in translucent/photospheric shells
+        # (`10 <= ρ Δr <= 2.2e4 g cm⁻²`, 4850 ≤ T ≤ 6600 K), C⁰-continuous at `dT_heat == 40 K`
+        # and inactive in optically deep adiabatic interiors (`ρ Δr > 2.2e4 g cm⁻²`).
         dT_heat = T1 - T0
-        if ρ1 * drk >= 10.0 && dT_heat > 15.0 && 4850.0 <= T1 <= 6600.0
+        if 10.0 <= col_k <= 2.2e4 && dT_heat > 40.0 && 4850.0 <= T1 <= 6600.0
             T_s = 150.0
-            dt_fk = max(0.60 * (T_s / dT_heat) * dt * exp(-dT_heat / T_s), 0.08 * dt)
+            dt_fk = max((40.0 / dT_heat) * dt * exp(-(dT_heat - 40.0) / T_s), 0.20 * dt)
             dt_fk < dt_c && (dt_c = dt_fk)
         end
         if st_1.nspecies >= 3
