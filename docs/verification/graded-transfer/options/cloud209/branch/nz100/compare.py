@@ -1,4 +1,5 @@
 """Compare accepted solver calls after first reported 0.1 solar masses."""
+import argparse
 import csv
 import math
 from pathlib import Path
@@ -11,23 +12,26 @@ def read(path):
         return {int(float(r['step'])): r for r in csv.DictReader(stream)}
 
 
-def compare(name, root, writer):
+def compare(name, root, writer, surface=False):
     other = name == 'nz100'
     solver = read(root / ('steps_eulerian.csv' if other else 'solver.csv'))
     diag = solver if other else read(root / 'diagnostics.csv')
-    mass = 'M_star_Msun' if other else 'M_star'
+    mass = 'M_star_Msun' if other else ('M_surface' if surface else 'M_star')
     start = next(i for i in sorted(diag) if float(diag[i][mass]) >= .1)
     rows = []
     elapsed = 0.
-    targets = ['40Ms', '0.2Msun']
+    targets = {'40Ms': (4e7, None), '0.2Msun': (None, .2)}
+    if surface:
+        targets.update({'80Ms': (8e7, None), '0.3Msun': (None, .3)})
     for i in range(start+1, min(max(solver), max(diag))+1):
         row = solver[i]
         rows.append(row)
         elapsed += float(row['dt_s'])
-        for goal in targets.copy():
-            if not (elapsed >= 4e7 if goal == '40Ms' else float(diag[i][mass]) >= .2):
+        for goal, (seconds, threshold) in targets.copy().items():
+            reached = elapsed >= seconds if seconds else float(diag[i][mass]) >= threshold
+            if not reached:
                 continue
-            targets.remove(goal)
+            del targets[goal]
             def values(key):
                 return [float(r[key]) for r in rows]
             wall = math.fsum(values('wall_s'))
@@ -44,7 +48,13 @@ def compare(name, root, writer):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('nz100', type=Path)
+    parser.add_argument('run110', type=Path)
+    parser.add_argument('--surface', action='store_true',
+                        help='Use shock-based surface masses for both runs and extend to 0.3 solar masses')
+    args = parser.parse_args()
     writer = csv.writer(sys.stdout, lineterminator='\n')
     writer.writerow('run,target,first,last,steps,end_mass_solar,T_K,advance_s,advance_ref_tff,median_dt_s,wall_s,mean_wall_s,median_wall_s,sim_per_wall,median_newton,rejections,retry_step_wall_fraction'.split(','))
-    compare('nz100',Path(sys.argv[1]),writer)
-    compare('run110',Path(sys.argv[2]),writer)
+    compare('nz100',args.nz100,writer,args.surface)
+    compare('run110',args.run110,writer,args.surface)

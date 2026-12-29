@@ -1,5 +1,42 @@
 # Comparing early accretion in nz100 and Run 110
 
+## December 29 live run, using comparable surfaces
+
+The external directory has been reused. The [new comparison](surface.csv)
+starts after step 317 of nz100 and step 3594 of Run 110, when each first
+reports 0.1 solar masses. Use Run 110's M_surface to match the external
+M_star_Msun criterion (the face before a nearby shock, with a subsonic
+fallback). This differs from the older comparison below.
+
+    python3 compare.py --surface /path/to/eulerian_abn02_death_nz100 /path/to/branch675/cloud209
+
+| Through 0.3 solar masses | nz100 | Run 110 |
+|---|---:|---:|
+| Accepted steps | 60 | 2308 |
+| Physical seconds | 103089325 | 98093991 |
+| Fraction of Run 110 initial free-fall time | 2.865e−6 | 2.726e−6 |
+| Median accepted step (s) | 976350 | 23538 |
+| Mean accepted step (s) | 1718155 | 42502 |
+| Mean solver seconds per step | 6.15 | 82.22 |
+| Solver seconds including retries | 368.84 | 189770.13 |
+| Physical seconds per solver second | 279499 | 517 |
+| Central temperature (K) | 77389 | 114015 |
+
+The first accepted endpoint crossing each target includes some overshoot.
+The throughput ratio is 541, with factors of 40.4 in mean step duration
+and 13.4 in cost per step. Stopping instead after at least 40 or 80 million
+seconds gives ratios of 579 and 563. On Run 110, counting accepted rows in
+step_errors.csv for steps 3595–5902 gives 1525 maxima in radiation group 2
+(E,2) and 637 in molecular abundance (x,2). Rejections alone explain little
+of the difference. Even steps with retries total only 10.9% of our wall time.
+
+Checkpoint 375 of nz100 records four chunks, TOV 1PN gravity and a 0.02
+timestep tolerance. Run 110 uses one worker, Newtonian gravity and 0.0003125.
+The initial central densities also differ as described below. The temperature
+gap warrants a common-input refinement study before adopting these settings.
+
+## Earlier nz100 trajectory with the default Run 110 core mass
+
 The [summary](summary.csv) uses accepted steps after the first reported
 0.1 solar masses (steps 456 and 3607 respectively). The first window ends
 at the first accepted endpoint at least 40 million seconds later. Both
