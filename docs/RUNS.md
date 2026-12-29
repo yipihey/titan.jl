@@ -307,6 +307,32 @@ coefficients before accepting either stage. Both convergence tests and
 the transfer quadrature are unchanged. A prediction can change Newton
 work, step selection and roundoff. Compare matched physical times.
 
+### Experimental screening of the opaque H₂ core
+
+Use `--h2-opaque-core` with `--h2-tables` on a fresh fixed Eulerian
+cloud or a branch of a coupled fixed-grid run. For example, with
+`TABLES` set to the verified table directory and a new output path,
+
+    bin/titan run eulerian --h2-tables "$TABLES" --h2-opaque-core --nz 12 --steps 2 --every 1 --snap 1 --out runs/screen-test
+
+The small cloud checks the interface and may have no eligible core.
+The default traces every shell. Screening replaces deep, continuum-
+dominated ray segments by local source functions while retaining the
+angular and frequency grids and the coupled level and gas solves.
+See the [eligibility rules and tests](verification/perf-integration/opaque/README.md).
+The `h2_opaque_core` status flag reports permission to screen. It
+does not establish how many shells passed the optical tests.
+
+A branch inherits the parent's setting unless screening is explicitly
+enabled. It retains the parent's populations. The usual endpoint replay
+check will reject a branch if its populations differ under the new line
+operator. Resume inherits the checkpoint setting and has no override.
+Compare the same physical interval against full transfer, including local
+cooling and the timing of rapid changes, before using this approximation
+for science.
+
+### Starting the H₂ population iteration
+
 On a fixed Eulerian TR-BDF2 cloud with line tables, `--h2-local-start`
 uses the local level populations at the updated gas state as the first
 iterate of intermediate transfer solves. It works independently of the
