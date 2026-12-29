@@ -1,0 +1,4 @@
+label,retried_steps,stage_retries,accuracy_retries,wall_s_on_retried_steps,retried_wall_fraction,gmres_on_retried_steps
+reference,28,0,28,5143.890203589,0.19357453509053085,4556
+rtol02,7,6,2,3208.532132457,0.5255426366892227,6146
+loose,22,0,22,2418.429493543,0.27816936592778657,4165

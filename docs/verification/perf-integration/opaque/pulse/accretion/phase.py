@@ -4,6 +4,7 @@ from math import pi
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from analyze import ledger,read,write
+from report import LABELS
 from compare import at,file_digest,remaining
 
 
@@ -23,14 +24,20 @@ def phase(root,out):
         row=sample(out/label/f"step-{end['step']}.h5",goal)
         assert row["seconds"]==0
         return row
-    trial=last("rtol02")
-    rows=[last("reference")]
+    ref=last("reference")
+    rows=[sample(root/"ck"/f"ck_{i:09d}.h5",goal) for i in range(5492,5500)]
+    rows.append(ref)
+    assert all(a["seconds"]<b["seconds"] for a,b in zip(rows,rows[1:]))
     # Step 5500 in the archive was slightly later than the scheduled endpoint.
     for i in range(5500,5531):
         row=sample(root/"ck"/f"ck_{i:09d}.h5",goal)
         assert row["seconds"]>rows[-1]["seconds"]
         rows.append(row)
     write(dest/"fall.csv",rows)
+    write(dest/"phase.csv",[r for label in LABELS[1:] for r in match(rows,label,last(label),ref)])
+
+
+def match(rows,label,trial,ref):
     measurements=[]
     for key in ("L125","L162","L166","T123","H2_124"):
         pairs=[(a,b) for a,b in zip(rows,rows[1:])
@@ -39,12 +46,12 @@ def phase(root,out):
         if pairs:
             a,b=pairs[0]
             lag=a["seconds"]+(trial[key]-a[key])/(b[key]-a[key])*(b["seconds"]-a["seconds"])
-        measurements.append(dict(field=key,reference=rows[0][key],trial=trial[key],
+        measurements.append(dict(label=label,field=key,reference=ref[key],trial=trial[key],
                                  crossings=len(pairs),first_match_s=lag))
     t=measurements[0]["first_match_s"]
     for r in measurements:
         r["at_L125_match"]=at(rows,t,r["field"]) if t!="" else ""
-    write(dest/"phase.csv",measurements)
+    return measurements
 
 
 if __name__=="__main__":
