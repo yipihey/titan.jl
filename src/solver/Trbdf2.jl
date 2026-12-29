@@ -362,7 +362,12 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 else
                                     1.5
                                 end
-                                if st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
+                                # After a failed curvature check the successful retry can look
+                                # artificially easy. Allow shrinkage, but wait one accepted
+                                # step before growing again (as in 5f5e48ea).
+                                if nrej_err > 0
+                                    fac_max = min(fac_max, 1.0)
+                                elseif st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
                                     fac_max = min(fac_max, 1.2)
                                 end
                                 fac = if err > 0.0
