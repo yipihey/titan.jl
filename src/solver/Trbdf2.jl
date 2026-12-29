@@ -204,6 +204,56 @@ end
 # a numerical policy, not a bound on the error of a physical observable.
 const TRBDF2_ACCEPT_LIMIT = 1.2
 
+# Affine-covariant Newton–Kantorovich target contraction factor (`THETA_NL_TARGET`) and
+# initial log-space predictor displacement (`DELTA0_NL_TARGET`), paired with Söderlind's
+# `H211b` (`b = 2, k = 2`) digital filter and `C²`-smooth `atan` step-ratio limiter.
+const THETA_NL_TARGET  = 0.23
+const DELTA0_NL_TARGET = 0.85
+
+@inline function _smooth_step_limiter(w::Float64; f_min::Float64 = 0.35, f_max::Float64 = 1.85)::Float64
+    isfinite(w) || return f_min
+    κ = w >= 1.0 ? ((f_max - 1.0) / (0.5 * π)) : ((1.0 - f_min) / (0.5 * π))
+    return 1.0 + κ * atan((w - 1.0) / κ)
+end
+
+@inline function _h211b_step_factor(err::Float64, θ_nl::Float64, d0_nl::Float64,
+                                    dt::Float64, dt_prev::Float64, err_prev::Float64;
+                                    nrej_newton::Int = 0, nrej_err::Int = 0,
+                                    radiation_retry::Bool = false)
+    had_reject = (nrej_newton > 0) || (nrej_err > 0)
+    d_err  = max(err, 0.0) / 0.81
+    # Gate initial displacement `d0_nl` by empirical contraction `θ_nl / 0.015` (affine-covariant linearity
+    # invariance: linear stiff manifold relaxations with `θ_nl ≪ 0.015` are never falsely throttled by `d0_nl`).
+    d0_eff = max(d0_nl, 0.0) * clamp(max(θ_nl, 0.0) / 0.015, 0.0, 1.0)
+    N_nl   = max(max(θ_nl, 0.0) / THETA_NL_TARGET, d0_eff / DELTA0_NL_TARGET)
+    d_nl   = N_nl ^ 1.40
+    D_n    = max((d_err^4 + d_nl^4) ^ 0.25, 1.0e-6)
+    w_prop = D_n ^ (-0.50)
+    w = if !had_reject && dt_prev > 0.0 && err_prev > 0.0
+        D_prev = max(err_prev / 0.81, 1.0e-6)
+        r_prev = clamp(dt / dt_prev, 0.10, 10.0)
+        w_filt = (D_n ^ (-0.25)) * (D_prev ^ (-0.25)) * (r_prev ^ (-0.50))
+        min(w_filt, w_prop)
+    else
+        w_prop
+    end
+    fac = _smooth_step_limiter(w)
+    if nrej_newton > 0
+        fac = min(fac, radiation_retry ? 1.0 : 0.72)
+    elseif nrej_err > 0
+        fac = min(fac, radiation_retry ? 1.0 : 0.90)
+    end
+    err_state = if nrej_newton > 0 && !radiation_retry
+        max(0.81 * D_n, 3.24)
+    elseif nrej_err > 0
+        max(0.81 * D_n, 0.81)
+    else
+        0.81 * D_n
+    end
+    nl_dom = (d_nl > d_err) && (d_nl > 1.0)
+    return (fac = fac, err_state = err_state, nl_dom = nl_dom)
+end
+
 @inline function _commit_step!(st,dt,clock)
     st.step += 1
     st.time,st.time_lo = clock
@@ -294,24 +344,23 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     _check_ir(st,cfg,bc)
     st_n = copy(st)
     st_g = copy(st)
-    if st.step == 0 || st.step != nk.nl_cap_step
-        nk.dt_nl_cap = Inf
-        nk.nl_clean_streak = 0
-        nk.prev_tot_nit = 0
-    end
+    nk.dt_nl_cap = Inf
     nk.next_limiter = :backward_euler
     dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
     dt = min(max(st.dt_next, cfg.solver.dt_min), cfg.solver.dt_max, dt_cap, dt_phys0)
     # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
     nrej_newton = 0
     nrej_err = 0
-    dt_fail_min = Inf
     radiation_retry = false
 
     for attempt in 1:cfg.solver.max_retries
         stage1_ok = false
         lines !== nothing && (lines.last_warm = nothing)
         nk.last_init_dmax = 0.0
+        nk.last_stage_theta = 0.0
+        nk.last_stage_d0 = 0.0
+        nk.last_fail_reason = :none
+        nk.last_fail_row = 0
         nk.bleach_fold_detected = false
         nk.bleach_dt_est = Inf
         # An error retry can change a proposed landing on target into
@@ -343,6 +392,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 _predict_lagrangian!(st_g, st_n, cfg, bc, GAMMA * dt)
                 res1 = _stage_work!(stage_log, attempt, :tr, dt, lines, st_g, old_n, nk, cfg, bc, L, GAMMA * dt, 0.5;
                                      u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
+                θ_st1  = nk.last_stage_theta
+                d0_st1 = nk.last_stage_d0
 
                 if res1.converged
                     stage1_ok = true
@@ -378,20 +429,18 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         res2 = _stage_work!(stage_log, attempt, :bdf, dt, lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                              u_grid_prescribed = ug_step, trace_x_weight, underflow_guard, line_seed,
                                              allow_cross_stage_reuse = allow_csr)
-                        st2_it     = res2.niters
-                        st2_cauchy = res2.ncauchy
-                        # Retry from the untouched TR state with fresh
-                        # transport and no preconditioner reuse when `line_seed`
-                        # was held, `rad_therm` changed between stages, or Stage 2
-                        # failed immediately on the reused cross-stage band (`n_band_assem <= 2`).
-                        if !res2.converged && (allow_csr || line_seed !== nothing)
+                        θ_st2  = nk.last_stage_theta
+                        d0_st2 = nk.last_stage_d0
+                        # Retry from the untouched TR state ONLY when `line_seed` was extrapolated or
+                        # Stage 2 actually accepted a step computed from the cross-stage reused band.
+                        if !res2.converged && (line_seed !== nothing || (allow_csr && nk.used_cross_stage_step))
                             copyto!(st, st_g)
                             _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                             res2_fb = _stage_work!(stage_log, attempt, :bdf_retry, dt, lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                                     u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
                                                     allow_cross_stage_reuse = false)
-                            st2_it     = res2_fb.niters
-                            st2_cauchy = res2_fb.ncauchy
+                            θ_st2  = nk.last_stage_theta
+                            d0_st2 = nk.last_stage_d0
                             res2 = (converged = res2_fb.converged,
                                     niters    = res2.niters + res2_fb.niters,
                                     dmax      = res2_fb.dmax,
@@ -409,95 +458,29 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                             if err <= TRBDF2_ACCEPT_LIMIT
                                 st_g_out !== nothing && copyto!(st_g_out, st_g)
                                 _commit_step!(st,dt,clock)
-                                max_st_it  = max(res1.niters, st2_it)
-                                tot_nit    = res1.niters + st2_it
-                                has_cauchy = (res1.ncauchy + st2_cauchy) > 0
-                                under_res  = (0.0 < err < 0.15)
-                                # Smooth Gustafsson–Söderlind PI work-optimal convergence controller:
-                                # replaces the discrete iteration-count staircase to eliminate 1.20x/0.79x hunting
-                                # while parking steps smoothly at the knee of `Δt / wall_time(Δt)`.
-                                # Subtract the irreducible ~3-iter baseline of extra outer H₂ fixed-point refreshes
-                                # (`n_outer > 2`) so multi-refresh line-cooling stages measure inner PDE stiffness.
-                                n_outer = if lines === nothing
-                                    2
-                                else
-                                    s_mid = lines.midpoint === nothing ? 1 : lines.midpoint.solves
-                                    s_end = lines.endpoint === nothing ? 1 : lines.endpoint.solves
-                                    max(s_mid + s_end, 2)
-                                end
-                                n_extra = clamp(n_outer - 2, 0, 3)
-                                n_opt   = lines === nothing ? 11.0 : 12.0
-                                nit_cur = max(Float64(tot_nit) - 1.50 * Float64(n_extra), 2.0)
-                                nit_eff = nk.prev_tot_nit > 0 ? (nit_cur^0.70 * Float64(nk.prev_tot_nit)^0.30) : nit_cur
-                                fac_pi  = clamp((n_opt / nit_eff)^0.65, 0.65, tot_nit >= 20 ? 1.00 : 1.50)
-                                fac_max = if radiation_retry
-                                    1.0
-                                elseif nrej_newton > 0
-                                    min(0.90, fac_pi)
-                                elseif has_cauchy
-                                    (max_st_it <= 8 && under_res) ? min(1.05, fac_pi) : min(0.90, fac_pi)
-                                elseif lines === nothing && nrej_err == 0 && 0.0 < err < 1.0e-3 && max_st_it >= 16
-                                    1.15
-                                else
-                                    fac_pi
-                                end
-                                nk.prev_tot_nit = round(Int, nit_cur)
-                                if nrej_err > 0
-                                    fac_max = min(fac_max, radiation_retry ? 1.0 : 0.90)
-                                elseif st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
-                                    fac_max = min(fac_max, 1.2)
-                                end
-                                fac = if err > 0.0
-                                    if nrej_newton == 0 && nrej_err == 0 && st.ctrl.err_prev > 0.0
-                                        clamp(0.9 * (err ^ (-0.55)) * (st.ctrl.err_prev ^ 0.20), 0.5, fac_max)
-                                    else
-                                        clamp(0.9 * (err ^ (-0.5)), 0.5, fac_max)
-                                    end
-                                else
-                                    fac_max
-                                end
-                                if lines !== nothing
-                                    nit_nl = round(Int, max(Float64(res1.niters + res2.niters) - 1.50 * Float64(n_extra), 2.0))
-                                    if nrej_newton > 0 && err < 0.25
-                                        repeated_wall = nrej_newton >= 2 || (isfinite(nk.dt_nl_cap) && nk.nl_clean_streak <= 10)
-                                        cap_target = isfinite(dt_fail_min) ? max(0.85 * dt_fail_min, 1.05 * dt) : (1.35 * dt)
-                                        if repeated_wall
-                                            cap_target = min(cap_target, 1.15 * dt)
-                                        end
-                                        nk.dt_nl_cap = min(nk.dt_nl_cap, cap_target)
-                                        nk.nl_clean_streak = 0
-                                    elseif nrej_newton == 0 && nrej_err == 0 && isfinite(nk.dt_nl_cap)
-                                        nk.nl_clean_streak += 1
-                                        if nk.dt_nl_cap > 6.0 * dt
-                                            nk.dt_nl_cap = Inf
-                                            nk.nl_clean_streak = 0
-                                        elseif nit_nl >= 18 || tot_nit >= 22
-                                            nk.dt_nl_cap = min(nk.dt_nl_cap, 0.97 * max(dt, nk.dt_nl_cap))
-                                        elseif nk.nl_clean_streak >= 6
-                                            nk.dt_nl_cap *= (nit_nl <= 10 ? 1.035 : (nit_nl <= 14 ? 1.02 : 1.008))
-                                        end
-                                    end
-                                    nk.nl_cap_step = st.step
-                                end
-                                compression = _lagrangian_dt_phys(st, cfg, bc)
-                                convection = _convective_wakeup_dt_cap(st_n, st, cfg, dt)
-                                thermal = _thermal_cliff_dt_cap(st_n, st, cfg, dt)
-                                nl_cap = lines !== nothing ? nk.dt_nl_cap : Inf
-                                dt_phys_next = min(compression, convection, thermal, nl_cap)
+                                θ_nl   = max(θ_st1, θ_st2)
+                                d0_nl  = max(d0_st1, d0_st2)
+                                h211   = _h211b_step_factor(err, θ_nl, d0_nl, dt,
+                                                            st.ctrl.dt_prev, st.ctrl.err_prev;
+                                                            nrej_newton = nrej_newton,
+                                                            nrej_err = nrej_err,
+                                                            radiation_retry = radiation_retry)
+                                fac          = h211.fac
+                                compression  = _lagrangian_dt_phys(st, cfg, bc)
+                                ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt)
+                                dt_phys_next = min(compression, ssp_mass)
                                 nk.next_limiter = if dt * fac <= dt_phys_next
-                                    radiation_retry ? :radiation_retry : nrej_newton > 0 ? :newton_retry : :controller
+                                    radiation_retry ? :radiation_retry :
+                                    (nrej_newton > 0 ? :newton_retry :
+                                    (h211.nl_dom ? :contraction : :controller))
                                 elseif compression == dt_phys_next
                                     :compression
-                                elseif convection == dt_phys_next
-                                    :convection
-                                elseif thermal == dt_phys_next
-                                    :thermal
                                 else
-                                    :nonlinear_cap
+                                    :ssp_mass
                                 end
                                 st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                                 st.ctrl.dt_prev  = dt
-                                st.ctrl.err_prev = err
+                                st.ctrl.err_prev = h211.err_state
                                 st.ctrl.n_accept += 1
                                 _flush_rejects!(st, nrej_newton, nrej_err)
                                 return _with_budget(lines,(ok = true, dt_used = dt, mode = :trbdf2,
@@ -528,18 +511,12 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                            u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                     if res_be.converged
                         _commit_step!(st,dt,clock)
-                        if lines !== nothing && isfinite(dt_fail_min)
-                            nk.dt_nl_cap = min(nk.dt_nl_cap, max(0.85 * dt_fail_min, 1.05 * dt))
-                            nk.nl_clean_streak = 0
-                            nk.nl_cap_step = st.step
-                        end
-                        compression = _lagrangian_dt_phys(st, cfg, bc)
-                        convection  = _convective_wakeup_dt_cap(st_n, st, cfg, dt)
-                        thermal     = _thermal_cliff_dt_cap(st_n, st, cfg, dt)
-                        nl_cap      = lines !== nothing ? nk.dt_nl_cap : Inf
-                        dt_phys_next = min(compression, convection, thermal, nl_cap)
-                        st.dt_next = clamp(min(dt * 0.90, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
+                        compression  = _lagrangian_dt_phys(st, cfg, bc)
+                        ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt)
+                        dt_phys_next = min(compression, ssp_mass)
+                        st.dt_next = clamp(min(dt * 0.95, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                         st.ctrl.dt_prev = dt
+                        st.ctrl.err_prev = max(st.ctrl.err_prev, 0.81)
                         st.ctrl.be_fallback_left = 0
                         st.ctrl.n_accept += 1
                         _flush_rejects!(st, nrej_newton, nrej_err)
@@ -581,12 +558,13 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
 
         copyto!(st, st_n)
         nrej_newton += 1
-        dt_fail_min = min(dt_fail_min, dt)
-        # First-Newton-iterate domain-of-attraction rescaling: when Stage 1 itself overshoots the
-        # thermodynamic log-step trust radius (`last_init_dmax > 5`), scale `dt` proportionally
-        # (floored at `0.25x`), while bisecting `0.5x` whenever Stage 1 already converged.
-        f_retry = (!stage1_ok && isfinite(nk.last_init_dmax) && nk.last_init_dmax > 5.0) ?
-                  clamp(2.5 / nk.last_init_dmax, 0.25, 0.5) : 0.5
+        # Affine-covariant contraction & initial-defect rescaling on stage rejection:
+        θ_fail  = max(nk.last_stage_theta, 1.05)
+        d0_fail = nk.last_stage_d0
+        f_th = (THETA_NL_TARGET / θ_fail) ^ 0.50
+        f_d0 = (!stage1_ok && isfinite(d0_fail) && d0_fail > 2.0 * DELTA0_NL_TARGET) ?
+               ((DELTA0_NL_TARGET / d0_fail) ^ 0.70) : 0.50
+        f_retry = clamp(min(0.50, f_th, f_d0), 0.25, 0.50)
         dt *= f_retry
         if dt < cfg.solver.dt_min
             _flush_rejects!(st, nrej_newton, nrej_err)

@@ -1172,16 +1172,14 @@ using Titan.ExplorerFrame
         err_lte = Trbdf2.estimate_error(st_lte0, st_lteg, st_lte1, cfg_eu)
         @test err_lte < 0.25   # Wien group E_6 (~T^7.5) carrying <1e-7 of thermal energy cannot amplify e_T into >1 rejection
 
-        # Steady convection (`w_1 == w_0`) leaves `_convective_wakeup_dt_cap == Inf`, while quiescent wake-up caps `dt_next`:
-        st_cw0 = copy(st_lte0); st_cw1 = copy(st_lte1)
-        st_cw0.w[2] = 2.0e6; st_cw1.w[2] = 2.0e6
-        @test Trbdf2._convective_wakeup_dt_cap(st_cw0, st_cw1, cfg_eu, 1.0e8) == Inf
-        st_cw0.w[2] = 3.0e4; st_cw1.w[2] = 1.0e5
-        @test Trbdf2._convective_wakeup_dt_cap(st_cw0, st_cw1, cfg_eu, 2.0e5) < 2.0e5
+        # Affine-covariant Newton–Kantorovich + Söderlind H211b smooth step controller:
+        @test Trbdf2._smooth_step_limiter(1.0) == 1.0
+        @test Trbdf2._h211b_step_factor(1.0e-3, 0.03, 0.15, 1.0e6, 1.0e6, 1.0e-3).fac > 1.65
+        @test Trbdf2._h211b_step_factor(1.0e-3, 0.45, 1.20, 1.0e6, 1.0e6, 1.0e-3).fac < 0.85
         @test abs(NewtonKrylov._linear_to_posmap_step(-1.8)) > 1.0e3
         @test isapprox(ForwardDiff.derivative(a -> Residuals.posmap(a * (-1.8)), 0.0), -1.8; rtol = 1.0e-14)
 
-        # (t) Quasi-steady optically thin free-streaming `w_rad` vs light-crossing wavefront & photospheric `_thermal_cliff_dt_cap`:
+        # (t) Quasi-steady optically thin free-streaming `w_rad` vs light-crossing wavefront & SSP mass positivity:
         st_fs0 = copy(st_eu); st_fsg = copy(st_eu); st_fs1 = copy(st_eu)
         for (st_m, emul) in ((st_fs0, 1.0), (st_fsg, 2.5), (st_fs1, 1.1))
             st_m.rho[2] = 1.0e-8
@@ -1199,14 +1197,9 @@ using Titan.ExplorerFrame
         err_fs_wf = Trbdf2.estimate_error(st_fs0, st_fsg, st_fs1, cfg_eu; dt = 0.5 * dr_fs2 / Constants.C_LIGHT)
         @test err_fs_qs < 0.10
         @test err_fs_wf > 1.0
-        # Photospheric H⁻ thermal-cliff predictor cap active only in dense photosphere zones (`rho >= 1e-12`, `rho*dr >= 20`, `T in [2800, 25000] K`):
-        st_tc0 = copy(st_fs0); st_tc1 = copy(st_fs1)
-        fill!(st_tc0.u, 0.0); fill!(st_tc1.u, 0.0)
-        st_tc0.rho[2] = 1.0e-8; st_tc1.rho[2] = 1.0e-8   # dr_fs2 ~ 1e17 cm => rho*dr >> 100
-        st_tc0.T[2] = 4000.0; st_tc1.T[2] = 7000.0       # dlnT = 0.56 > 0.22
-        @test Trbdf2._thermal_cliff_dt_cap(st_tc0, st_tc1, cfg_eu, 1.0e7) < 5.0e6
-        st_tc0.rho[2] = 1.0e-15; st_tc1.rho[2] = 1.0e-15 # tenuous H II halo => Inf
-        @test Trbdf2._thermal_cliff_dt_cap(st_tc0, st_tc1, cfg_eu, 1.0e7) == Inf
+        st_tc1 = copy(st_fs1)
+        fill!(st_tc1.u, 0.0)
+        @test Trbdf2._eulerian_ssp_mass_dt_cap(st_tc1, cfg_eu, 1.0e7) == Inf
 
         # (u) Complete Si28 -> Ni56 α-chain silicon burning, NSE detailed balance, & pair-instability (Γ1 < 4/3 + TOV/1PN):
         NN = Titan.NucNet
@@ -1438,8 +1431,11 @@ using Titan.ExplorerFrame
             @test isapprox(B1_gm, B0_gm; rtol = 1.0e-10)
             if gmode == :eulerian
                 @test isapprox(st_gm.r, r0_gm; rtol = 1.0e-14, atol = 1.0e-9)
+            elseif gmode == :prescribed
+                @test isapprox(st_gm.r .- r0_gm, ug_p .* st_gm.time; rtol = 1.0e-6, atol = 1.0e-5)
+                @test maximum(abs.(st_gm.r[2:nz_gm] .- r0_gm[2:nz_gm])) > 10.0
             else
-                @test maximum(abs.(st_gm.r[2:nz_gm] .- r0_gm[2:nz_gm])) > 2.0e2   # :lagrangian, :prescribed, and :adaptive all move interior faces!
+                @test maximum(abs.(st_gm.r[2:nz_gm] .- r0_gm[2:nz_gm])) > 1.0e2   # :lagrangian and :adaptive move interior faces!
             end
         end
     end

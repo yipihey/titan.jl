@@ -100,10 +100,11 @@ mutable struct NKWorkspace
     lw_factor::Union{Nothing,NamedTuple}
     step_check::Union{Nothing,StepCheck}
     dt_nl_cap::Float64
-    nl_cap_step::Int
-    nl_clean_streak::Int
     last_init_dmax::Float64
-    prev_tot_nit::Int
+    last_stage_theta::Float64
+    last_stage_d0::Float64
+    last_fail_reason::Symbol
+    last_fail_row::Int
     bleach_fold_detected::Bool
     bleach_dt_est::Float64
 end
@@ -128,7 +129,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
-        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, -1, 0, 0.0, 0, false, Inf,
+        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, 0.0, 0.0, 0.0, :none, 0, false, Inf,
     )
 end
 
@@ -356,6 +357,39 @@ end
     did_cauchy && dmax < 1.0e-9 && residual > _rescue_limit(tol) ? previous + 1 : 0
 end
 
+@inline function _record_stage_contraction!(nk::NKWorkspace, converged::Bool, it::Int,
+                                            d_first::Float64, d_end::Float64, α_min::Float64,
+                                            ncauchy::Int, tol::Float64;
+                                            d_second::Float64 = 0.0,
+                                            fail_reason::Symbol = :none, fail_row::Int = 0)
+    d0 = (isfinite(d_first) && d_first > 0.0) ? d_first : 0.0
+    nk.last_stage_d0    = d0
+    nk.last_fail_reason = fail_reason
+    nk.last_fail_row    = fail_row
+    if converged
+        d1 = max(d0, tol)
+        theta_raw = if it <= 1 || d0 <= tol
+            min(0.5 * d0, 0.02)
+        else
+            d_fin = isfinite(d_end) ? clamp(d_end, 0.1 * tol, d1) : (0.1 * tol)
+            (d_fin / d1) ^ (1.0 / (it - 1))
+        end
+        # Deuflhard first-step affine-covariant contraction ratio Θ₁ = ||Δy⁽²⁾|| / ||Δy⁽¹⁾||:
+        theta_12 = (it >= 2 && isfinite(d_second) && d0 > 10.0 * tol) ?
+                   clamp(d_second / d1, 0.0, 1.0) : 0.0
+        nk.last_stage_theta = max(theta_raw,
+                                  0.40 * theta_12,
+                                  0.45 * (1.0 - clamp(α_min, 0.0, 1.0)),
+                                  ncauchy > 0 ? 0.55 : 0.0)
+    else
+        d1 = max(d0, tol)
+        theta_f = (it >= 2 && isfinite(d_end) && d0 > 0.0) ?
+                  ((max(d_end, d1) / d1) ^ (1.0 / (it - 1))) : 1.25
+        nk.last_stage_theta = max(1.05, theta_f, ncauchy > 0 ? 1.35 : 1.05)
+    end
+    return nothing
+end
+
 @noinline function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              dt::Float64, θ::Float64;
@@ -417,6 +451,10 @@ end
     best_merit        = Inf
     best_merit_it     = 1
     prev_gmres_iters  = 999
+    d_first_stage     = 0.0
+    d_second_stage    = 0.0
+    α_min_stage       = 1.0
+    worst_row         = 0
     row_jmax          = zeros(Float64, n)
     row_mer           = zeros(Float64, n)
     w_reg_prev        = (L.iw > 0 && cfg.convection.enabled) ? zeros(UInt8, st.nz + 1) : UInt8[]
@@ -521,6 +559,8 @@ end
                 nk.n_band_assem += 1
                 if !all(isfinite, nk.R0)
                     nk.have_saved_band = false
+                    _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
+                                               fail_reason = :nonfinite_r0, fail_row = worst_row)
                     return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
                 end
                 if it == 1 && !did_wake_lift &&
@@ -699,6 +739,8 @@ end
                 ok_lu = factorize!(nk.penta, nk.E)
                 if !ok_lu
                     nk.have_saved_band = false
+                    _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
+                                               fail_reason = :lu_fail, fail_row = worst_row)
                     return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
                 end
                 tr_assem = 0.0
@@ -721,6 +763,8 @@ end
                     ok_lu = isfinite(nk.penta.minpiv) && nk.penta.minpiv > 0.0
                     if !ok_lu
                         nk.have_saved_band = false
+                        _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
+                                                   fail_reason = :floor_lu_fail, fail_row = worst_row)
                         return (converged = false, niters = it, dmax = Inf, trueres = Inf, ncauchy = ncauchy)
                     end
                 end
@@ -795,10 +839,14 @@ end
             end
 
             trueres = 0.0
+            worst_row = 0
             @inbounds for idx in 1:n
                 s = row_mer[idx]
                 v = (s > 0.0 ? abs(nk.R0[idx]) / s : abs(nk.R0[idx])) * w_row[idx]
-                v > trueres && (trueres = v)
+                if v > trueres
+                    trueres = v
+                    worst_row = idx
+                end
             end
 
             ω_mer = nk.ωm
@@ -863,6 +911,8 @@ end
                                     u_grid_prescribed, eos_nuc_pre)
                 if !gres.ok
                     used_reuse && continue
+                    _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
+                                               fail_reason = :gmres_fail, fail_row = worst_row)
                     return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                 end
                 ang_grp_aug = (cfg.solver.precond_lw && L.ng >= 3) ? 3 : (response !== nothing ? response.group : 0)
@@ -877,6 +927,8 @@ end
                     ok_lu = factorize!(nk.penta, nk.E; warm = true, fmask = nk.floor_mask)
                     if !ok_lu
                         nk.have_saved_band = false
+                        _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
+                                                   fail_reason = :aug_lu_fail, fail_row = worst_row)
                         return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                     end
                     copyto!(nk.floor_mask_saved, nk.floor_mask)
@@ -897,6 +949,8 @@ end
                                         rtol_override = rtol_gm, ω_mer = ω_mer, mer_abs_tol = mer_abs_t,
                                         u_grid_prescribed, eos_nuc_pre)
                     if !gres.ok
+                        _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
+                                                   fail_reason = :aug_gmres_fail, fail_row = worst_row)
                         return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                     end
                 end
@@ -916,6 +970,8 @@ end
                     end
                 end
                 if !all(isfinite, nk.δ)
+                    _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
+                                               fail_reason = :nonfinite_delta, fail_row = worst_row)
                     return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
                 end
                 gmres_it = 1
@@ -971,6 +1027,8 @@ end
                                                 underflow_guard = underflow_guard)
             if !isfinite(dmax) || !isfinite(dmax_exp)
                 used_reuse && continue
+                _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
+                                           fail_reason = :nonfinite_dmax, fail_row = worst_row)
                 return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
             end
             if used_reuse
@@ -1023,6 +1081,7 @@ end
                 end
             end
             if it == 1
+                d_first_stage = max(d_first_stage, dmax_exp)
                 nk.last_init_dmax = max(nk.last_init_dmax, dmax_exp)
             end
             n_ls_tot = if used_reuse
@@ -1375,6 +1434,8 @@ end
                     accepted        = true
                     break
                 elseif nk.bleach_fold_detected
+                    _record_stage_contraction!(nk, false, it, d_first_stage, dmax, α_min_stage, ncauchy, tol;
+                                               fail_reason = :bleach_fold, fail_row = worst_row)
                     return (converged = false, niters = it, dmax = dmax, trueres = trueres, ncauchy = ncauchy)
                 end
             end
@@ -1384,6 +1445,8 @@ end
                 if cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
                     nk.step_check = StepCheck(row_mer, sc_it.rad_therm, trace_x_weight, max(10.0 * tol, 1.0e-8))
                 end
+                _record_stage_contraction!(nk, true, it, d_first_stage, d_ret, α_min_stage, ncauchy, tol;
+                                           d_second = d_second_stage)
                 return (converged = true, niters = it, dmax = d_ret, trueres = trueres, ncauchy = ncauchy)
             end
 
@@ -1473,9 +1536,13 @@ end
                     if cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
                         nk.step_check = StepCheck(row_mer, sc_it.rad_therm, trace_x_weight, max(10.0 * tol, 1.0e-8))
                     end
+                    _record_stage_contraction!(nk, true, it, d_first_stage, d_ret, α_min_stage, ncauchy, tol;
+                                               d_second = d_second_stage)
                     return (converged = true, niters = it, dmax = d_ret, trueres = trueres, ncauchy = ncauchy)
                 end
             end
+            _record_stage_contraction!(nk, false, it, d_first_stage, dmax, α_min_stage, ncauchy, tol;
+                                       fail_reason = :ls_cauchy_fail, fail_row = worst_row)
             return (converged = false, niters = it, dmax = dmax, trueres = trueres, ncauchy = ncauchy)
         end
         if did_bleach_it
@@ -1497,6 +1564,8 @@ end
         prev_prev_dmax    = (it == 1) ? Inf : prev_dmax
         prev_prev_dmax_qs = (it == 1) ? Inf : prev_dmax_qs
         prev_alpha        = α_acc
+        α_min_stage       = min(α_min_stage, α_acc)
+        it == 2 && (d_second_stage = dmax_acc)
         prev_dmax         = dmax_acc
         prev_dmax_qs      = isfinite(dmax_qs_acc) ? dmax_qs_acc : dmax_acc
         prev_merit_ratio  = merit1_acc / max(merit0, 1.0e-300)
@@ -1522,6 +1591,8 @@ end
                     end
                     continue
                 elseif nk.bleach_fold_detected
+                    _record_stage_contraction!(nk, false, it, d_first_stage, dmax_acc, α_min_stage, ncauchy, tol;
+                                               fail_reason = :bleach_fold, fail_row = worst_row)
                     return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
                 end
             end
@@ -1529,6 +1600,8 @@ end
                (did_cauchy || (α_acc < 1.0e-3 && dmax_acc < 1.0e-3 && trueres > max(100.0 * tol, 1.0e-4)))
                 n_stag_fold += 1
                 if n_stag_fold >= 3
+                    _record_stage_contraction!(nk, false, it, d_first_stage, dmax_acc, α_min_stage, ncauchy, tol;
+                                               fail_reason = :stag_fold, fail_row = worst_row)
                     return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
                 end
             end
@@ -1538,7 +1611,7 @@ end
         if merit1_acc < 0.85 * best_merit
             best_merit    = merit1_acc
             best_merit_it = it
-        elseif !did_crease && it >= 12 && (it - best_merit_it) >= 5 && trueres > max(1.0e3 * tol, 1.0e-3)
+        elseif !did_crease && it >= 9 && (it - best_merit_it) >= 4 && trueres > max(1.0e3 * tol, 1.0e-3)
             if !did_bleach_lift && _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
                                                                  sc_it, bc, δ_zero, u_grid_prescribed)
                 did_bleach_lift  = true
@@ -1553,6 +1626,8 @@ end
                 end
                 continue
             end
+            _record_stage_contraction!(nk, false, it, d_first_stage, dmax_acc, α_min_stage, ncauchy, tol;
+                                       fail_reason = :stag_merit, fail_row = worst_row)
             return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
         end
 
@@ -1579,6 +1654,8 @@ end
                     if cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
                         nk.step_check = StepCheck(row_mer, sc_it.rad_therm, trace_x_weight, max(tr_cap, 10.0 * cfg.solver.newton_tol, 1.0e-8))
                     end
+                    _record_stage_contraction!(nk, true, it, d_first_stage, d_ret, α_min_stage, ncauchy, tol;
+                                               d_second = d_second_stage)
                     return (converged = true, niters = it, dmax = d_ret, trueres = tr_f, ncauchy = ncauchy)
                 end
             end
@@ -1589,10 +1666,15 @@ end
         # Give the updated state its normal convergence check first.
         n_stag_cauchy = _cauchy_streak(n_stag_cauchy,did_cauchy,dmax_acc,trueres,tol)
         if n_stag_cauchy >= 2
+            _record_stage_contraction!(nk, false, it, d_first_stage, dmax_acc, α_min_stage, ncauchy, tol;
+                                       fail_reason = :stag_cauchy, fail_row = worst_row)
             return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
         end
     end
-    return (converged = false, niters = maxit, dmax = (isfinite(prev_dmax) ? prev_dmax : dmax), trueres = trueres, ncauchy = ncauchy)
+    d_last = isfinite(prev_dmax) ? prev_dmax : dmax
+    _record_stage_contraction!(nk, false, maxit, d_first_stage, d_last, α_min_stage, ncauchy, tol;
+                               fail_reason = :max_iter, fail_row = worst_row)
+    return (converged = false, niters = maxit, dmax = d_last, trueres = trueres, ncauchy = ncauchy)
 end
 
 include("JacobianChecks.jl")

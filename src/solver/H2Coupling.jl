@@ -572,7 +572,10 @@ end
     polished_held = false
     n_held_polishes = 0
     best_bal = Inf
-    max_cum_nit = max(2 * cfg.solver.newton_max_iter, cfg.solver.newton_max_iter)
+    theta_pde = 0.0
+    d0_pde = 0.0
+    have_d0 = false
+    max_cum_nit = max(round(Int, 1.40 * cfg.solver.newton_max_iter), cfg.solver.newton_max_iter)
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
     for iteration in 1:cfg.solver.newton_max_iter
@@ -582,10 +585,21 @@ end
         result = newton_solve!(st,coupled,nk,cfg,bc,L,dt,θ;
             u_grid_prescribed,trace_x_weight,underflow_guard,
             allow_cross_stage_reuse=allow_reuse,tol_override=tol_next,angular_response)
+        if !polished_held
+            if !have_d0
+                d0_pde = nk.last_stage_d0
+                have_d0 = true
+            end
+            if result.converged
+                theta_pde = max(theta_pde, nk.last_stage_theta)
+            end
+        end
         niters += result.niters
         ncauchy += result.ncauchy
         status = (;result...,niters,ncauchy)
         if !result.converged
+            nk.last_stage_d0 = have_d0 ? d0_pde : nk.last_stage_d0
+            nk.last_stage_theta = max(nk.last_stage_theta, 1.05)
             if st_pre_polish !== nothing
                 copyto!(st, st_pre_polish)
                 return (;status..., converged = false)
@@ -599,7 +613,12 @@ end
         check = nk.step_check
         pol_floor = min(1.0e-8, 1.0e-2 * cfg.solver.newton_tol)
         if required && check === nothing
-            n_held_polishes >= 2 && return (;status..., converged = false)
+            if n_held_polishes >= 2
+                nk.last_fail_reason = :held_gas_no_check
+                nk.last_stage_theta = 1.15
+                nk.last_stage_d0    = d0_pde
+                return (;status..., converged = false)
+            end
             g_rat = _max_held_gas_ratio(sink,L,dt)
             tol_target = (isfinite(g_rat) && g_rat > 0.0) ?
                 clamp(0.05 * cfg.solver.newton_tol * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), pol_floor, 0.05 * cfg.solver.newton_tol) :
@@ -637,6 +656,9 @@ end
                 n_held_polishes += 1
                 continue
             end
+            nk.last_fail_reason = :held_gas_unclosed
+            nk.last_stage_theta = 1.15
+            nk.last_stage_d0    = d0_pde
             return (;status..., converged = false)
         end
         tol_next = 0.0
@@ -653,7 +675,24 @@ end
         small = bal <= cfg.solver.h2_coupling_tol
         if small
             status = _finish_ir!(status,st,old,sink,L,dt,θ)
-            status.converged || return status
+            if !status.converged
+                nk.last_fail_reason = :ir_positivity
+                nk.last_stage_theta = 1.15
+                nk.last_stage_d0    = d0_pde
+                return status
+            end
+            tol_h2 = cfg.solver.h2_coupling_tol
+            tol_n  = cfg.solver.newton_tol
+            bal_1  = max(first_refresh.relative, first_refresh.thermal)
+            theta_fp = iteration >= 3 ?
+                ((clamp(bal, 0.1 * tol_h2, max(bal_1, tol_h2)) / max(bal_1, 10.0 * tol_h2)) ^ (1.0 / (iteration - 1))) :
+                0.0
+            m_eff = max(Float64(niters) - 1.5 * Float64(clamp(iteration - 1, 0, 2)), 1.0)
+            d1_tot = max(d0_pde, tol_n)
+            theta_tot = (m_eff > 1.5 && d0_pde > tol_n) ?
+                ((min(0.1 * tol_n, d1_tot) / d1_tot) ^ (1.0 / (m_eff - 1.0))) : 0.0
+            nk.last_stage_theta = max(theta_pde, theta_fp, theta_tot)
+            nk.last_stage_d0    = d0_pde
             if θ == 1
                 lines.endpoint = balance
                 lines.endpoint_rows = sink[:residual]::Vector{Float64}
@@ -669,7 +708,10 @@ end
             return status
         end
         if (cfg.solver.newton_max_iter >= 4 && niters >= max_cum_nit) ||
-           (iteration >= 5 && bal > 0.85 * best_bal)
+           (iteration >= 4 && bal > 0.85 * best_bal)
+            nk.last_fail_reason = :h2_outer_stag
+            nk.last_stage_theta = 1.25
+            nk.last_stage_d0    = d0_pde
             return (;converged=false,niters,dmax=Inf,trueres=Inf,ncauchy)
         end
         best_bal = min(best_bal, bal)
@@ -684,6 +726,9 @@ end
             push!(history, (;field=fresh,defect))
         end
     end
+    nk.last_fail_reason = :h2_outer_maxit
+    nk.last_stage_theta = 1.25
+    nk.last_stage_d0    = d0_pde
     (;converged=false,niters,dmax=Inf,trueres=Inf,ncauchy)
 end
 
