@@ -8,7 +8,7 @@ from compare import ledger, summarize, write
 from refinement_cost import remaining
 
 FIELDS = ("rho_c","T_c","radius_02","gas_02","M_surface","M_enclosed_shock","Mdot_surface")
-LABELS = ("reference","rtol02","loose")
+LABELS = ("reference","rtol02","loose","opaque","scheduled")
 
 
 def brackets(rows):

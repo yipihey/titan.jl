@@ -5,19 +5,61 @@ The same 209-zone Eulerian checkpoint at step 5200 advances
 times) to 136594571930000 s. This spans two changes of the outer
 sonic face and the [short pulse](../README.md) previously tested in
 isolation. The first 299 reference steps are archived. The final
-step lands just before archived 5500. Both trials combine screened line
-transfer with a higher timestep tolerance on the archived f441d875
-equations. All three final steps reproduced exactly on restart. No
-trial or reference endpoint replaced a Run 110 checkpoint.
+step lands just before archived 5500. Four screened paths and the
+full reference use the archived f441d875 integrator. All five final
+steps reproduced exactly on restart. No trial or reference endpoint
+replaced a Run 110 checkpoint.
 
-| Work | Full, 0.0003125 | Screened, 0.00125 | Screened, 0.02 |
-|---|---:|---:|---:|
-| Accepted steps | 300 | 155 | 51 |
-| H₂ transfers | 1343 | 731 | 235 |
-| GMRES iterations including retries | 20619 | 13631 | 10946 |
-| Stage / accuracy retries | 0 / 28 | 0 / 22 | 6 / 2 |
-| Solver wall seconds | 26573 | 8694 | 6105 |
-| Wall time on steps with retries | 19.4% | 27.8% | 52.6% |
+## Screening at fixed accuracy
+
+The strongest result is the scheduled comparison. With the same
+tolerance and output times, screening reduced solver time from
+7.38 h to 4.03 h (1.83× throughput). Both paths used 300 accepted
+steps, 28 accuracy retries, 2880 accepted Newton iterations and
+1343 transfers. GMRES increased by 74 iterations. These are elapsed
+times from separate runs on the same host, including compilation
+inside the step solver. The two screened controls share steps
+5201–5420 and are correlated.
+
+The [paired clocks](pair_clocks.csv) differ by at most 0.496 ms.
+The maximum relative timestep difference is 3.02e−9. The
+[profile audit](pair_peaks.csv) compares each of the 300 accepted
+states at equal step index, dividing the largest absolute difference
+by the largest absolute reference value of that field at that step.
+Across all shells, faces and steps, the largest normalized differences
+are 1.67e−12 or less for temperature, 4.98e−11 for H₂ fraction and
+2.46e−10 for IR flux. The latter occurred at face 123 in step 5301.
+These are field-wide norms and can hide local relative errors near
+zeros. The [transfer audit](../../README.md) has separate checks
+on local heating and absorption. The paired audit covers a specific
+accretion interval and provides no guarantee for later stellar phases.
+
+The reference shortened step 5421 to land at 136594563667000 s and
+resumed from disk. The first screened run (opaque) did not make that
+stop. Its step 5421 lasted 129531 s versus 93395 s, and it reached the
+final clock in 299 steps. The [scheduled control](scheduled.jl)
+continues from the opaque run's own step 5420 on disk, repeats the
+scheduled landing and reloads 5421. This extra cold start before 5421
+is included in its costs. Only the output time comes from Run 110.
+The original prefix is reused unchanged, with hashes checked for all
+shared checkpoints. Both controls reach the same final clock.
+
+The peak-normalized, interpolated optical luminosity difference
+outside shell 125 is 4.36e−4 without the stop and 2.19e−11 with it.
+A change of output schedule alone can therefore dominate a numerical
+comparison. The higher tolerance runs omit the stop. Compare them
+with opaque to measure changes in cost at fixed transfer and output
+schedule. Their tabulated profile errors below use the full reference.
+
+| Work | Full | Scheduled | Opaque | 0.00125 | 0.02 |
+|---|---:|---:|---:|---:|---:|
+| Timestep tolerance | 0.0003125 | 0.0003125 | 0.0003125 | 0.00125 | 0.02 |
+| Accepted steps | 300 | 300 | 299 | 155 | 51 |
+| H₂ transfers | 1343 | 1343 | 1337 | 731 | 235 |
+| GMRES iterations including retries | 20619 | 20693 | 20673 | 13631 | 10946 |
+| Stage / accuracy retries | 0 / 28 | 0 / 28 | 0 / 28 | 0 / 22 | 6 / 2 |
+| Solver wall seconds | 26573 | 14516 | 14413 | 8694 | 6105 |
+| Wall time on steps with retries | 19.4% | 19.2% | 19.3% | 27.8% | 52.6% |
 
 The intermediate trial (loose in the records) advanced 3.06 times
 as fast as the reference. Its [22 retried steps](retries.csv) used
@@ -32,8 +74,8 @@ Seven [trial steps](rtol02/detail.csv) with retries consumed 3209 s
 and 6146 Krylov iterations including their successful attempts.
 There were six nonlinear and two accuracy rejections. Step 5220
 alone consumed 955 s and allocated 17.1 decimal GB cumulatively.
-The shorter test isolates screening at the original tolerance, but
-the long test does not separate the two effects.
+At fixed screening and without the scheduled stop, the 0.00125 and
+0.02 trials improved throughput by 1.66× and 2.36× over opaque.
 
 ## Structure and radiation at 0.02
 
@@ -116,14 +158,25 @@ same implementation with different interval arguments.
     v=docs/verification/perf-integration/opaque/pulse/accretion
     mkdir -p "$OUT/results"
     export PYTHONPATH=scripts
-    for mode in rtol02 loose reference; do
+    for mode in rtol02 loose reference opaque; do
         julia --project="$QT" --startup-file=no --compiled-modules=existing "$v/replay.jl" "$LIT" "$B" "$OUT/$mode" "$mode" || exit 1
     done
+    julia --project="$QT" --startup-file=no --compiled-modules=existing "$v/scheduled.jl" "$LIT" "$B" "$OUT"
     python3 -B "$v/report.py" curves "$B" "$OUT"
     julia --project="$QT" --startup-file=no --compiled-modules=existing "$v/structure.jl" "$LIT" "$B" "$OUT" "$OUT/results/structure.csv"
     python3 -B "$v/report.py" structure "$B" "$OUT"
     python3 -B "$v/phase.py" "$B" "$OUT"
+    python3 -B "$v/paired.py" "$B" "$OUT"
     python3 -B "$v/check.py"
 
 The last command checks committed records including the reported wall
 costs. The preceding commands regenerate the measurements in OUT.
+
+## Scope of the timing diagnostic
+
+The first match in phase.csv can refer to an earlier rising branch
+when the flux has two crossings. In particular the first L166 match
+in the scheduled control is on the rise. Do not interpret it as a
+delay. The direct clock and profile comparisons above measure the
+screened control. The larger tolerance trials are compared by their
+declining L125 light curves and independently by T123.

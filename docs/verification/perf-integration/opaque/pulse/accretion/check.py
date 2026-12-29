@@ -36,7 +36,7 @@ def verify_trial(ref,trial,retries):
 
 def verify():
     ref,*trials=rows("work.csv")
-    assert [t["label"] for t in trials]==["rtol02","loose"]
+    assert [t["label"] for t in trials]==["rtol02","loose","opaque","scheduled"]
     retries={r["label"]:r for r in rows("retries.csv")}
     for t in trials:
         verify_trial(ref,t,retries[t["label"]])
@@ -48,9 +48,24 @@ def verify():
         assert all(float(a["seconds"])<float(b["seconds"]) for a,b in zip(r,r[1:]))
     for c,d in zip(curves,structure,strict=True):
         assert all(c[k]==d[k] for k in ("label","step","T_c"))
+    direct,scheduled=([c for c in curves if c["label"]==name] for name in ("opaque","scheduled"))
+    assert [r["sha256"] for r in direct[:221]]==[r["sha256"] for r in scheduled[:221]]
+    assert scheduled[220]["step"]=="5420"
+    for label in ("reference","scheduled"):
+        stop,=[r for r in structure if r["label"]==label and int(r["step"])==5421]
+        assert (float(stop["time"]),float(stop["time_lo"]))==(136594563667000.,0.)
+    clocks=rows("pair_clocks.csv")
+    assert [int(r["step"]) for r in clocks]==list(range(5201,5501))
+    assert max(abs(float(r["delta_s"])) for r in clocks)<=0.000496
+    assert max(float(r["relative_dt"]) for r in clocks)<=3.02e-9
+    peaks=rows("pair_peaks.csv")
+    assert {r["field"] for r in peaks}=={"rho","T","x_chem_1","x_chem_2","u","E_1","E_2","F_1","F_2"}
+    for r in peaks:
+        ratio=abs(float(r["trial"])-float(r["reference"]))/float(r["scale"])
+        assert isclose(ratio,float(r["relative_sup"])) and ratio<=2.46e-10
     crossings=rows("crossings.csv")
-    assert len(crossings)==6
-    for a,b in zip(crossings[:2]*2,crossings[2:],strict=True):
+    assert len(crossings)==2*(1+len(trials))
+    for a,b in zip(crossings[:2]*len(trials),crossings[2:],strict=True):
         assert a["from_Rsun"]==b["from_Rsun"] and a["to_Rsun"]==b["to_Rsun"]
         assert max(float(a["start_s"]),float(b["start_s"])) <= min(float(a["end_s"]),float(b["end_s"]))
     fall=rows("fall.csv")
