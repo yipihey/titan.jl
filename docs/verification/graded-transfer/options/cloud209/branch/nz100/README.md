@@ -72,3 +72,20 @@ Reproduce with Python 3 using the original run directories, in this order.
 The external CSV is rounded, so sum dt_s instead of differencing t_s.
 
     python3 compare.py /path/to/eulerian_abn02_death_nz100 /path/to/branch675/cloud209
+
+## Would the upstream shock weighting reach our limiting cells?
+
+The [detector audit](shock.csv) applies the unmodified two-shell detector
+from c1aec9a9 to consecutive accepted Run 110 checkpoints 3594–5902.
+It detects a pair in 2238 of 2308 steps. Only 61 recorded maxima lie in
+a field and shell affected by the pair rule (51 temperature, 9 H⁺,
+1 H₂). None of the 1525 optical maxima qualify. The detector's hot
+shell and the diagnostic surface are different indices.
+
+This is an overlap count on fixed accepted states. The test excludes
+rejected trial states and cannot predict a new trajectory, a second
+largest error, or a different shock width on 100 zones. It isolates
+the pair rule from other changes to weights, tolerances and step growth.
+Run with the pinned commit available locally and the archived environment.
+
+    julia --project="$QT" --startup-file=no docs/verification/graded-transfer/options/cloud209/branch/nz100/shock_overlap.jl "$B"

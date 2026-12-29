@@ -12,7 +12,12 @@ replaced a Run 110 checkpoint.
 
 ## Screening at fixed accuracy
 
-The strongest result is the scheduled comparison. With the same
+The adapter loads H2Lines.jl and its included H2Formal.jl from
+the science checkout, retaining the archived material update. The
+screened operator includes other formal-sweep optimizations relative
+to f441d875. The speedup below measures this combined change.
+
+With the same
 tolerance and output times, screening reduced solver time from
 7.38 h to 4.03 h (1.83× throughput). Both paths used 300 accepted
 steps, 28 accuracy retries, 2880 accepted Newton iterations and
@@ -46,7 +51,7 @@ shared checkpoints. Both controls reach the same final clock.
 
 The peak-normalized, interpolated optical luminosity difference
 outside shell 125 is 4.36e−4 without the stop and 2.19e−11 with it.
-A change of output schedule alone can therefore dominate a numerical
+The stop and restart schedule can therefore dominate a numerical
 comparison. The higher tolerance runs omit the stop. Compare them
 with opaque to measure changes in cost at fixed transfer and output
 schedule. Their tabulated profile errors below use the full reference.
@@ -180,3 +185,5 @@ in the scheduled control is on the rise. Do not interpret it as a
 delay. The direct clock and profile comparisons above measure the
 screened control. The larger tolerance trials are compared by their
 declining L125 light curves and independently by T123.
+
+[The native comparison](native/README.md) isolates screening from the ray implementation and tests the restart paths.

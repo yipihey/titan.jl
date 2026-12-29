@@ -9,15 +9,20 @@ from compare_cloud_states import check_control, compare, differences, checkpoint
 
 
 class CloudStates(unittest.TestCase):
-    def test_h2_preconditioner_only(self):
+    def test_h2_solver_switches(self):
+        for key in ("h2_precond_reuse","h2_opaque_core"):
+            with self.subTest(key=key):
+                self.check_h2_switch(key)
+
+    def check_h2_switch(self,key):
         old = '"[solver]"'
-        new = '"[solver]\nh2_precond_reuse = true"'
+        new = f'"[solver]\n{key} = true"'
         state = dict(r=[0.,1.,2.],T=[300.,400.])
         def run(left,right):
             with patch("compare_cloud_states.read",side_effect=[(s,(1.,0.),state) for s in (left,right)]):
-                return list(compare("a","b",h2_precond_reuse=True))
+                return list(compare("a","b",**{key:True}))
         self.assertTrue(run(old,new))
-        for a,b in ((new,new),(old,old),(old,new.replace("true","false")),
+        for a,b in ((new,new),(old,old),(old,new.replace("true","false")),(old,new.replace("true","1")),
                     (old,new.replace("true","true\ndterr_rtol = 0.2"))):
             with self.assertRaises(ValueError):
                 run(a,b)
