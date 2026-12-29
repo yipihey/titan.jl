@@ -62,3 +62,45 @@ checkout, leaving the original directory unchanged.
 Both paths retained screening, accepted 9989.739282040553 s, and matched
 exactly under these checks. This tests two startup paths from disk.
 An uninterrupted step across 5711 would also test in-memory history.
+
+## Time refinement in a heating shell
+
+Seven rejected attempts and the eight accepted steps at the production
+tolerance had their peak curvature in the temperature of shell 124.
+All [refinement paths](refine.csv) used the same initial state, proposal,
+screening and final clock. The finest trial gives 5047.276 K and H₂
+fraction 0.000148326 there. Differences below are relative to that
+numerical reference, which has its own discretization error. F₂ is
+optical flux at outer face 125. Timings include startup inside the
+solver and exclude checkpoint I/O.
+
+| Tolerance | Steps | Error retries | Solver s | ΔT | ΔH₂ | ΔF₂ |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.00001953125 | 31 | 1 | 1318 | — | — | — |
+| 0.000078125 | 12 | 1 | 611 | +0.014% | −0.146% | −0.043% |
+| 0.0003125 | 8 | 7 | 795 | +0.033% | −0.335% | −0.100% |
+| 0.00125 | 5 | 1 | 370 | +0.144% | −1.435% | −0.437% |
+| 0.005 | 3 | 1 | 310 | +0.365% | −3.596% | −1.132% |
+| 0.02 | 2 | 0 | 198 | +2.233% | −19.740% | −7.247% |
+| 0.0003125 with growth hold | 8 | 3 | 581 | +0.049% | −0.497% | −0.151% |
+
+The H₂ error at 0.02 is small relative to the global maximum but large
+relative to the remaining molecules in this cell. The comparison is on
+the 209-zone grid and cannot measure the error of the separate nz100 run.
+The tighter 12-step calculation needed only 53 transfers versus 67 on
+the 8-step baseline. The nonmonotone cost comes from retries. No trial
+had a Newton rejection.
+
+The hold trial at 2924a3c5 applies the existing growth restriction from
+5f5e48ea for one proposal following an error retry. It leaves the
+acceptance test intact. It cuts transfers to 47, with some loss of
+accuracy. Keep the production control unchanged pending longer tests.
+
+For each of the five alternative tolerances repeat the screened branch
+command above with --rtol "$tol" --steps 60 --wall 4500 in place of the
+step and wall budgets and use "$OUT/tol-$tol" as output, with decimal
+labels as in the table. For hold, use 2924a3c5 and the screened branch
+command with output "$OUT/hold" and the original tolerance. Regenerate
+the table in the analysis checkout with
+
+    PYTHONPATH=scripts python3 -B docs/verification/perf-integration/opaque/pulse/accretion/native/refine.py "$OUT" "$OUT/refine.csv" --hold

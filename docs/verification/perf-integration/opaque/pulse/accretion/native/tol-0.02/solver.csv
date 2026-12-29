@@ -1,0 +1,3 @@
+step,time_s,dt_s,mode,next_limiter,newton,gmres,error_estimate,rejected_newton,rejected_error,wall_s,h2_transfers,h2_reuses,time_lo_s
+5704,1.365945837407377e14,73737.69846780975,trbdf2,controller,12,100,0.038831857213209725,0,0,124.11977325,4,1,-0.0046571902494179085
+5705,1.36594583828e14,87262.30153219025,trbdf2,controller,17,147,0.6569318449278624,0,0,73.620922334,4,1,0.0
