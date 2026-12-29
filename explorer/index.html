@@ -544,8 +544,8 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
   </section>
 
   <section id="sec_nuc"><div class="sechead"><h2>Nuclear burning</h2><div class="key leg" id="nuckey"></div></div>
-    <div class="card wide"><div class="hd"><h3>Luminosity by burning process (L☉), selected run</h3><div class="val" id="nuv"></div></div><canvas id="nuc" aria-label="Luminosity of each nuclear burning process"></canvas></div>
-    <p class="note">Integrals of the network's own energy generation rate over the zones of the frame, split by process (pp, D, ³He, CNO, 3α, heavier). A process that produces nothing is a gap on the logarithmic axis.</p>
+    <div class="card wide"><div class="hd"><h3>Nuclear power magnitude |L| (L☉), selected run</h3><div class="val" id="nuv"></div></div><canvas id="nuc" aria-label="Nuclear power magnitude by process. Negative powers are dotted."></canvas></div>
+    <p class="note">Each curve sums the process power over all shells. Dotted segments show negative power (energy absorbed). An isolated point is open for negative power and filled for positive power. Zero and missing values leave gaps on the log scale. Probe for signed values. The nuclear total is net of weak-reaction neutrino losses. Thermal neutrino losses, when available, are separate and positive for cooling.</p>
     <div id="fuelControls" hidden>
       <strong>Deuterium inside the protostar</strong>
       <button type="button" data-fuel="surface_D_mass">Mass</button>
@@ -799,7 +799,12 @@ const PANELS = [
 ];
 PANELS.forEach(P => { P.need = P.need || P.c.map(e => e[0]) });
 // burning processes: [scalar, label, colour]
-const NUC = [["L_pp", "pp chain", "--run-a"], ["L_D", "deuterium", "--run-b"], ["L_He3", "³He", "--c3"], ["L_CNO", "CNO", "--c5"], ["L_3a", "3α", "--c4"], ["L_heavy", "heavier", "--c6"], ["L_nu", "neutrino loss L_ν", "--c7"]];
+const NUC = [
+  ["L_pp", "p + p", "--run-a"], ["L_D", "D + p", "--run-b"],
+  ["L_He3", "³He reactions", "--c3"], ["L_CNO", "CNO", "--c5"],
+  ["L_3a", "3α and α captures", "--c4"], ["L_heavy", "C/O fusion and ⁴He breakup", "--c6"],
+  ["L_nu", "thermal neutrino loss", "--c7"]
+];
 // track quantities: scalar -> [label, log axis]
 const peakLabels = {
   peak_zone: ["Density peak · zone", false],
@@ -4086,6 +4091,17 @@ function scalarChart(cv, ser, opt) {
     const breaks=photoBreaks(R,S.k);
     line(g, xs, Y[j], A.X, A.Y, S.c, S.dash, S.w || 1.8, breaks);
     if (opt.abs) line(g, xs, Yn[j], A.X, A.Y, S.c, 2, 1.6, breaks);
+    if (opt.markIsolated) {
+      // A sign change can leave just one sample in a log-magnitude series.
+      for (const row of [Y[j], Yn[j]]) {
+        const valid = i => finite(xs[i]) && finite(row[i]);
+        for (let i=0;i<xs.length;i++) if (valid(i) && !valid(i-1) && !valid(i+1)) {
+          g.beginPath(); g.arc(A.X(xs[i]), A.Y(row[i]), 2.5, 0, 2*Math.PI);
+          if (row===Yn[j]) { g.strokeStyle=S.c; g.stroke(); }
+          else { g.fillStyle=S.c; g.fill(); }
+        }
+      }
+    }
   });
   frameLine(g, A, h, xs[ST.i]); g.restore();
   return { A, xs };
@@ -4372,9 +4388,9 @@ function drawNuc() {
   for (const button of $("fuelControls").querySelectorAll("button"))
     button.hidden=!R.scalars.includes(button.dataset.fuel);
   const ser = NUC.filter(([k]) => R.scalars.includes(k)).map(([k, lab, c]) => ({ k, lab, c: tok(c) }));
-  if (R.scalars.includes("L_nuc")) ser.push({ k: "L_nuc", lab: "total", c: tok("--faint"), dash: 3, w: 1.3 });
+  if (R.scalars.includes("L_nuc")) ser.push({ k: "L_nuc", lab: "nuclear total", c: tok("--faint"), dash: 3, w: 1.3 });
   $("nuckey").innerHTML = ser.map(S => `<span><i class="sw${S.dash ? " dash" : ""}" style="background:${S.c};color:${S.c}"></i>${S.lab}</span>`).join("");
-  const r = scalarChart($("nuc"), ser, { log: true, none: "No positive process luminosity in these frames." });
+  const r = scalarChart($("nuc"), ser, { log: true, abs: true, markIsolated: true, none: "No nonzero nuclear or thermal neutrino power in these frames." });
   historyMap($("nuc"), r && {...r, label:q => xdesc(q, $("tx").value) + "  ·  " +
     ser.map(S => S.lab + " " + (q[S.k] === 0 ? "0" : fmt(q[S.k]))).join("  ·  ")});
 }

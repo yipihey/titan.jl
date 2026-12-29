@@ -979,9 +979,10 @@ python3 -B scripts/check_cloud_export.py "$RUN" 6047 6074
 ```
 
 This checks the local track against diagnostics, timing and retry rows
-against solver history, and frame scalars and ten Float32 columns
+against solver history, and frame scalars and up to 17 Float32 columns
 against checkpoints. The columns cover log temperature, log density,
-log outer radius and enclosed mass, and six primordial species. It uses
+log outer radius and enclosed mass, six primordial species and the seven
+published log mass fractions (¹H, D, ³He, ⁴He, ¹²C, ¹⁴N, ¹⁶O). It uses
 h5dump and reads one frame at a time. For a live run, choose an end step
 already present in all output files. The separate HTTP test above covers
 the served bytes.

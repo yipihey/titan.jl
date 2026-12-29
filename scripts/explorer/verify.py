@@ -248,6 +248,13 @@ def check_cloud_frame(scalars, fields, state, clock):
     compare("logm_o",(math.log10(m/M_SUN) for m in state["m"][1:]))
     for i,name in enumerate(("xHp","xH2","xHep","xHepp","xDp","xHD"),1):
         compare(name,state[f"x_chem_{i}"])
+    # The first seven NucNet species use molar abundances Y = X/A.
+    # Legacy exports may omit the complete set of mass fraction fields.
+    isotopes = (("H",1),("D",2),("He3",3),("He4",4),("C",12),("N",14),("O",16))
+    for i,(symbol,mass) in enumerate(isotopes,1):
+        if "logX"+symbol in fields:
+            abundance = state[f"Y_nuc_{i}"]
+            compare("logX"+symbol,(math.log10(mass*y) if y>0 else math.nan for y in abundance))
 
 
 def frame_columns(fields, n, data):

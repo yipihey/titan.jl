@@ -1155,11 +1155,11 @@ kinetics="primordial_coupled"
 
     def test_cloud_checkpoint_interval(self):
         check = runpy.run_path(str(ROOT/"scripts/explorer/verify.py"))["check_profiles"]
-        names = ["logT","logrho","logr_o","logm_o","xHp","xH2","xHep","xHepp","xDp","xHD"]
+        names = ["logT","logrho","logr_o","logm_o","xHp","xH2","xHep","xHepp","xDp","xHD","logXD","logXHe3"]
         abundances = [i/16 for i in range(1,7)]
-        state = dict(T=[1000.],rho=[1.6735575e-24],r=[0.,6.957e10],m=[0.,1.98847e30])
+        state = dict(Y_nuc_2=[.005],Y_nuc_3=[1e-6/3],T=[1000.],rho=[1.6735575e-24],r=[0.,6.957e10],m=[0.,1.98847e30])
         state.update({f"x_chem_{i}":[v] for i,v in enumerate(abundances,1)})
-        raw = struct.pack("<10f",3.,math.log10(state["rho"][0]),0.,-3.,*abundances)
+        raw = struct.pack("<12f",3.,math.log10(state["rho"][0]),0.,-3.,*abundances,-2.,-6.)
         t = 137410661507674.42
         data = bytes(len(raw))+raw+bytes(len(raw))
         (self.export/"frames.f32").write_bytes(data)
@@ -1171,6 +1171,8 @@ kinetics="primordial_coupled"
                 check(self.run_dir,BytesIO(data),len(data),meta=meta,checkpoints=span)
                 read.assert_called_once_with(self.run_dir/"ck/ck_000000011.h5",precise=True)
         verify()
+        with self.assertRaisesRegex(ValueError,"logXD"):
+            verify(snapshot=dict(state,Y_nuc_2=[.01]))
         with self.assertRaisesRegex(ValueError,"clock"):
             verify(clock=(t,.002))
         with self.assertRaisesRegex(ValueError,"xHD"):

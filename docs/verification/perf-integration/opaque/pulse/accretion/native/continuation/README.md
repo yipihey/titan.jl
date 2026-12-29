@@ -72,3 +72,26 @@ accepts longer runs containing the exact scheduled endpoint.
 
     mkdir -p "$OUT"
     PYTHONPATH=scripts python3 -B docs/verification/perf-integration/opaque/pulse/accretion/native/continuation/audit.py "$REF" "$SCREEN" "$HOLD" "$OUT"
+
+## Nuclear fuel before appreciable burning
+
+The [inventory check](fuel.py) reads all 5438 Run 110 diagnostic rows
+from steps 681–6118. The largest absolute discrepancy between the sum
+of the six recorded nuclear powers and the recorded total, divided by
+the sum of absolute component powers, is 5.04e−16 or less. Rows with
+zero component norm have exactly zero total. This verifies accounting,
+not reaction rate accuracy.
+
+The first positive D + p contribution occurs at step 2742 when the
+maximum temperature passes the network evaluation threshold of 100000 K.
+It contributes only 2.68e−23 solar luminosities then and 3.39e−17 at
+6118. Do not classify this software threshold as deuterium ignition.
+The [sampled states](fuel.csv) span steps 2741–2743 and 6047–6118.
+The largest absolute departure of the 19-isotope sum Σ AᵢYᵢ from one
+is 4.02e−13 across these states. The small systematic drift warrants
+tracking through later burning. No abundance was rescaled. D/H here
+means Y_d/Y_p by number, and He3_max is the maximum molar abundance
+over all zones. The audit also verifies the Explorer mass fractions
+of ¹H, D, ³He, ⁴He, C, N and O at Float32 log precision.
+
+    PYTHONPATH=scripts python3 -B docs/verification/perf-integration/opaque/pulse/accretion/native/continuation/fuel.py "$REF" "$OUT/fuel.csv"
