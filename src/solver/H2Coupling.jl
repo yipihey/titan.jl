@@ -149,7 +149,8 @@ _max_held_gas_ratio(s,L,dt) = _max_held_gas_ratio(s[:residual],s[:rad_therm],s[:
 # where H₂ line power is negligible (`|P_H2| * dt <= 0.1 * tol * dm * cs²`), the PDE gas energy equation
 # is an algebraic heating-cooling balance on Jacobian throughput scale `check.scale`, so demanding
 # `|gas| * dt <= tol * dm * cs²` would tighten relative cancellation by `τ_cool / dt -> 0` below Float64 precision.
-@noinline function _held_gas_closed_radiative_eq(sink, check, L::EqLayout, dt::Float64, tol::Float64; polished::Bool = false)
+@noinline function _held_gas_closed_radiative_eq(sink, check, L::EqLayout, dt::Float64, tol::Float64;
+                                                 polished::Bool = false, dmax::Float64 = Inf)
     check === nothing && return false
     rows = sink[:residual]::Vector{Float64}
     combined = sink[:rad_therm]::Vector{Bool}
@@ -181,8 +182,8 @@ _max_held_gas_ratio(s,L,dt) = _max_held_gas_ratio(s[:residual],s[:rad_therm],s[:
             s_it = scale[offset + L.it]
             (isfinite(s_it) && s_it > 0.0 && abs(gas) <= 0.1 * tol * s_it) || return false
         else
-            # Combined LTE interior row: only accept at machine-precision roundoff after a tightened polish + thermal group pass
-            polished || return false
+            # Combined LTE interior row: accept at machine-precision roundoff once polished or converged to `dmax <= 0.1 * tol`
+            (polished || dmax <= 0.1 * tol) || return false
             s_rad = scale[offset + L.it]
             for g in 1:L.ng
                 s_rad = max(s_rad, scale[offset + idx_E(L, g)])
@@ -596,7 +597,7 @@ end
         # same field before spending another transfer or updating secants.
         required = !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
         check = nk.step_check
-        pol_floor = min(5.0e-9, 5.0e-3 * cfg.solver.newton_tol)
+        pol_floor = min(1.0e-8, 1.0e-2 * cfg.solver.newton_tol)
         if required && check === nothing
             n_held_polishes >= 2 && return (;status..., converged = false)
             g_rat = _max_held_gas_ratio(sink,L,dt)
@@ -621,7 +622,8 @@ end
             required = !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
             (!required && !extra) && break
         end
-        if required && _held_gas_closed_radiative_eq(sink, check, L, dt, cfg.solver.newton_tol; polished = polished_held)
+        if required && _held_gas_closed_radiative_eq(sink, check, L, dt, cfg.solver.newton_tol;
+                                                     polished = polished_held, dmax = status.dmax)
             required = false
         end
         if required

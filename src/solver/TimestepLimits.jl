@@ -18,26 +18,19 @@ const LAGRANGIAN_CVOL = 0.40
     cfg.convection.enabled || return Inf
     nz = st_1.nz
     nz >= 2 || return Inf
-    wmax_n = 0.0
-    wmax_1 = 0.0
-    @inbounds for j in 2:nz
-        st_n.w[j] > wmax_n && (wmax_n = st_n.w[j])
-        st_1.w[j] > wmax_1 && (wmax_1 = st_1.w[j])
-    end
-    wmax_1 > 1.50 * max(wmax_n, 1.0e-10) || return Inf
     dt_c = Inf
     @inbounds for j in 2:nz
         w1 = st_1.w[j]
-        w1 >= 0.80 * wmax_1 || continue
+        w1 > 0.0 || continue
         Tj = max(st_1.T[j - 1], st_1.T[j], 1.0)
         cs_est = 1.5e4 * sqrt(Tj)
-        wmax_n < 0.02 * cs_est || continue
-        w_thr  = max(6.0e-4 * cs_est, 6.0 * cfg.convection.w_floor * cs_est)
+        st_n.w[j] < 0.015 * cs_est || continue
+        w_thr  = max(1.0e-3 * cs_est, 8.0 * cfg.convection.w_floor * cs_est)
         w1 > w_thr || continue
         wn = max(st_n.w[j], 0.5 * w_thr)
-        if w1 > 1.50 * wn
+        if w1 > 1.60 * wn
             lg = log(w1 / wn)
-            dt_g = dt * clamp(0.80 / lg, 0.35, 1.0)
+            dt_g = dt * clamp(0.85 / lg, 0.35, 1.0)
             dt_g < dt_c && (dt_c = dt_g)
         end
     end
@@ -135,12 +128,34 @@ or shock-index heuristics):
         T1 = st_1.T[k]
         (T0 > 0.0 && T1 > 0.0) || continue
 
-        # Dimensionless matter-to-radiation thermal energy share: skips tenuous radiation-bath halos
-        # (`ρ k_B T / m_H << a T⁴`) without dimensional density cutoffs.
+        # Dimensionless matter-to-actual-radiation thermal energy share: skips tenuous outer radiation-bath
+        # halos (`ρ k_B T / m_H << E_rad`) without skipping optically thin hot H II / envelope gas where `E_rad << a T⁴`.
         egas_est = (2.0 * K_BOLTZ / M_H) * ρ1 * T1
         erad_lte = A_RAD * (T1 * T1)^2
-        η_mat = egas_est / max(egas_est + erad_lte, 1.0e-300)
-        η_mat >= 1.0e-2 || continue
+        erad_act = if st_1.ngroups > 0
+            s_e = 0.0
+            for g in 1:st_1.ngroups
+                s_e += st_1.E[g, k]
+            end
+            s_e
+        else
+            erad_lte
+        end
+        η_act = egas_est / max(egas_est + erad_act, 1.0e-300)
+        η_act >= 1.0e-3 || continue
+
+        # Coupled ionization / dissociation front propagation pacing across all matter-bearing shells
+        # (independent of Rosseland continuum optical depth `τ_ext`, since UV/LW fronts sit at `τ_R << 0.05` while `τ_UV >> 1`).
+        if st_1.nspecies >= 3
+            dx_ion = max(abs(st_1.x_chem[I_HP, k] - st_n.x_chem[I_HP, k]),
+                         abs(st_1.x_chem[I_H2, k] - st_n.x_chem[I_H2, k]),
+                         abs(st_1.x_chem[I_HEP, k] - st_n.x_chem[I_HEP, k]),
+                         st_1.nspecies >= 4 ? abs(st_1.x_chem[I_HEPP, k] - st_n.x_chem[I_HEPP, k]) : 0.0)
+            if dx_ion > 0.15
+                dt_ion = max((0.30 / dx_ion) * dt, 0.30 * dt)
+                dt_ion < dt_c && (dt_c = dt_ion)
+            end
+        end
 
         τc = τ_ext[k]
         τc > 1.0e-3 || continue

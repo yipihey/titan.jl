@@ -305,11 +305,15 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     # `copyto!(st, st_n)` rollbacks restore `st.ctrl` too, so rejections are counted locally and added on exit
     nrej_newton = 0
     nrej_err = 0
+    dt_fail_min = Inf
     radiation_retry = false
 
     for attempt in 1:cfg.solver.max_retries
+        stage1_ok = false
         lines !== nothing && (lines.last_warm = nothing)
         nk.last_init_dmax = 0.0
+        nk.bleach_fold_detected = false
+        nk.bleach_dt_est = Inf
         # An error retry can change a proposed landing on target into
         # a step leaving less than dt_min. Recheck the shortened proposal.
         if isfinite(target)
@@ -341,6 +345,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                      u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
 
                 if res1.converged
+                    stage1_ok = true
                     if hasproperty(res1,:midpoint)
                         peak = res1.midpoint
                         limit = cfg.solver.dterr_rtol
@@ -420,11 +425,11 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                     s_end = lines.endpoint === nothing ? 1 : lines.endpoint.solves
                                     max(s_mid + s_end, 2)
                                 end
-                                n_extra = clamp(n_outer - 2, 0, 4)
+                                n_extra = clamp(n_outer - 2, 0, 3)
                                 n_opt   = lines === nothing ? 11.0 : 12.0
-                                nit_cur = max(Float64(tot_nit) - 2.75 * Float64(n_extra), 2.0)
+                                nit_cur = max(Float64(tot_nit) - 1.50 * Float64(n_extra), 2.0)
                                 nit_eff = nk.prev_tot_nit > 0 ? (nit_cur^0.70 * Float64(nk.prev_tot_nit)^0.30) : nit_cur
-                                fac_pi  = clamp((n_opt / nit_eff)^0.65, 0.65, 1.50)
+                                fac_pi  = clamp((n_opt / nit_eff)^0.65, 0.65, tot_nit >= 20 ? 1.00 : 1.50)
                                 fac_max = if radiation_retry
                                     1.0
                                 elseif nrej_newton > 0
@@ -452,21 +457,24 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                     fac_max
                                 end
                                 if lines !== nothing
-                                    nit_nl = round(Int, max(Float64(res1.niters + res2.niters) - 2.75 * Float64(n_extra), 2.0))
-                                    if nrej_newton > 0 && err < 0.10
-                                        repeated_wall = nrej_newton >= 2 || (isfinite(nk.dt_nl_cap) && nk.nl_clean_streak <= 8)
-                                        cap_mult = repeated_wall ? 1.15 : 1.65
-                                        nk.dt_nl_cap = min(nk.dt_nl_cap, cap_mult * dt)
+                                    nit_nl = round(Int, max(Float64(res1.niters + res2.niters) - 1.50 * Float64(n_extra), 2.0))
+                                    if nrej_newton > 0 && err < 0.25
+                                        repeated_wall = nrej_newton >= 2 || (isfinite(nk.dt_nl_cap) && nk.nl_clean_streak <= 10)
+                                        cap_target = isfinite(dt_fail_min) ? max(0.85 * dt_fail_min, 1.05 * dt) : (1.35 * dt)
+                                        if repeated_wall
+                                            cap_target = min(cap_target, 1.15 * dt)
+                                        end
+                                        nk.dt_nl_cap = min(nk.dt_nl_cap, cap_target)
                                         nk.nl_clean_streak = 0
                                     elseif nrej_newton == 0 && nrej_err == 0 && isfinite(nk.dt_nl_cap)
                                         nk.nl_clean_streak += 1
-                                        if (nk.nl_clean_streak >= 20 && nit_nl <= 14) || nk.dt_nl_cap > 4.0 * dt
+                                        if nk.dt_nl_cap > 6.0 * dt
                                             nk.dt_nl_cap = Inf
                                             nk.nl_clean_streak = 0
-                                        elseif nit_nl >= 18
-                                            nk.dt_nl_cap = min(nk.dt_nl_cap, 0.98 * max(dt, nk.dt_nl_cap))
-                                        else
-                                            nk.dt_nl_cap *= (nit_nl <= 10 ? 1.08 : (nit_nl <= 14 ? 1.04 : 1.015))
+                                        elseif nit_nl >= 18 || tot_nit >= 22
+                                            nk.dt_nl_cap = min(nk.dt_nl_cap, 0.97 * max(dt, nk.dt_nl_cap))
+                                        elseif nk.nl_clean_streak >= 6
+                                            nk.dt_nl_cap *= (nit_nl <= 10 ? 1.035 : (nit_nl <= 14 ? 1.02 : 1.008))
                                         end
                                     end
                                     nk.nl_cap_step = st.step
@@ -511,14 +519,25 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     end
                 end
 
-                if nrej_newton >= 4
+                dt_bleach_cap = st_n.dt > 0.0 ? (2.0 * st_n.dt) : Inf
+                try_bleach_be = nk.bleach_fold_detected && (nrej_newton >= 1 || dt <= dt_bleach_cap)
+                if nrej_newton >= 4 || try_bleach_be
                     copyto!(st, st_n)
                     _predict_lagrangian!(st, st_n, cfg, bc, dt)
                     res_be = _stage_work!(stage_log, attempt, :be_fallback, dt, lines, st, old_n, nk, cfg, bc, L, dt, 1.0;
                                            u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                     if res_be.converged
                         _commit_step!(st,dt,clock)
-                        dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
+                        if lines !== nothing && isfinite(dt_fail_min)
+                            nk.dt_nl_cap = min(nk.dt_nl_cap, max(0.85 * dt_fail_min, 1.05 * dt))
+                            nk.nl_clean_streak = 0
+                            nk.nl_cap_step = st.step
+                        end
+                        compression = _lagrangian_dt_phys(st, cfg, bc)
+                        convection  = _convective_wakeup_dt_cap(st_n, st, cfg, dt)
+                        thermal     = _thermal_cliff_dt_cap(st_n, st, cfg, dt)
+                        nl_cap      = lines !== nothing ? nk.dt_nl_cap : Inf
+                        dt_phys_next = min(compression, convection, thermal, nl_cap)
                         st.dt_next = clamp(min(dt * 0.90, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                         st.ctrl.dt_prev = dt
                         st.ctrl.be_fallback_left = 0
@@ -562,11 +581,12 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
 
         copyto!(st, st_n)
         nrej_newton += 1
-        # First-Newton-iterate domain-of-attraction rescaling: when the initial linear solve
-        # overshoots the local trust radius (`last_init_dmax >> 4`), scale `dt` proportionally
-        # in one shot instead of grinding through blind `0.5x` halvings.
-        f_retry = (isfinite(nk.last_init_dmax) && nk.last_init_dmax > 5.0) ?
-                  clamp(2.5 / nk.last_init_dmax, 0.125, 0.5) : 0.5
+        dt_fail_min = min(dt_fail_min, dt)
+        # First-Newton-iterate domain-of-attraction rescaling: when Stage 1 itself overshoots the
+        # thermodynamic log-step trust radius (`last_init_dmax > 5`), scale `dt` proportionally
+        # (floored at `0.25x`), while bisecting `0.5x` whenever Stage 1 already converged.
+        f_retry = (!stage1_ok && isfinite(nk.last_init_dmax) && nk.last_init_dmax > 5.0) ?
+                  clamp(2.5 / nk.last_init_dmax, 0.25, 0.5) : 0.5
         dt *= f_retry
         if dt < cfg.solver.dt_min
             _flush_rejects!(st, nrej_newton, nrej_err)

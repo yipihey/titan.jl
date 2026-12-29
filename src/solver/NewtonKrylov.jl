@@ -104,6 +104,8 @@ mutable struct NKWorkspace
     nl_clean_streak::Int
     last_init_dmax::Float64
     prev_tot_nit::Int
+    bleach_fold_detected::Bool
+    bleach_dt_est::Float64
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -126,7 +128,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
-        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, -1, 0, 0.0, 0,
+        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, -1, 0, 0.0, 0, false, Inf,
     )
 end
 
@@ -186,7 +188,7 @@ include("NewtonScaling.jl")
     return nothing
 end
 
-function _trial_merit!(st_try::SimState, st::SimState, nk::NKWorkspace, δ_zero::Vector{Float64},
+@noinline function _trial_merit!(st_try::SimState, st::SimState, nk::NKWorkspace, δ_zero::Vector{Float64},
                        sc_it::NewtonScales, old::OldStageData, cfg::TitanConfig, bc::BoundarySpec,
                        L::EqLayout, dt::Float64, θ::Float64, α::Float64, underflow_guard::Float64,
                        u_grid_prescribed, tpre_it, row_mer::Vector{Float64}, w_row::Vector{Float64};
@@ -1021,7 +1023,7 @@ end
                 end
             end
             if it == 1
-                nk.last_init_dmax = max(nk.last_init_dmax, max_g)
+                nk.last_init_dmax = max(nk.last_init_dmax, dmax_exp)
             end
             n_ls_tot = if used_reuse
                 n_ls
@@ -1043,8 +1045,11 @@ end
             while tr_ls <= n_ls_tot
                 if tr_ls == 13
                     α_tay = 2.0 / max_g
-                    α_tay < α || break
-                    α = α_tay
+                    if α_tay < α
+                        α = α_tay
+                    elseif merit0 >= 1.0e-2
+                        break
+                    end
                 end
                 ls_thr = used_reuse ? (0.5 * merit0) : ((1.0 - 1e-4 * α) * merit0)
                 merit1 = _trial_merit!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
@@ -1362,12 +1367,16 @@ end
             if used_reuse
                 continue
             end
-            if !did_bleach_lift && it >= 2 && trueres > max(10.0 * tol, 1.0e-7) &&
-               _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard)
-                did_bleach_lift = true
-                did_bleach_it   = true
-                accepted        = true
-                break
+            if !did_bleach_lift && it >= 2 && trueres > _rescue_limit(tol)
+                if _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
+                                                 sc_it, bc, δ_zero, u_grid_prescribed)
+                    did_bleach_lift = true
+                    did_bleach_it   = true
+                    accepted        = true
+                    break
+                elseif nk.bleach_fold_detected
+                    return (converged = false, niters = it, dmax = dmax, trueres = trueres, ncauchy = ncauchy)
+                end
             end
 
             if trueres <= _rescue_limit(tol) && _admissible_convection(st, L, cfg, sc_it, tol)
@@ -1496,23 +1505,28 @@ end
         force_reassemble  = did_cauchy || did_crease || did_ynuc_polish
         is_creeping_fold = !did_crease && trueres > max(tol, 1.0e-10) &&
                            ((did_cauchy  && (dmax_acc < 1.0e-3 || prev_merit_ratio > 0.985)) ||
-                            (!did_cauchy && α_acc < 3.0e-3 && prev_merit_ratio > 0.985))
+                            (!did_cauchy && α_acc < 1.6e-2 && prev_merit_ratio > 0.985))
         if is_creeping_fold
-            if !did_bleach_lift && it >= 2 &&
-               _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard)
-                did_bleach_lift  = true
-                force_reassemble = true
-                n_stag_cauchy    = 0
-                n_stag_fold      = 0
-                best_merit       = Inf
-                best_merit_it    = it
-                warm_pre         = nothing
-                if use_lcache
-                    trial_pre_cur = LRespCache(st.nz)
+            if !did_bleach_lift && it >= 2
+                if _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
+                                                 sc_it, bc, δ_zero, u_grid_prescribed)
+                    did_bleach_lift  = true
+                    force_reassemble = true
+                    n_stag_cauchy    = 0
+                    n_stag_fold      = 0
+                    best_merit       = Inf
+                    best_merit_it    = it
+                    warm_pre         = nothing
+                    if use_lcache
+                        trial_pre_cur = LRespCache(st.nz)
+                    end
+                    continue
+                elseif nk.bleach_fold_detected
+                    return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
                 end
-                continue
             end
-            if it >= 4 && prev_merit_ratio > 0.985 && (did_cauchy || (α_acc < 1.0e-3 && dmax_acc < 1.0e-3))
+            if it >= 4 && prev_merit_ratio > 0.985 &&
+               (did_cauchy || (α_acc < 1.0e-3 && dmax_acc < 1.0e-3 && trueres > max(100.0 * tol, 1.0e-4)))
                 n_stag_fold += 1
                 if n_stag_fold >= 3
                     return (converged = false, niters = it, dmax = dmax_acc, trueres = trueres, ncauchy = ncauchy)
@@ -1525,7 +1539,8 @@ end
             best_merit    = merit1_acc
             best_merit_it = it
         elseif !did_crease && it >= 12 && (it - best_merit_it) >= 5 && trueres > max(1.0e3 * tol, 1.0e-3)
-            if !did_bleach_lift && _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard)
+            if !did_bleach_lift && _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
+                                                                 sc_it, bc, δ_zero, u_grid_prescribed)
                 did_bleach_lift  = true
                 force_reassemble = true
                 n_stag_cauchy    = 0
