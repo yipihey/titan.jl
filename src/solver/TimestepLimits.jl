@@ -67,8 +67,6 @@ or shock-index heuristics):
     rad_on = cfg.radiation.enabled
     has_nuc0 = st_n.nnuc == NNUC_NS
     has_nuc1 = st_1.nnuc == NNUC_NS
-    has_x0   = st_n.nspecies > 0
-    has_x1   = st_1.nspecies > 0
 
     τ0_vec = rad_on ? Vector{Float64}(undef, nz) : Float64[]
     τ1_vec = rad_on ? Vector{Float64}(undef, nz) : Float64[]
@@ -81,15 +79,13 @@ or shock-index heuristics):
             t0 = 0.0
             if ρ0 > 0.0 && T0 > 0.0 && dr0 > 0.0
                 Yk0 = has_nuc0 ? view(st_n.Y_nuc, :, k) : nothing
-                xk0 = has_x0   ? view(st_n.x_chem, :, k) : nothing
-                χ0, _, _ = eval_opacity(ρ0, T0, cfg; Y_nuc = Yk0, x_chem = xk0)
+                χ0, _, _ = eval_opacity(ρ0, T0, cfg; Y_nuc = Yk0)
                 isfinite(χ0) && χ0 > 0.0 && (t0 = χ0 * ρ0 * dr0)
             end
             t1 = 0.0
             if ρ1 > 0.0 && T1 > 0.0 && dr1 > 0.0
                 Yk1 = has_nuc1 ? view(st_1.Y_nuc, :, k) : nothing
-                xk1 = has_x1   ? view(st_1.x_chem, :, k) : nothing
-                χ1, _, _ = eval_opacity(ρ1, T1, cfg; Y_nuc = Yk1, x_chem = xk1)
+                χ1, _, _ = eval_opacity(ρ1, T1, cfg; Y_nuc = Yk1)
                 isfinite(χ1) && χ1 > 0.0 && (t1 = χ1 * ρ1 * dr1)
             end
             τ0_vec[k] = t0
@@ -167,9 +163,8 @@ or shock-index heuristics):
                 G_kap = 0.0
                 if T1 > T0 && t1 > t0
                     Yk1 = has_nuc1 ? view(st_1.Y_nuc, :, k) : nothing
-                    xk1 = has_x1   ? view(st_1.x_chem, :, k) : nothing
-                    χp, _, _ = eval_opacity(ρ1, 1.01 * T1, cfg; Y_nuc = Yk1, x_chem = xk1)
-                    χm, _, _ = eval_opacity(ρ1, 0.99 * T1, cfg; Y_nuc = Yk1, x_chem = xk1)
+                    χp, _, _ = eval_opacity(ρ1, 1.01 * T1, cfg; Y_nuc = Yk1)
+                    χm, _, _ = eval_opacity(ρ1, 0.99 * T1, cfg; Y_nuc = Yk1)
                     if isfinite(χp) && isfinite(χm) && χp > 0.0 && χm > 0.0
                         kap_T = log(χp / χm) / log(1.01 / 0.99)
                         # Eddington / κ-valve radiative diffusion thermal instability threshold (`∂ln(T⁴/τ)/∂ln T < 0`)
