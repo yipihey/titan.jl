@@ -1,0 +1,3 @@
+label,seconds,accepted,transfers,gmres,newton
+reference,18821410.419298798,300,1343,20619,2880
+rtol02,18821410.419298798,51,235,10946,732

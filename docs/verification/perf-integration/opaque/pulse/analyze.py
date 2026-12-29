@@ -7,15 +7,15 @@ sys.path.insert(0,"docs/verification/graded-transfer/options/cloud209/branch/fro
 from compare import accepted_errors, compare, ledger, read, write
 
 
-def analyze(root,out,dest):
-    labels = ("reference","opaque","loose","rtol02")
-    compare(root,out,dest,variants=labels[1:],first=5300,last=5330,
-            target=(136594561701500.,0.),front=122,tolerance_factors={"loose":4,"rtol02":64})
+def analyze(root,out,dest,*,first=5300,last=5330,target=136594561701500.,
+            labels=("reference","opaque","loose","rtol02")):
+    compare(root,out,dest,variants=labels[1:],first=first,last=last,
+            target=(target,0.),front=122,tolerance_factors={"loose":4,"rtol02":64})
     paths,errors = accepted_errors(dest/"curves.csv",
         ("T122","H2_122","L125","L162","L166","T_c"),labels,"reference")
     write(dest/"accepted.csv",errors)
     costs,profiles = [],[]
-    archive = [r for r in ledger(root/"solver.csv") if 5301<=int(r["step"])<=5329]
+    archive = [r for r in ledger(root/"solver.csv") if first<int(r["step"])<last]
     for label in labels:
         directory = out/label
         rows = ledger(directory/"steps.csv")

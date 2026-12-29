@@ -72,3 +72,5 @@ is covered separately by test/test_h2_reuse.jl.
         julia --project="$QT" --startup-file=no --compiled-modules=existing "$u/replay.jl" "$LIT" "$B" "$OUT/$mode" "$mode" || exit 1
     done
     PYTHONPATH=scripts python3 -B "$u/analyze.py" "$B" "$OUT" "$OUT/results"
+
+The [218-day test](accretion/README.md) measures the same tolerance over two shock crossings and checks for timing errors in the luminosity drop.
