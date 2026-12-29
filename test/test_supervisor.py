@@ -263,13 +263,27 @@ class Supervisor(unittest.TestCase):
             self.fail("overlapping writer")
         self.assertFalse((self.root / ".writer").exists())
 
+    def test_opaque_core_inputs(self):
+        out = self.root/"unused"
+        argv = ["titan","run","z19","--out",str(out),"--h2-opaque-core"]
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"h2-tables"):
+            cli.main()
+        with patch.object(sys,"argv",argv+["--mesh","adaptive"]), self.assertRaisesRegex(ValueError,"fixed"):
+            cli.main()
+        (self.root/"latest.toml").touch()
+        (self.root/"config.toml").write_text('[mesh]\nmode="lagrangian"\n')
+        argv = ["titan","branch",str(self.root),"--out",str(out),"--h2-opaque-core"]
+        with patch.object(sys,"argv",argv), self.assertRaisesRegex(ValueError,"fixed"):
+            cli.main()
+        self.assertFalse(out.exists())
+
     def test_branch_pins_read_only_parent(self):
         self.check_parent([])
 
     def test_branch_can_change_iteration_without_changing_parent(self):
         tables = self.root/"tables"
         tables.mkdir()
-        options = ["--h2-tables",str(tables),"--h2-iteration","midpoint_secant","--h2-local-start"]
+        options = ["--h2-tables",str(tables),"--h2-iteration","midpoint_secant","--h2-local-start","--h2-opaque-core"]
         original = cli.read
         def read(path):
             return {} if path.name=="tables.toml" else original(path)
@@ -314,6 +328,7 @@ class Supervisor(unittest.TestCase):
             self.assertEqual(args[1], 0.005)
             self.assertEqual(args[21], "midpoint_secant" if options else "")
             self.assertEqual(args[27], "true" if options else "false")
+            self.assertEqual("--h2-opaque-core" in args, bool(options))
             self.assertEqual((Path(source)/"config.toml").read_text(),config)
             (out / "status.toml").write_text('step=1\nstate="target"\nr_ph=nan\n')
 

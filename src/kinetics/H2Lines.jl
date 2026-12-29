@@ -5,7 +5,7 @@ luminosity and continuum heating so only the effect of the lines is counted.
 """
 module H2Lines
 
-using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, M_H
+using ..Constants: C_LIGHT, H_PLANCK, K_BOLTZ, M_H, TITAN_MAX_SLOTS, titan_slot, titan_pfor
 using ..MeshMotion: zone_volume
 using ..H2Levels: H2Model, DEFAULT_H2_MODEL, H2Workspace, _collision_energy, H2Tables, downward!, _stationary!
 
@@ -59,12 +59,28 @@ const _UNIT_ROUNDING = eps(Float64)/4
     return muladd(-t,q,1.0),q,w
 end
 
+@inline function _opaque_weights(t)
+    q = 1.0/t
+    0.0,q,(1-q)/t
+end
+
 # q = mean transmission, w = path-mean response to integrated emissivity.
 # Both exist for zero extinction, including a finite spontaneous source.
 @inline function _weights(t)
     t isa Float64 && abs(t) <= _UNIT_ROUNDING && return (1.0,1.0,0.5)
     if abs(t) < _THIN_DEPTH
         return _thin_weights(t)
+    end
+    if t isa Float64
+        t >= 746.0 && return _opaque_weights(t)
+        if abs(t) >= 1.0
+            e = exp(-t)
+            q = (1.0 - e) / t
+            return e, q, (1.0 - q) / t
+        end
+        em1 = expm1(-t)
+        q = -em1 / t
+        return 1.0 + em1, q, (1.0 - q) / t
     end
     q = -expm1(-t)/t
     exp(-t),q,(1-q)/t
@@ -100,7 +116,7 @@ struct _Ray
     shift::Vector{Float64}
 end
 
-function _rays(r,u,order)
+function _rays(r,u,order,cut=0)
     rays = _Ray[]
     nz = length(r)-1
     # If r[1] > 0 the inner cavity is transparent on both legs.
@@ -113,7 +129,8 @@ function _rays(r,u,order)
             b = i == order ? rhi : sqrt(rlo^2 + area*(i/order))
             a < b || error("Impact-parameter subdivision below floating-point resolution")
             p = sqrt((a^2+b^2)/2)
-            first = max(1,ring)
+            # Skip interior segments without merging any projected annuli.
+            first = max(cut+1,ring)
             ds,shift = zeros(nz),zeros(nz)
             for k in first:nz
                 lo,hi = r[k],r[k+1]
@@ -160,6 +177,121 @@ function _ortho(p,model)
     o/(o+a)
 end
 
+@noinline function _ali_pop_chunk!(ws::H2ALIWorkspace, dp_max::Vector{Float64},
+                                   T::AbstractVector{Float64}, nH::AbstractVector{Float64},
+                                   nH2::AbstractVector{Float64}, nHe::AbstractVector{Float64},
+                                   nHp::AbstractVector{Float64},
+                                   tables::Union{Nothing,H2Tables}, model::H2Model,
+                                   C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}},
+                                   tid::Int, k1::Int, k2::Int)
+    if k1 > k2
+        dp_max[tid] = 0.0
+        return nothing
+    end
+    Q = tables === nothing ? nothing : zeros(ws.nlev, ws.nlev)
+    h2ws = tid == 1 ? ws.h2ws : H2Workspace(model)
+    p_new = zeros(ws.nlev)
+    mdp = 0.0
+    for k in k1:k2
+        C = if tables === nothing
+            isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
+        else
+            xo = _ortho(view(ws.pops,:,k),model)
+            downward!(Q,tables,T[k],nH[k],nH2[k],nHe[k],nHp[k],xo)
+        end
+        opr = tables !== nothing && nH[k] == nHp[k] == 0 ? 3.0 : nothing
+        _stationary!(p_new,h2ws,T[k],model,C,view(ws.J_eff,:,k),view(ws.β_eff,:,k),opr)
+        if tables !== nothing
+            mdp = max(mdp,abs(_ortho(p_new,model)-_ortho(view(ws.pops,:,k),model)))
+        end
+        for i in eachindex(p_new)
+            mdp = max(mdp,abs(p_new[i]-ws.pops[i,k]))
+            ws.pops[i,k] = p_new[i]
+        end
+    end
+    dp_max[tid] = mdp
+    return nothing
+end
+
+@noinline function _ali_energy_chunk!(ws::H2ALIWorkspace,
+                                      T::AbstractVector{Float64}, nH::AbstractVector{Float64},
+                                      nH2::AbstractVector{Float64}, nHe::AbstractVector{Float64},
+                                      nHp::AbstractVector{Float64},
+                                      tables::Union{Nothing,H2Tables}, model::H2Model,
+                                      C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}},
+                                      k1::Int, k2::Int)
+    k1 <= k2 || return nothing
+    Q = tables === nothing ? nothing : zeros(ws.nlev, ws.nlev)
+    levels = model.levels
+    trans = model.transitions
+    for k in k1:k2
+        p = view(ws.pops,:,k)
+        ws.Λ_net[k] = nH2[k]*_net_power(p,trans,view(ws.β_eff,:,k),view(ws.J_eff,:,k))
+        C = if tables === nothing
+            isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
+        else
+            xo = _ortho(p,model)
+            downward!(Q,tables,T[k],nH[k],nH2[k],nHe[k],nHp[k],xo)
+        end
+        ws.Λ_coll[k] = nH2[k]*_collision_energy(p,levels,C,K_BOLTZ*T[k],true)
+    end
+    return nothing
+end
+
+# Symmetrized 8-point Gauss-Hermite nodes `exp(-x_m^2)` and weights `2 w_m`
+# (`sum(_GH4_W) === 1.0`) for `(1/√π) ∫_{-∞}^{∞} e^{-x^2} f(x^2) dx` in opaque stellar interiors.
+const _GH4_EXP = (0.864759780085123, 0.26208214649406597, 0.019703411190335602, 0.00018620996273166783)
+const _GH4_W   = (0.7460245153581547, 0.23447981532351803, 0.019270440241576533, 0.00022522907675073554)
+
+# Conservative eligibility screen from 84fb7239. At continuum depth 2000
+# a radial crossing has zero Float64 transmission. Retain two additional
+# thick shells because the local approximation omits boundary layers.
+# Bound the line-centre opacity for any normalized nonnegative population
+# by putting all molecules in the stronger level. This does not bound
+# the relative error in a near-zero net cooling rate.
+function _opaque_prefix(r,widths,nH2,c::SpectralContinuum,trans)
+    r[1]==0 || return 0
+    maxB = maximum(t->max(t.Blu,t.Bul),trans)
+    last_thick = 0
+    for k in 1:length(widths)-1
+        χ = minimum(view(c.χ,:,k))
+        χ*(r[k+1]-r[k]) >= 2000 && minimum(view(c.jν,:,k))>0 || break
+        bound = H_PLANCK*C_LIGHT/(4π)*nH2[k]*maxB/(sqrt(π)*widths[k])
+        bound <= 1e-4*χ || break
+        last_thick = k
+    end
+    max(0,last_thick-2)
+end
+
+# Use the local total source function inside the opaque prefix. The
+# population iteration, collision rates and convergence check are shared
+# with the ray solution. Continuum absorption accounts for the entire
+# local line power here, with no excess luminosity across these faces.
+function _opaque_moments!(ws,coeff,widths,c::SpectralContinuum,cut)
+    for k in 1:cut, i in 1:ws.ntrans
+        α,η = coeff.α[i,k],coeff.η[i,k]
+        χ,j = c.χ[i,k],c.jν[i,k]
+        β = L = J = Je = 0.0
+        for m in eachindex(_GH4_W)
+            w = _GH4_W[m]
+            ϕ = _GH4_EXP[m]/(sqrt(π)*widths[k])
+            total = χ+α*ϕ
+            total>0 || error("Nonpositive opaque H₂ extinction")
+            S = (j+η*ϕ)/total
+            J += w*S
+            if α>0
+                β += w*(χ/total)
+                L += w*(α*ϕ/total)
+                Je += w*(j/total)
+            else
+                β += w
+                Je += w*S
+            end
+        end
+        ws.β_eff[i,k],ws.Lstar[i,k],ws.Jbar[i,k],ws.J_eff[i,k] = β,L,J,Je
+    end
+end
+
 """
     solve_h2_ali!(ws, r, T, nH, nH2, nHe, nHp, ne, chi_c; u=nothing, ...)
 
@@ -177,6 +309,11 @@ Uses observer velocity bins separated
 by at most the minimum thermal width divided by `samples_per_width` and
 `rays_per_shell` equal-area annuli per shell. The outer CMB is isotropic.
 
+The experimental `opaque_core=true` option uses local source functions
+in deeply continuum-dominated central shells of a spectral continuum.
+It retains every impact parameter and the original frequency grid.
+The default traces all shells.
+
 Check `converged` before use. A final formal sweep at exactly ws.pops
 supplies ws.Jbar, ws.β_eff, ws.J_eff and the budget. Compare the volume
 integral of ws.Λ_net - ws.Λ_cont [erg cm^-3 s^-1] to ws.luminosity[end]
@@ -193,7 +330,7 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
                        model::H2Model = isnothing(tables) ? DEFAULT_H2_MODEL : tables.model,
                        C_deexc_zones::Union{Nothing,Vector{Matrix{Float64}}} = nothing,
                        max_iter::Int = 15, tol::Float64 = 1e-4, warm_start::Bool = false,
-                       rays_per_shell::Int = 1, samples_per_width::Int = 2)
+                       rays_per_shell::Int = 1, samples_per_width::Int = 2, opaque_core::Bool = false)
     nz     = ws.nz
     levels = model.levels
     trans  = model.transitions
@@ -243,8 +380,10 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
     all(t -> 1 <= t.u <= nlev && 1 <= t.l <= nlev && t.ν > 0,trans) ||
         throw(ArgumentError("Invalid H₂ transition"))
     volume = [zone_volume(r[k],r[k+1],true) for k in 1:nz]
-    rays = _rays(r,u,rays_per_shell)
     grid = _grid(T,u,samples_per_width)
+    cut = opaque_core && chi_c isa SpectralContinuum ?
+        _opaque_prefix(r,grid.widths,nH2,chi_c,trans) : 0
+    rays = _rays(r,u,rays_per_shell,cut)
     nb = length(grid.v)
     scratch = (;I=zeros(nb,ntrans),D=zeros(nb,ntrans),Ic=zeros(ntrans),profile=zeros(nb))
     coeff = _coefficients(model,T,T_cmb,emission_chi;spectral=chi_c isa SpectralContinuum)
@@ -266,44 +405,34 @@ function solve_h2_ali!(ws::H2ALIWorkspace,
         end
     end
 
-    # One matrix reused across all shells, including the final energy sum.
-    Q = isnothing(tables) ? nothing : zeros(nlev,nlev)
-    function collisions(k)
-        if tables === nothing
-            return isnothing(C_deexc_zones) ? nothing : C_deexc_zones[k]
-        end
-        xo = _ortho(view(ws.pops,:,k),model)
-        downward!(Q,tables,T[k],nH[k],nH2[k],nHe[k],nHp[k],xo)
+    function sweep!(diagnostics)
+        _update_lines!(coeff,model,ws.pops,nH2)
+        _formal!(ws,coeff,model,rays,grid,chi_c,volume,scratch,diagnostics)
+        cut>0 && _opaque_moments!(ws,coeff,grid.widths,chi_c,cut)
     end
-    p_new = zeros(nlev)
+    nw_k = min(nz, max(Threads.nthreads(), 1))
+    dp_max = zeros(nw_k)
     nit = 0
     max_dp = Inf
     for iter in 1:max_iter
         nit = iter
-        _update_lines!(coeff,model,ws.pops,nH2)
-        _formal!(ws,coeff,model,rays,grid,chi_c,volume,scratch,false)
-        max_dp = 0.0
-        for k in 1:nz
-            C = collisions(k)
-            opr = tables !== nothing && nH[k] == nHp[k] == 0 ? 3.0 : nothing
-            _stationary!(p_new,ws.h2ws,T[k],model,C,view(ws.J_eff,:,k),view(ws.β_eff,:,k),opr)
-            if tables !== nothing
-                max_dp = max(max_dp,abs(_ortho(p_new,model)-_ortho(view(ws.pops,:,k),model)))
-            end
-            for i in eachindex(p_new)
-                max_dp = max(max_dp,abs(p_new[i]-ws.pops[i,k]))
-                ws.pops[i,k] = p_new[i]
-            end
+        sweep!(false)
+        titan_pfor(nw_k) do tid
+            k1 = ((tid - 1) * nz) ÷ nw_k + 1
+            k2 = (tid * nz) ÷ nw_k
+            _ali_pop_chunk!(ws,dp_max,T,nH,nH2,nHe,nHp,tables,model,C_deexc_zones,tid,k1,k2)
         end
+        max_dp = maximum(dp_max)
         max_dp < tol && break
     end
-    _update_lines!(coeff,model,ws.pops,nH2)
-    _formal!(ws,coeff,model,rays,grid,chi_c,volume,scratch,true)
-    for k in 1:nz
-        p = view(ws.pops,:,k)
-        ws.Λ_net[k] = nH2[k]*_net_power(p,trans,view(ws.β_eff,:,k),view(ws.J_eff,:,k))
-        C = collisions(k)
-        ws.Λ_coll[k] = nH2[k]*_collision_energy(p,levels,C,K_BOLTZ*T[k],true)
+    sweep!(true)
+    titan_pfor(nw_k) do tid
+        k1 = ((tid - 1) * nz) ÷ nw_k + 1
+        k2 = (tid * nz) ÷ nw_k
+        _ali_energy_chunk!(ws,T,nH,nH2,nHe,nHp,tables,model,C_deexc_zones,k1,k2)
+    end
+    for k in 1:cut
+        ws.Λ_cont[k] = ws.Λ_net[k]
     end
     all(x -> all(isfinite,x),(ws.Λ_net,ws.Λ_cont,ws.luminosity,ws.Λ_coll)) ||
         error("Nonfinite H₂ energy accounting")

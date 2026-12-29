@@ -297,6 +297,17 @@ coefficients before accepting either stage. Both convergence tests and
 the transfer quadrature are unchanged. A prediction can change Newton
 work, step selection and roundoff. Compare matched physical times.
 
+On this branch of the archived Run 110 solver, `--h2-opaque-core`
+enables the experimental continuum-dominated interior treatment on
+a fresh coupled Eulerian run or a new branch. Resume uses the saved
+setting. This option preserves the angular and frequency grids.
+It replaces transport in the screened interior with a local source
+function. Full rays remain the default. The flag records permission
+to use the approximation, not the number of eligible zones. Monitor
+local cooling, absorption, phase and energy balance at matched times.
+Keep the output and restart schedule identical in comparisons.
+The branch refuses a mismatch in saved and replayed H₂ populations.
+
 On a fresh fixed Eulerian cloud with line tables, `--h2-local-start`
 uses the local level populations at the updated gas state as the first
 iterate of intermediate transfer solves. It works independently of the

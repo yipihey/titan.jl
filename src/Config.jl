@@ -91,6 +91,7 @@ Base.@kwdef struct SolverConfig
     newton_max_iter::Int   = 25
     h2_coupling_tol::Float64 = 1e-6         # default matches the production Newton tolerance
     h2_iteration::Symbol   = :picard       # :picard, :secant or :midpoint_secant
+    h2_opaque_core::Bool = false  # optional screened continuum-dominated interior
     h2_local_start::Bool   = false         # seed intermediate ALI solves with the held-field populations
     max_retries::Int       = 40            # step halvings before abort
     dterr_rtol::Float64    = 0.03          # TR-BDF2 embedded error tolerance
@@ -163,6 +164,9 @@ function validate_config(cfg::TitanConfig)
     end
     cfg.solver.h2_iteration in (:picard,:secant,:midpoint_secant) ||
         throw(ArgumentError("Invalid H₂ iteration"))
+    if cfg.solver.h2_opaque_core && (cfg.mesh.mode !== :eulerian || isempty(m.h2_tables_sha256))
+        throw(ArgumentError("Opaque core screening requires Eulerian coupled H₂ transfer"))
+    end
     if cfg.solver.h2_iteration === :midpoint_secant || cfg.solver.h2_local_start
         cfg.mesh.mode === :eulerian && cfg.solver.integrator === :trbdf2 ||
             throw(ArgumentError("H₂ stage prediction requires Eulerian TR-BDF2"))
@@ -245,7 +249,7 @@ function _struct_to_dict(s)
         s isa SolverConfig && f === :isotope_projection && s.isotope_projection === :extended && continue
         s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
         s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir, :compensated_exchange) && !getfield(s,f) && continue
-        s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups,:compensated_atomic_lines,:h2_local_start) && !getfield(s,f) && continue
+        s isa SolverConfig && f in (:precond_lw,:correct_thermal_groups,:compensated_atomic_lines,:h2_local_start,:h2_opaque_core) && !getfield(s,f) && continue
         d[String(f)] = _toml_val(getfield(s, f))
     end
     return d

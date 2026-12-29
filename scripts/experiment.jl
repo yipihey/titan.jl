@@ -264,6 +264,7 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             status["h2_transfers_this_process"] = lines.transfers
             status["h2_reuses_this_process"] = lines.reuses
             status["h2_iteration"] = string(cfg.solver.h2_iteration)
+            status["h2_opaque_core"] = cfg.solver.h2_opaque_core
             status["h2_local_start"] = cfg.solver.h2_local_start
             status["h2_predictions_this_process"] = lines.predictions
             if cfg.solver.correct_thermal_groups
@@ -417,6 +418,7 @@ function main(args)
         push!(options,last(args))
         args = args[1:end-1]
     end
+    opaque_core = "--h2-opaque-core" in options
     balanced = "--balanced-isotopes" in options
     exchange = "--compensated-exchange" in options
     atomic_lines = "--compensated-atomic-lines" in options
@@ -430,7 +432,7 @@ function main(args)
     ir_rings,has_rings = count_option("--ir-rings=",1)
     bisect_log,has_splits = count_option("--bisect-log=",0)
     refine_log,has_refine = option("--refine-log=",nothing,s->Tuple(parse.(Int,split(s,','))))
-    length(options)==balanced+exchange+density+atomic_lines+has_rings+has_splits+has_refine ||
+    length(options)==opaque_core+balanced+exchange+density+atomic_lines+has_rings+has_splits+has_refine ||
         error("Unknown or repeated experiment option")
     exchange |= atomic_lines
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
@@ -469,10 +471,10 @@ function main(args)
     transient_ir = matched_ir || reconstruct_ir || ir_rings>1 || (exchange && action=="run") ||
         (length(args)>=24 && parse(Bool,args[24]))
     iteration = length(args)>=25 ? args[25] : ""
-    change_iteration = !isempty(iteration) || local_start
-    if change_iteration
+    change_lines = !isempty(iteration) || local_start || opaque_core
+    if change_lines
         action in ("run","branch") && !isempty(path) ||
-            error("Line iteration changes require a new run or branch with H₂ tables")
+            error("Line solver changes require a new run or branch with H₂ tables")
     end
     transient_ir && !(action=="run" && source in ("eulerian","z19")) && error("Transient IR needs a fresh fixed cloud")
     red_density = length(args)>=23 && parse(Bool,args[23])
@@ -504,11 +506,12 @@ function main(args)
     fresh_only = !isempty(threshold) || parse(Bool,gravity) || !isempty(diffusion) ||
                  cia || precond_lw || correct_groups || balanced
     fresh_only && action != "run" && error("These physics and tolerance changes require a new cloud")
-    if fresh_only || change_iteration
+    if fresh_only || change_lines
         action=="branch" && isempty(prob.cfg.microphysics.h2_tables_sha256) &&
             error("Cannot introduce coupled H₂ transfer on a branch")
         d = Titan.Config.config_to_dict(prob.cfg)
         precond_lw && (d["solver"]["precond_lw"] = true)
+        opaque_core && (d["solver"]["h2_opaque_core"] = true)
         local_start && (d["solver"]["h2_local_start"] = true)
         correct_groups && (d["solver"]["correct_thermal_groups"] = true)
         cia && (d["microphysics"]["cia_tables_sha256"] = CIAInputs.digest())
