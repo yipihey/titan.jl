@@ -20,12 +20,6 @@ end
 # Move away from zero in optical depth. When x and d have the same
 # sign, the two terms in q(x) - exp(-x)*q(d) have that sign too.
 @inline function _attenuation_change(x,d,e,q,w)
-    # Once positive transmission has rounded to zero, both terms
-    # involving weights of the added depth vanish. Keep the original
-    # order of the remaining ratio and product, including signed zero.
-    if e isa Float64 && e == 0.0 && d isa Float64 && isfinite(d) && d > 0.0
-        return -e, -d/(x+d)*q
-    end
     _,qd,wd = _weights(d)
     difference = abs(x) < 1 ? x*(q-w) : q-e
     -e*(d*qd), -d/(x+d)*(difference+e*d*wd)
@@ -43,7 +37,7 @@ end
     end
     if max(abs(t),abs(c)) < _THIN_DEPTH
         p,dd = last(_W_SERIES),0.0
-        @inbounds for i in length(_W_SERIES)-1:-1:1
+        for i in length(_W_SERIES)-1:-1:1
             dd = muladd(c,dd,p)
             p = muladd(t,p,_W_SERIES[i])
         end
@@ -78,28 +72,6 @@ end
     end
     B = S/c
     e*D + de*(Ic-B) + q*(j-a*B), q*D + dq*(Ic-B) + w*(j-a*B)
-end
-
-# Fast specialization of `_excess` when `_opaque_profile` holds (`c >= 746.0` and `a + c >= 746.0`,
-# so `e === 0.0`, `ec === 0.0`, `signbit(c) == signbit(t) == false`, and `max(t, c) >= 746.0 >> _THIN_DEPTH`).
-# Bitwise `===` identical to `_excess(D, Ic, S, a, j, c, 0.0, q, w, 0.0, qc, wc)`.
-@inline function _excess_opaque(D,Ic,S,a,j,c,q,w,qc,wc)
-    a == 0 && return 0.0*D + q*j, q*D + w*j
-    isfinite(a) || return _excess(D,Ic,S,a,j,c,0.0,q,w,0.0,qc,wc)
-    t = a+c
-    if !signbit(a)
-        de = -0.0
-        dq = -a/(c+a)*qc
-    else
-        de = 0.0
-        dq = -a/(t-a)*q
-    end
-    if S >= c*Ic
-        dw = abs(t) > abs(c) ? (-dq-a*wc)/t : (-dq-a*w)/c
-        return 0.0*D + q*(j-a*Ic) + dq*(S-c*Ic), q*D + w*(j-a*Ic) + dw*(S-c*Ic)
-    end
-    B = S/c
-    0.0*D + de*(Ic-B) + q*(j-a*B), q*D + dq*(Ic-B) + w*(j-a*B)
 end
 
 """Prescribed continuum at each transition and shell, in cm⁻¹ and erg cm⁻³ s⁻¹ sr⁻¹ Hz⁻¹."""
@@ -149,6 +121,11 @@ end
 @inline _opaque_profile(α,c,maxpath) = c isa Float64 && α isa Float64 &&
     maxpath isa Float64 && c >= 746.0 && α*maxpath+c >= 746.0
 
+@inline function _opaque_weights(t)
+    q = 1.0/t
+    0.0,q,(1-q)/t
+end
+
 # Only J_eff and β_eff enter the population solve. Compute the other
 # two moments with the final populations on the diagnostic pass.
 @inline function _bins!(I,D,i,lo,hi,profile,weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,
@@ -180,9 +157,7 @@ end
             Je += wt*avg
         end
         if diagnostics
-            Dout,Davg = mode === :opaque ?
-                _excess_opaque(D[b,i],base,S,a,j,c,q,w,qc,wc) :
-                _excess(D[b,i],base,S,a,j,c,e,q,w,ec,qc,wc)
+            Dout,Davg = _excess(D[b,i],base,S,a,j,c,e,q,w,ec,qc,wc)
             D[b,i] = Dout
             power += Δv*Dout
             absorption += Δv*Davg
@@ -194,48 +169,31 @@ end
 # The ALI iterations and the final luminosity sweep have different inner
 # loops. Specialize on this choice once per ray leg.
 function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics::Bool,
-               spans=nothing,tr_range::AbstractUnitRange{Int}=1:length(model.transitions),
-               Λ_cont_out::AbstractVector{Float64}=ws.Λ_cont,
-               lum_out::AbstractVector{Float64}=ws.luminosity,
-               d_span::UnitRange{Int}=1:0)
+               spans=nothing)
     # Construct literal tags at the call sites. Passing Val(diagnostics)
     # here boxes the ray and grid arguments for dynamic dispatch.
     if diagnostics
-        return _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans,tr_range,Λ_cont_out,lum_out,d_span)
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(true),spans)
     else
-        return _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans,tr_range,Λ_cont_out,lum_out,d_span)
+        _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,Val(false),spans)
     end
 end
 
 # One leg of a projected annulus. At a given transition the incident
 # continuum and the line-free solution are flat across its narrow band.
-function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},spans,
-               tr_range::AbstractUnitRange{Int}=1:length(model.transitions),
-               Λ_cont_out::AbstractVector{Float64}=ws.Λ_cont,
-               lum_out::AbstractVector{Float64}=ws.luminosity,
-               d_span::UnitRange{Int}=1:0) where diagnostics
+function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagnostics},spans) where diagnostics
     n = ws.nz
     inward = leg == -1
     previous = 1:0
     @inbounds for k in (inward ? (n:-1:ray.first) : (ray.first:n))
         # Entering the cloud, bins outside the envelope have only seen
         # continuum. Leaving it, population moments only need bins that
-        # can still hit a line (`p_span = spans[k]`), while the diagnostic
-        # sweep also carries any active nonzero line excess `d_span`
-        # (which resets to `lo:hi` whenever an opaque shell has `ec == 0`
-        # across all transitions in `tr_range`).
-        p_span = spans === nothing ? eachindex(grid.v) : spans[k]
-        active = if spans === nothing || !diagnostics || inward
-            p_span
-        elseif isempty(d_span)
-            p_span
-        elseif isempty(p_span)
-            d_span
-        else
-            min(first(p_span), first(d_span)):max(last(p_span), last(d_span))
-        end
+        # can still hit a line. The final outward sweep must carry every
+        # line excess all the way to the surface for the energy ledger.
+        active = spans === nothing ? eachindex(grid.v) :
+                 spans[diagnostics && !inward ? ray.first : k]
         if spans !== nothing && inward && active != previous
-            for i in tr_range
+            for i in eachindex(Ic)
                 if isempty(previous)
                     fill!(view(I,active,i),Ic[i])
                 else
@@ -253,10 +211,11 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             emission = coeff.emission_chi === nothing ? c : coeff.emission_chi[k]*ds
         end
         # One profile for all transitions, including their Doppler shifts.
-        # The shifted Gaussian has contiguous support inside `p_span`.
+        # The shifted Gaussian has contiguous support on the sorted
+        # velocity grid. Find it once for the entire transition table.
         lo,hi = last(active)+1,last(active)
         unit_beta = peak = 0.0
-        for b in p_span
+        for b in active
             x = (grid.v[b]-leg*ray.shift[k])/grid.widths[k]
             profile[b] = abs(x) < _PROFILE_WIDTHS ? exp(-x*x)/(sqrt(π)*grid.widths[k]) : 0.0
             if profile[b] != 0
@@ -272,9 +231,7 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             end
         end
         maxpath = peak*ds
-        all_ec_zero = diagnostics && (spans !== nothing)
-        for i in tr_range
-            tr = model.transitions[i]
+        for (i,tr) in enumerate(model.transitions)
             α,η = coeff.α[i,k],coeff.η[i,k]
             if χc isa SpectralContinuum
                 c = χc.χ[i,k]*ds
@@ -283,24 +240,28 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
             else
                 S = emission*coeff.B[i,k]
             end
-            if all_ec_zero && !(c != 0.0 && ec == 0.0)
-                all_ec_zero = false
-            end
             base = Ic[i]
             absorption = power = 0.0
             power,absorption = _wings!(I,D,i,first(active):lo-1,grid.weights,c,S,ec,qc,power,absorption,diagnostics)
-            # Keep the mode literal in each branch so Julia specializes the
-            # inner loop (avoiding >16-arg tuple splat allocation). Only population sweeps can skip the excess terms.
-            J,L,beta,Je,power,absorption = if !diagnostics && _unit_profile(α,c,maxpath)
-                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:unit),unit_beta)
+            if !diagnostics && _unit_profile(α,c,maxpath)
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(false),Val(:unit),unit_beta)
             elseif _continuum_profile(α,c,maxpath)
-                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:continuum),unit_beta)
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:continuum),unit_beta)
             elseif _opaque_profile(α,c,maxpath)
-                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:opaque),unit_beta)
-            elseif max(abs(c),abs(α*maxpath+c)) < _THIN_DEPTH
-                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:thin),unit_beta)
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:opaque),unit_beta)
+            # Every rounded depth lies between these endpoints. Evaluate
+            # the same polynomial without a branch per frequency bin.
+            # This also gives the unit tuple for tiny depths (see
+            # _UNIT_ROUNDING). Keep the excess sweep on its original path.
+            elseif !diagnostics && max(abs(c),abs(α*maxpath+c)) < _THIN_DEPTH
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:thin),unit_beta)
             else
-                _bins!(I,D,i,lo,hi,profile,grid.weights,ds,α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:variable),unit_beta)
+                J,L,beta,Je,power,absorption = _bins!(I,D,i,lo,hi,profile,grid.weights,ds,
+                    α,η,c,S,ec,qc,wc,base,power,absorption,Val(diagnostics),Val(:variable),unit_beta)
             end
             power,absorption = _wings!(I,D,i,hi+1:last(active),grid.weights,c,S,ec,qc,power,absorption,diagnostics)
             ws.β_eff[i,k] += fraction*beta
@@ -313,25 +274,17 @@ function _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,::Val{diagn
                 ws.Lstar[i,k] += fraction*L
                 # 4π directions, projected area of the annulus and dν/dv.
                 scale = 4π*ray.area*(tr.ν/C_LIGHT)
-                Λ_cont_out[k] += scale*c*absorption/volume[k]
+                ws.Λ_cont[k] += scale*c*absorption/volume[k]
                 # No ray crosses the inner face of its tangent shell. That
                 # chord turns inside the shell and cancels in the flux sum.
                 if !inward
-                    lum_out[k+1] += scale*power
+                    ws.luminosity[k+1] += scale*power
                 elseif k > ray.first
-                    lum_out[k] -= scale*power
+                    ws.luminosity[k] -= scale*power
                 end
             end
         end
-        if diagnostics && spans !== nothing
-            if all_ec_zero
-                d_span = lo <= hi ? (lo:hi) : (1:0)
-            elseif lo <= hi
-                d_span = isempty(d_span) ? (lo:hi) : (min(first(d_span), lo):max(last(d_span), hi))
-            end
-        end
     end
-    return d_span
 end
 
 # A bin outside every profile on both legs sees only continuum. Its
@@ -358,48 +311,6 @@ function _ray_bins(ray,grid,spans=nothing)
     lo:hi
 end
 
-@noinline function _formal_chunk_nodiag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic_all,i1::Int,i2::Int)
-    i1 <= i2 || return nothing
-    tr_range = i1:i2
-    profile = Vector{Float64}(undef,length(grid.v))
-    spans = Vector{UnitRange{Int}}(undef,ws.nz)
-    for ray in rays
-        active = _ray_bins(ray,grid,spans)
-        isempty(active) && continue
-        @inbounds for i in tr_range
-            Ic_all[i] = coeff.bg[i]
-        end
-        for leg in (-1,1)
-            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic_all,leg,Val(false),spans,tr_range)
-        end
-    end
-    return nothing
-end
-
-@noinline function _formal_chunk_diag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic_all,
-                                       Λ_cont_part::Matrix{Float64},lum_part::Matrix{Float64},
-                                       tid::Int,i1::Int,i2::Int)
-    i1 <= i2 || return nothing
-    tr_range = i1:i2
-    profile = Vector{Float64}(undef,length(grid.v))
-    spans = Vector{UnitRange{Int}}(undef,ws.nz)
-    Λc_w = view(Λ_cont_part,:,tid)
-    lum_w = view(lum_part,:,tid)
-    for ray in rays
-        active = _ray_bins(ray,grid,spans)
-        isempty(active) && continue
-        @inbounds for i in tr_range
-            Ic_all[i] = coeff.bg[i]
-            fill!(view(D,active,i),0.0)
-        end
-        d_span = 1:0
-        for leg in (-1,1)
-            d_span = _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic_all,leg,Val(true),spans,tr_range,Λc_w,lum_w,d_span)
-        end
-    end
-    return nothing
-end
-
 function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
     for x in (ws.β_eff,ws.J_eff)
         fill!(x,0.0)
@@ -411,46 +322,16 @@ function _formal!(ws,coeff,model,rays,grid,χc,volume,scratch,diagnostics)
         fill!(ws.luminosity,0.0)
     end
     (;I,D,Ic,profile) = scratch
-    nt = length(model.transitions)
-    if Threads.nthreads() > 1 && nt >= 16
-        nw = min(nt, Threads.nthreads())
-        blk = nt >= 16 * nw ? max(16, round(Int, nt / (nw * 16)) * 16) : cld(nt, nw)
-        if !diagnostics
-            titan_pfor(nw) do tid
-                i1 = (tid - 1) * blk + 1
-                i2 = tid == nw ? nt : min(nt, tid * blk)
-                _formal_chunk_nodiag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic,i1,i2)
-            end
-        else
-            Λ_cont_part = zeros(ws.nz, nw)
-            lum_part = zeros(ws.nz + 1, nw)
-            titan_pfor(nw) do tid
-                i1 = (tid - 1) * blk + 1
-                i2 = tid == nw ? nt : min(nt, tid * blk)
-                _formal_chunk_diag!(ws,coeff,model,rays,grid,χc,volume,I,D,Ic,Λ_cont_part,lum_part,tid,i1,i2)
-            end
-            @inbounds for tid in 1:nw
-                for k in 1:ws.nz
-                    ws.Λ_cont[k] += Λ_cont_part[k, tid]
-                end
-                for j in 1:(ws.nz + 1)
-                    ws.luminosity[j] += lum_part[j, tid]
-                end
-            end
+    spans = Vector{UnitRange{Int}}(undef,ws.nz)
+    for ray in rays
+        active = _ray_bins(ray,grid,spans)
+        isempty(active) && continue
+        copyto!(Ic,coeff.bg)
+        if diagnostics
+            fill!(view(D,active,:),0.0)
         end
-    else
-        spans = Vector{UnitRange{Int}}(undef,ws.nz)
-        for ray in rays
-            active = _ray_bins(ray,grid,spans)
-            isempty(active) && continue
-            copyto!(Ic,coeff.bg)
-            if diagnostics
-                fill!(view(D,active,:),0.0)
-            end
-            d_span = 1:0
-            for leg in (-1,1)
-                d_span = _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,spans,1:nt,ws.Λ_cont,ws.luminosity,d_span)
-            end
+        for leg in (-1,1)
+            _leg!(ws,ray,grid,coeff,χc,volume,model,profile,I,D,Ic,leg,diagnostics,spans)
         end
     end
     (!diagnostics || all(isfinite,ws.Jbar)) && all(isfinite,ws.J_eff) && all(isfinite,ws.β_eff) ||
