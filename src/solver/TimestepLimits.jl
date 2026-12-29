@@ -67,6 +67,8 @@ or shock-index heuristics):
     rad_on = cfg.radiation.enabled
     has_nuc0 = st_n.nnuc == NNUC_NS
     has_nuc1 = st_1.nnuc == NNUC_NS
+    has_x0   = st_n.nspecies > 0
+    has_x1   = st_1.nspecies > 0
 
     τ0_vec = rad_on ? Vector{Float64}(undef, nz) : Float64[]
     τ1_vec = rad_on ? Vector{Float64}(undef, nz) : Float64[]
@@ -79,13 +81,15 @@ or shock-index heuristics):
             t0 = 0.0
             if ρ0 > 0.0 && T0 > 0.0 && dr0 > 0.0
                 Yk0 = has_nuc0 ? view(st_n.Y_nuc, :, k) : nothing
-                χ0, _, _ = eval_opacity(ρ0, T0, cfg; Y_nuc = Yk0)
+                xk0 = has_x0   ? view(st_n.x_chem, :, k) : nothing
+                χ0, _, _ = eval_opacity(ρ0, T0, cfg; Y_nuc = Yk0, x_chem = xk0)
                 isfinite(χ0) && χ0 > 0.0 && (t0 = χ0 * ρ0 * dr0)
             end
             t1 = 0.0
             if ρ1 > 0.0 && T1 > 0.0 && dr1 > 0.0
                 Yk1 = has_nuc1 ? view(st_1.Y_nuc, :, k) : nothing
-                χ1, _, _ = eval_opacity(ρ1, T1, cfg; Y_nuc = Yk1)
+                xk1 = has_x1   ? view(st_1.x_chem, :, k) : nothing
+                χ1, _, _ = eval_opacity(ρ1, T1, cfg; Y_nuc = Yk1, x_chem = xk1)
                 isfinite(χ1) && χ1 > 0.0 && (t1 = χ1 * ρ1 * dr1)
             end
             τ0_vec[k] = t0
@@ -150,20 +154,29 @@ or shock-index heuristics):
         t0 = τ0_vec[k]
         t1 = τ1_vec[k]
         if W_ph > 0.05 && t0 > 0.0 && t1 > 0.0
+            # Dimensionless PDE radiative cooling share `Θ_rad = Δt / τ_rad,k`:
+            # opacity changes `Δln τ_k` only drive thermal-cliff stiffness when radiative transport
+            # across `A_{k+1}` can exchange an `O(1)` fraction of the zone's gas thermal energy within `Δt`.
+            Vk = zone_volume(st_1.r[k], st_1.r[k + 1], sph)
+            Ak = sph ? (4.0 * π * st_1.r[k + 1]^2) : 1.0
+            F_diff = 0.25 * C_LIGHT * erad_lte / (1.0 + τc)
+            Θ_rad  = (Ak * F_diff * dt) / max(Vk * egas_est, 1.0e-300)
+            f_rad  = Θ_rad / (1.0 + Θ_rad)
             dlntau = abs(log(t1 / t0))
-            if W_ph * dlntau > 1.0e-3
+            if f_rad * W_ph * dlntau > 1.0e-3
                 G_kap = 0.0
                 if T1 > T0 && t1 > t0
                     Yk1 = has_nuc1 ? view(st_1.Y_nuc, :, k) : nothing
-                    χp, _, _ = eval_opacity(ρ1, 1.01 * T1, cfg; Y_nuc = Yk1)
-                    χm, _, _ = eval_opacity(ρ1, 0.99 * T1, cfg; Y_nuc = Yk1)
+                    xk1 = has_x1   ? view(st_1.x_chem, :, k) : nothing
+                    χp, _, _ = eval_opacity(ρ1, 1.01 * T1, cfg; Y_nuc = Yk1, x_chem = xk1)
+                    χm, _, _ = eval_opacity(ρ1, 0.99 * T1, cfg; Y_nuc = Yk1, x_chem = xk1)
                     if isfinite(χp) && isfinite(χm) && χp > 0.0 && χm > 0.0
                         kap_T = log(χp / χm) / log(1.01 / 0.99)
                         # Eddington / κ-valve radiative diffusion thermal instability threshold (`∂ln(T⁴/τ)/∂ln T < 0`)
                         G_kap = max(W_ph * kap_T - 4.0, 0.0)
                     end
                 end
-                dtau_eff = W_ph * dlntau * (1.0 + 0.35 * G_kap)
+                dtau_eff = f_rad * W_ph * dlntau * (1.0 + 0.35 * G_kap)
                 # Evaluate above `0.5 * 0.40` (where `(0.40 / dtau_eff) * dt = 2.0 * dt > 1.50 * dt`)
                 # so `min(dt * fac, dt_c)` is C⁰-continuous across `[1.0 * dt, 1.5 * dt]` with zero ceiling bounce.
                 if dtau_eff > 0.20

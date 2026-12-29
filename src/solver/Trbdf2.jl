@@ -420,8 +420,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                     s_end = lines.endpoint === nothing ? 1 : lines.endpoint.solves
                                     max(s_mid + s_end, 2)
                                 end
+                                n_extra = clamp(n_outer - 2, 0, 4)
                                 n_opt   = lines === nothing ? 11.0 : 12.0
-                                nit_cur = max(Float64(tot_nit) - 3.0 * Float64(max(n_outer - 2, 0)), 2.0)
+                                nit_cur = max(Float64(tot_nit) - 2.75 * Float64(n_extra), 2.0)
                                 nit_eff = nk.prev_tot_nit > 0 ? (nit_cur^0.70 * Float64(nk.prev_tot_nit)^0.30) : nit_cur
                                 fac_pi  = clamp((n_opt / nit_eff)^0.65, 0.65, 1.50)
                                 fac_max = if radiation_retry
@@ -437,7 +438,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 end
                                 nk.prev_tot_nit = round(Int, nit_cur)
                                 if nrej_err > 0
-                                    fac_max = min(fac_max, 1.0)
+                                    fac_max = min(fac_max, radiation_retry ? 1.0 : 0.90)
                                 elseif st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
                                     fac_max = min(fac_max, 1.2)
                                 end
@@ -451,7 +452,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                     fac_max
                                 end
                                 if lines !== nothing
-                                    nit_nl = max((res1.niters + res2.niters) - 3 * max(n_outer - 2, 0), 2)
+                                    nit_nl = round(Int, max(Float64(res1.niters + res2.niters) - 2.75 * Float64(n_extra), 2.0))
                                     if nrej_newton > 0 && err < 0.10
                                         repeated_wall = nrej_newton >= 2 || (isfinite(nk.dt_nl_cap) && nk.nl_clean_streak <= 8)
                                         cap_mult = repeated_wall ? 1.15 : 1.65
