@@ -8,6 +8,8 @@ splitting of `burn!` or `mix_field!`.
 """
 module Trbdf2
 
+Base.Experimental.@optlevel 1
+
 using ..Constants: A_RAD, K_BOLTZ, M_H, M_SUN, titan_pfor
 using ..Config: TitanConfig
 using ..State: SimState, target_cap, step_clock, ir_shape, check_ir_storage, check_density_storage, density_tail
@@ -211,7 +213,7 @@ end
 # Angular deviations are defined relative to one immutable incident bath.
 # A fresh cloud must have the same isotropic initial condition in both
 # representations. Do not synthesize angular data from a later moment.
-function _check_ir(st,cfg,bc)
+@noinline function _check_ir(st,cfg,bc)
     check_density_storage(st,cfg)
     check_ir_storage(st,cfg)
     size(st.ir_history)==ir_shape(st.nz,cfg) || throw(DimensionMismatch("IR history"))
@@ -227,13 +229,21 @@ function _check_ir(st,cfg,bc)
         throw(ArgumentError("Transient IR requires an initially isotropic lab-frame bath"))
 end
 
-@inline function _stage_work!(log, attempt, name, dt, lines, state, old, nk, args...; kwargs...)
-    log === nothing && return _solve_stage!(lines,state,old,nk,args...;kwargs...)
+@noinline function _stage_work_logged!(log, attempt::Int, name::Symbol, dt::Float64, lines, state, old, nk,
+                                       cfg, bc, L, dt_stage::Float64, θ::Float64;
+                                       u_grid_prescribed = nothing,
+                                       trace_x_weight::Float64 = 1e-8,
+                                       underflow_guard::Float64 = 1e-250,
+                                       allow_cross_stage_reuse::Bool = false,
+                                       line_seed = nothing,
+                                       angular_response = nothing)
     gmres = nk.gmres_total
     start = time_ns()
     result = nothing
     try
-        result = _solve_stage!(lines,state,old,nk,args...;kwargs...)
+        result = _solve_stage!(lines, state, old, nk, cfg, bc, L, dt_stage, θ;
+                               u_grid_prescribed, trace_x_weight, underflow_guard,
+                               allow_cross_stage_reuse, line_seed, angular_response)
     finally
         # A thrown EOS error still costs time and linear iterations. Leave
         # the Newton count missing when the solver did not return a result.
@@ -245,6 +255,22 @@ end
                     cauchy=result === nothing ? missing : result.ncauchy))
     end
     result
+end
+
+@inline function _stage_work!(log, attempt::Int, name::Symbol, dt::Float64, lines, state, old, nk,
+                              cfg, bc, L, dt_stage::Float64, θ::Float64;
+                              u_grid_prescribed = nothing,
+                              trace_x_weight::Float64 = 1e-8,
+                              underflow_guard::Float64 = 1e-250,
+                              allow_cross_stage_reuse::Bool = false,
+                              line_seed = nothing,
+                              angular_response = nothing)
+    log === nothing && return _solve_stage!(lines, state, old, nk, cfg, bc, L, dt_stage, θ;
+                                            u_grid_prescribed, trace_x_weight, underflow_guard,
+                                            allow_cross_stage_reuse, line_seed, angular_response)
+    return _stage_work_logged!(log, attempt, name, dt, lines, state, old, nk, cfg, bc, L, dt_stage, θ;
+                               u_grid_prescribed, trace_x_weight, underflow_guard,
+                               allow_cross_stage_reuse, line_seed, angular_response)
 end
 
 """Advance one step, retrying failed stages. A failed result leaves the physical

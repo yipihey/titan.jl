@@ -12,6 +12,8 @@ Design invariants:
 """
 module NewtonKrylov
 
+Base.Experimental.@optlevel 1
+
 using LinearAlgebra
 using ForwardDiff
 using ForwardDiff: Dual, value, partials
@@ -807,14 +809,17 @@ end
             # GMRES uses `ω_gmres[i] = w_row[i] / row_jmax[i]` (keeping exact `w_row` Wien-tail/trace weights while
             # preventing `Fjmax / row_jmax ~ 10⁶` dilution on subsonic convective `L.iw` rows so `δ_w` converges cleanly!).
             if cfg.solver.use_krylov
+                is_polish_gm = tol_override > 0.0 && tol_override < cfg.solver.newton_tol
+                gm_base = is_polish_gm ? min(cfg.solver.gmres_tol, clamp(50.0 * tol, 1.0e-8, cfg.solver.gmres_tol)) : cfg.solver.gmres_tol
+                gm_flr  = is_polish_gm ? min(5.0e-7, gm_base) : (used_reuse ? 5.0e-6 : 5.0e-7)
                 rtol_gm = if trueres <= tol
-                    cfg.solver.gmres_tol
+                    gm_base
                 elseif trueres < 1.0e-2
-                    min(cfg.solver.gmres_tol, clamp(0.05 * trueres, used_reuse ? 5.0e-6 : 5.0e-7, cfg.solver.gmres_tol))
+                    min(gm_base, clamp(0.05 * trueres, gm_flr, gm_base))
                 else
-                    used_reuse ? min(cfg.solver.gmres_tol, 5.0e-4) : cfg.solver.gmres_tol
+                    used_reuse ? min(gm_base, 5.0e-4) : gm_base
                 end
-                rtol_mer = max(rtol_gm, trueres <= tol ? 1.0e-3 : (trueres < 1.0e-2 ? clamp(0.05 * trueres, 1.0e-6, 1.0e-3) : (used_reuse ? 5.0e-4 : 1.0e-3)))
+                rtol_mer = max(rtol_gm, trueres <= tol ? min(1.0e-3, 10.0 * gm_base) : (trueres < 1.0e-2 ? clamp(0.05 * trueres, min(1.0e-6, gm_flr), 1.0e-3) : (used_reuse ? 5.0e-4 : 1.0e-3)))
                 ω_gmres = nk.ωg
                 has_fm_r = any(nk.floor_mask)
                 norm_mer2 = 0.0
@@ -1539,23 +1544,25 @@ end
         # `nk.R_try` already holds the exact residual at the accepted `st` (`δ = 0`, independent of `sc`).
         # Never declare step-size convergence (`dmax_acc <= tol`) on a Cauchy steepest-descent fallback or
         # tiny FB crease-release step unless the full undiluted residual norm itself is `<= max(0.5 * tol, 1e-10)`.
+        is_polish_conv = tol_override > 0.0 && tol_override < cfg.solver.newton_tol
         is_rescue_step = did_cauchy || did_crease
         step_conv = (!is_rescue_step && dmax_acc <= tol)
-        qs_conv   = (!is_rescue_step && it >= 2 && dmax_qs_acc <= tol && merit1_acc <= max(2.0 * tol, 1.0e-9))
+        qs_conv   = (!is_rescue_step && it >= 2 && dmax_qs_acc <= tol &&
+                     merit1_acc <= (is_polish_conv ? max(0.5 * tol, 1.0e-14) : max(2.0 * tol, 1.0e-9)))
         fast_res_conv = (!is_rescue_step && it == 1 && α_acc == 1.0 &&
                          dmax_acc <= min(1.0e-3, 50.0 * tol) &&
                          merit1_acc <= min(0.02 * tol, 1.0e-8))
-        res_conv  = (is_rescue_step && merit1_acc <= max(2.0 * tol, 1.0e-9))
+        res_conv  = (is_rescue_step && merit1_acc <= (is_polish_conv ? max(0.5 * tol, 1.0e-14) : max(2.0 * tol, 1.0e-9)))
         if step_conv || qs_conv || fast_res_conv || res_conv
             tr_f = _final_merit(st,L,trace_x_weight,nk.R_try,row_mer)
-            tr_cap = step_conv ? max(10.0 * tol, 1.0e-8) :
-                     (qs_conv  ? max(0.25 * tol, 1.0e-12) :
+            tr_cap = step_conv ? (is_polish_conv ? max(2.0 * tol, 1.0e-13) : max(10.0 * tol, 1.0e-8)) :
+                     (qs_conv  ? (is_polish_conv ? max(0.25 * tol, 1.0e-14) : max(0.25 * tol, 1.0e-12)) :
                      (fast_res_conv ? min(0.02 * tol, 1.0e-8) : _rescue_limit(tol)))
             if tr_f <= tr_cap
                 if _admissible_convection(st, L, cfg, sc_it, tol)
                     d_ret = (qs_conv && !step_conv) ? dmax_qs_acc : (step_conv ? dmax_acc : min(dmax_acc, 0.25 * tol))
                     if cfg.solver.correct_thermal_groups && old.lines !== nothing && u_grid_prescribed === nothing
-                        nk.step_check = StepCheck(row_mer, sc_it.rad_therm, trace_x_weight, max(tr_cap, 10.0 * tol, 1.0e-8))
+                        nk.step_check = StepCheck(row_mer, sc_it.rad_therm, trace_x_weight, max(tr_cap, 10.0 * cfg.solver.newton_tol, 1.0e-8))
                     end
                     return (converged = true, niters = it, dmax = d_ret, trueres = tr_f, ncauchy = ncauchy)
                 end

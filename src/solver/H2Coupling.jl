@@ -145,6 +145,58 @@ function _max_held_gas_ratio(rows,combined,dm,cs,L,dt)
 end
 _max_held_gas_ratio(s,L,dt) = _max_held_gas_ratio(s[:residual],s[:rad_therm],s[:dm],s[:cs],L,dt)
 
+# In steady radiative-equilibrium H II / stellar-interior shells (`τ_cool = dm * cs² / P_rad << dt`)
+# where H₂ line power is negligible (`|P_H2| * dt <= 0.1 * tol * dm * cs²`), the PDE gas energy equation
+# is an algebraic heating-cooling balance on Jacobian throughput scale `check.scale`, so demanding
+# `|gas| * dt <= tol * dm * cs²` would tighten relative cancellation by `τ_cool / dt -> 0` below Float64 precision.
+@noinline function _held_gas_closed_radiative_eq(sink, check, L::EqLayout, dt::Float64, tol::Float64; polished::Bool = false)
+    check === nothing && return false
+    rows = sink[:residual]::Vector{Float64}
+    combined = sink[:rad_therm]::Vector{Bool}
+    check.combined == combined || return false
+    dm = sink[:dm]::Vector{Float64}
+    cs = sink[:cs]::Vector{Float64}
+    h2_vol_raw = get(sink, :h2_volume, nothing)
+    h2_loss_raw = get(sink, :h2_loss, nothing)
+    has_h2 = (h2_vol_raw isa Vector{Float64}) && (h2_loss_raw isa Vector{Float64})
+    h2_vol = has_h2 ? (h2_vol_raw::Vector{Float64}) : Float64[]
+    h2_loss = has_h2 ? (h2_loss_raw::Vector{Float64}) : Float64[]
+    scale = check.scale
+    for k in eachindex(dm)
+        energy = dm[k] * cs[k]^2
+        (isfinite(energy) && energy > 0) || return false
+        offset = (k - 1) * L.neqn
+        gas = rows[offset + L.it]
+        if combined[k]
+            gas -= sum(rows[offset + idx_E(L, g)] for g in 1:L.ng)
+        end
+        isfinite(gas) || return false
+        abs(gas) * dt <= tol * energy && continue
+        if !combined[k]
+            # Any non-LTE / molecular zone with non-negligible H₂ line power MUST satisfy strict `dm * cs²` closure.
+            if has_h2 && abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy
+                return false
+            end
+            # Separate radiative-equilibrium gas row (e.g. non-LTE H II region): close at `0.1 * tol` of Jacobian power scale
+            s_it = scale[offset + L.it]
+            (isfinite(s_it) && s_it > 0.0 && abs(gas) <= 0.1 * tol * s_it) || return false
+        else
+            # Combined LTE interior row: only accept at machine-precision roundoff after a tightened polish + thermal group pass
+            polished || return false
+            s_rad = scale[offset + L.it]
+            for g in 1:L.ng
+                s_rad = max(s_rad, scale[offset + idx_E(L, g)])
+            end
+            (isfinite(s_rad) && s_rad > 0.0) || return false
+            if has_h2 && abs(h2_vol[k] * h2_loss[k]) > 1.0e-3 * s_rad
+                return false
+            end
+            abs(gas) <= 0.02 * tol * s_rad || return false
+        end
+    end
+    return true
+end
+
 include("ThermalClosure.jl")
 
 function _transfer_inputs(sink,cfg,bc)
@@ -276,7 +328,7 @@ function initialize_h2!(st,cfg,bc,lines::H2Coupling)
     nothing
 end
 
-function _line_balance(sink,ws,dt,iteration;newton,gmres,predictions,first_refresh)
+@noinline function _line_balance(sink,ws,dt,iteration;newton,gmres,predictions,first_refresh)
     held = sink[:h2_volume] .* sink[:h2_loss]
     fresh = diff(ws.luminosity)
     change = fresh .- held
@@ -469,17 +521,25 @@ function _midpoint_defect(st,L,dt,rows,dm,cs,kap)
     peak
 end
 
-function _finish_ir!(result,st,old,sink,L,dt,θ)
+@noinline function _finish_ir!(result,st,old,sink,L,dt,θ)
     _accept_ir!(st,old,sink,θ) || return (;result...,converged=false)
     if old.ir !== nothing && θ == 0.5 && L.ng > 1
-        midpoint = _midpoint_defect(st,L,dt,sink[:residual],sink[:dm],sink[:cs],sink[:kap_E])
+        midpoint = _midpoint_defect(st,L,dt,sink[:residual]::Vector{Float64},sink[:dm]::Vector{Float64},sink[:cs]::Vector{Float64},sink[:kap_E]::Matrix{Float64})
         return (;result...,midpoint)
     end
     result
 end
 
-@noinline function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=nothing,line_seed=nothing,kwargs...)
-    result = newton_solve!(st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed,kwargs...)
+@noinline function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;
+                                 u_grid_prescribed=nothing,
+                                 trace_x_weight::Float64=1e-8,
+                                 underflow_guard::Float64=1e-250,
+                                 allow_cross_stage_reuse::Bool=false,
+                                 line_seed=nothing,
+                                 angular_response=nothing)
+    result = newton_solve!(st,old,nk,cfg,bc,L,dt,θ;
+                           u_grid_prescribed,trace_x_weight,underflow_guard,
+                           allow_cross_stage_reuse,angular_response)
     if result.converged && old.ir !== nothing
         sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
         return _finish_ir!(result,st,old,sink,L,dt,θ)
@@ -488,7 +548,12 @@ end
 end
 
 @noinline function _solve_stage!(lines::H2Coupling,st,old,nk,cfg,bc,L,dt,θ;
-                       u_grid_prescribed=nothing,allow_cross_stage_reuse=false,line_seed=nothing,kwargs...)
+                       u_grid_prescribed=nothing,
+                       trace_x_weight::Float64=1e-8,
+                       underflow_guard::Float64=1e-250,
+                       allow_cross_stage_reuse::Bool=false,
+                       line_seed=nothing,
+                       angular_response=nothing)
     gm_start, pred_start = nk.gmres_total, lines.predictions
     predicted = line_seed !== nothing
     if predicted
@@ -504,6 +569,7 @@ end
     first_refresh = nothing
     tol_next = 0.0
     polished_held = false
+    n_held_polishes = 0
     best_bal = Inf
     max_cum_nit = max(2 * cfg.solver.newton_max_iter, cfg.solver.newton_max_iter)
     # The nonlinear iteration budget caps radiation refreshes as well.
@@ -511,23 +577,35 @@ end
     for iteration in 1:cfg.solver.newton_max_iter
         coupled = _with_lines(old,field,st.nz)
         allow_reuse = !polished_held && (iteration == 1 ? allow_cross_stage_reuse : cfg.solver.h2_precond_reuse)
-        result = newton_solve!(st,coupled,nk,cfg,bc,L,dt,θ;u_grid_prescribed,
-            allow_cross_stage_reuse=allow_reuse,tol_override=tol_next,kwargs...)
+        st_pre_polish = polished_held ? copy(st) : nothing
+        result = newton_solve!(st,coupled,nk,cfg,bc,L,dt,θ;
+            u_grid_prescribed,trace_x_weight,underflow_guard,
+            allow_cross_stage_reuse=allow_reuse,tol_override=tol_next,angular_response)
         niters += result.niters
         ncauchy += result.ncauchy
         status = (;result...,niters,ncauchy)
-        result.converged || return status
+        if !result.converged
+            if st_pre_polish !== nothing
+                copyto!(st, st_pre_polish)
+                return (;status..., converged = false)
+            end
+            return status
+        end
         sink = _line_snapshot(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)
         # Count the solve against the existing budget. Retry with this
         # same field before spending another transfer or updating secants.
         required = !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
         check = nk.step_check
+        pol_floor = min(5.0e-9, 5.0e-3 * cfg.solver.newton_tol)
         if required && check === nothing
+            n_held_polishes >= 2 && return (;status..., converged = false)
             g_rat = _max_held_gas_ratio(sink,L,dt)
-            tol_next = (isfinite(g_rat) && g_rat > 0.0) ?
-                clamp(0.1 * cfg.solver.newton_tol * (cfg.solver.newton_tol / g_rat), 1.0e-11, 0.1 * cfg.solver.newton_tol) :
+            tol_target = (isfinite(g_rat) && g_rat > 0.0) ?
+                clamp(0.05 * cfg.solver.newton_tol * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), pol_floor, 0.05 * cfg.solver.newton_tol) :
                 0.05 * cfg.solver.newton_tol
+            tol_next = tol_next > 0.0 ? max(pol_floor, min(0.5 * tol_next, tol_target)) : tol_target
             polished_held = true
+            n_held_polishes += 1
             continue
         end
         # Even a closed gas row can hide a large individual line error.
@@ -540,27 +618,28 @@ end
             corrected === nothing && break
             sink,status = corrected
             lines.thermal_accepted += 1
+            required = !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
+            (!required && !extra) && break
+        end
+        if required && _held_gas_closed_radiative_eq(sink, check, L, dt, cfg.solver.newton_tol; polished = polished_held)
             required = false
         end
         if required
-            if !polished_held
+            if n_held_polishes < 2
                 g_rat = _max_held_gas_ratio(sink,L,dt)
-                tol_next = (isfinite(g_rat) && g_rat > 0.0) ?
-                    clamp(0.1 * cfg.solver.newton_tol * (cfg.solver.newton_tol / g_rat), 1.0e-11, 0.1 * cfg.solver.newton_tol) :
+                tol_target = (isfinite(g_rat) && g_rat > 0.0) ?
+                    clamp(0.05 * cfg.solver.newton_tol * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), pol_floor, 0.05 * cfg.solver.newton_tol) :
                     0.05 * cfg.solver.newton_tol
+                tol_next = tol_next > 0.0 ? max(pol_floor, min(0.5 * tol_next, tol_target)) : tol_target
                 polished_held = true
+                n_held_polishes += 1
                 continue
             end
-            # If a tightened fresh-band polish already converged to machine-level step precision
-            # with consistent combined-row flags and still cannot close the held gas row, abort.
-            eff_tol = tol_next > 0.0 ? tol_next : cfg.solver.newton_tol
-            if result.dmax <= 1.0e-3 * eff_tol && check !== nothing && check.combined == sink[:rad_therm]
-                return (;status..., converged = false)
-            end
-            continue
+            return (;status..., converged = false)
         end
         tol_next = 0.0
         polished_held = false
+        n_held_polishes = 0
         # Keep every potential θ == 1 checkpoint on the canonical, reproducible LTE start
         # so predicted endpoint iterations can also close immediately when small.
         guess = cfg.solver.h2_local_start && θ == 0.5 ? field : nothing
@@ -575,11 +654,11 @@ end
             status.converged || return status
             if θ == 1
                 lines.endpoint = balance
-                lines.endpoint_rows = sink[:residual]
+                lines.endpoint_rows = sink[:residual]::Vector{Float64}
                 copyto!(st.h2_pops,lines.ws.pops)
             else
                 lines.midpoint = balance
-                lines.midpoint_rows = sink[:residual]
+                lines.midpoint_rows = sink[:residual]::Vector{Float64}
                 # Only predict if a TR refresh actually failed line closure on iteration 1.
                 if cfg.solver.h2_iteration === :midpoint_secant && !isempty(history)
                     return (;status...,line_seed=_endpoint_prediction(field,initial))
