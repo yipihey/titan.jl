@@ -250,6 +250,15 @@ def check_cloud_frame(scalars, fields, state, clock):
         compare(name,state[f"x_chem_{i}"])
 
 
+def frame_columns(fields, n, data):
+    """Read field-major Float32 columns without copying the frame."""
+    width = 4*n
+    if n <= 0 or len(data) != width*len(fields):
+        raise ValueError("Invalid frame size")
+    raw = memoryview(data)
+    return {k:raw[j*width:(j+1)*width] for j,(k,_) in enumerate(fields)}
+
+
 def check_profiles(root, stream, size, *, meta=None, checkpoints=None):
     with (root / "export/frames.f32").open("rb") as local:
         def matched_bytes(n):
@@ -275,8 +284,7 @@ def check_profiles(root, stream, size, *, meta=None, checkpoints=None):
                 frame = meta["frames"][step-origin]
                 scalars = dict(zip(keys,frame["s"],strict=True))
                 n = 4*frame["n"]
-                raw = memoryview(matched_bytes(n*len(meta["fields"])))
-                fields = {k:raw[j*n:(j+1)*n] for j,(k,_) in enumerate(meta["fields"])}
+                fields = frame_columns(meta["fields"],frame["n"],matched_bytes(n*len(meta["fields"])))
                 _,clock,state = read(root/f"ck/ck_{step:09d}.h5",precise=True)
                 check_cloud_frame(scalars,fields,state,clock)
         advance_to(size)

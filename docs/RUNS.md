@@ -967,6 +967,25 @@ or is unavailable. Retry with the current index after publication.
 Sparse recordings, branch starts and standalone exports have different
 history coverage and are outside the scope of this check.
 
+### Checking a local branch or restart interval
+
+For an Eulerian primordial run with a checkpoint and Explorer frame for
+every accepted step, choose a fully published range of accepted steps.
+The inherited initial state of a branch has no solver timing row, so begin
+with the first accepted step after it. The example spans steps 6047–6074.
+
+```sh
+python3 -B scripts/check_cloud_export.py "$RUN" 6047 6074
+```
+
+This checks the local track against diagnostics, timing and retry rows
+against solver history, and frame scalars and ten Float32 columns
+against checkpoints. The columns cover log temperature, log density,
+log outer radius and enclosed mass, and six primordial species. It uses
+h5dump and reads one frame at a time. For a live run, choose an end step
+already present in all output files. The separate HTTP test above covers
+the served bytes.
+
 ### Inspecting H₂ transfer and cooling
 
 For managed runs with a stage history, use Track to select the TR or
