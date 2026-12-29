@@ -99,6 +99,7 @@ mutable struct NKWorkspace
     step_check::Union{Nothing,StepCheck}
     dt_nl_cap::Float64
     nl_cap_step::Int
+    nl_clean_streak::Int
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -121,7 +122,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
-        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, -1,
+        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, -1, 0,
     )
 end
 
@@ -356,11 +357,12 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              trace_x_weight::Float64 = 1e-8,
                              underflow_guard::Float64 = 1e-250,
                              allow_cross_stage_reuse::Bool = false,
+                             tol_override::Float64 = 0.0,
                              angular_response::Union{Nothing,AngularResponse} = nothing)
     nk.step_check = nothing
     cfg.microphysics.include_h2_ali && st.nh2lev > 0 && old.lines === nothing &&
         throw(ArgumentError("Newton requires the coupled H₂ radiation field"))
-    tol    = cfg.solver.newton_tol
+    tol    = tol_override > 0.0 ? tol_override : cfg.solver.newton_tol
     maxit  = cfg.solver.newton_max_iter
     n      = nk.n
     δ_zero = zeros(Float64, n)
@@ -1182,12 +1184,13 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                                 norm_gm2  += rg * rg
                             end
                         end
+                        gm_cap = tol_override > 0.0 ? min(cfg.solver.gmres_tol, max(0.20 * tol, 1.0e-8)) : cfg.solver.gmres_tol
                         rtol_gm = if trueres <= tol
-                            cfg.solver.gmres_tol
+                            gm_cap
                         elseif trueres < 1.0e-2
-                            min(cfg.solver.gmres_tol, clamp(0.05 * trueres, 5.0e-7, cfg.solver.gmres_tol))
+                            min(gm_cap, clamp(0.05 * trueres, min(5.0e-7, gm_cap), gm_cap))
                         else
-                            cfg.solver.gmres_tol
+                            gm_cap
                         end
                         rtol_mer = max(rtol_gm, trueres <= tol ? 1.0e-3 : (trueres < 1.0e-2 ? clamp(0.05 * trueres, 1.0e-6, 1.0e-3) : 1.0e-3))
                         mer_abs_t = (norm_gm2 > norm_mer2 && norm_mer2 > 0.0) ? (rtol_mer * sqrt(norm_mer2)) : 0.0

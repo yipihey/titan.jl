@@ -270,6 +270,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     st_g = copy(st)
     if st.step == 0 || st.step != nk.nl_cap_step
         nk.dt_nl_cap = Inf
+        nk.nl_clean_streak = 0
     end
     nk.next_limiter = :backward_euler
     dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
@@ -350,10 +351,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         # transport and no preconditioner reuse when `line_seed`
                         # was held, `rad_therm` changed between stages, or Stage 2
                         # failed immediately on the reused cross-stage band (`n_band_assem <= 2`).
-                        need_csr_retry = allow_csr && nk.used_cross_stage_step &&
-                                         (nk.n_band_assem <= 2 ||
-                                          nk.rad_therm_saved != compute_scales(st_g, cfg; dt = C2 * dt).rad_therm)
-                        if !res2.converged && (need_csr_retry || line_seed !== nothing)
+                        if !res2.converged && (allow_csr || line_seed !== nothing)
                             copyto!(st, st_g)
                             _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                             res2_fb = _stage_work!(stage_log, attempt, :bdf_retry, dt, lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
@@ -416,14 +414,19 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 if lines !== nothing
                                     tot_nit = res1.niters + res2.niters
                                     if nrej_newton > 0 && err < 0.10
-                                        nk.dt_nl_cap = min(nk.dt_nl_cap, 1.02 * dt)
+                                        repeated_wall = nrej_newton >= 2 || (isfinite(nk.dt_nl_cap) && nk.nl_clean_streak <= 8)
+                                        cap_mult = repeated_wall ? 1.15 : 1.65
+                                        nk.dt_nl_cap = min(nk.dt_nl_cap, cap_mult * dt)
+                                        nk.nl_clean_streak = 0
                                     elseif nrej_newton == 0 && nrej_err == 0 && isfinite(nk.dt_nl_cap)
-                                        if tot_nit >= 16
-                                            nk.dt_nl_cap = min(nk.dt_nl_cap, 0.97 * max(dt, nk.dt_nl_cap))
-                                        elseif dt >= 0.90 * nk.dt_nl_cap
-                                            nk.dt_nl_cap *= 1.01
+                                        nk.nl_clean_streak += 1
+                                        if (nk.nl_clean_streak >= 20 && tot_nit <= 14) || nk.dt_nl_cap > 4.0 * dt
+                                            nk.dt_nl_cap = Inf
+                                            nk.nl_clean_streak = 0
+                                        elseif tot_nit >= 18
+                                            nk.dt_nl_cap = min(nk.dt_nl_cap, 0.98 * max(dt, nk.dt_nl_cap))
                                         else
-                                            nk.dt_nl_cap *= 1.012
+                                            nk.dt_nl_cap *= (tot_nit <= 10 ? 1.08 : (tot_nit <= 14 ? 1.04 : 1.015))
                                         end
                                     end
                                     nk.nl_cap_step = st.step

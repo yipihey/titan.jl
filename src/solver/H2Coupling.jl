@@ -127,6 +127,24 @@ end
 _held_gas_closed(s,L,dt,tol) =
     _held_gas_closed(s[:residual],s[:rad_therm],s[:dm],s[:cs],L,dt,tol)
 
+function _max_held_gas_ratio(rows,combined,dm,cs,L,dt)
+    peak = 0.0
+    for k in eachindex(dm)
+        energy = dm[k]*cs[k]^2
+        (isfinite(energy) && energy > 0) || return Inf
+        offset = (k-1)*L.neqn
+        gas = rows[offset+L.it]
+        if combined[k]
+            gas -= sum(rows[offset+idx_E(L,g)] for g in 1:L.ng)
+        end
+        isfinite(gas) || return Inf
+        r = abs(gas)*dt/energy
+        r > peak && (peak = r)
+    end
+    peak
+end
+_max_held_gas_ratio(s,L,dt) = _max_held_gas_ratio(s[:residual],s[:rad_therm],s[:dm],s[:cs],L,dt)
+
 include("ThermalClosure.jl")
 
 function _transfer_inputs(sink,cfg,bc)
@@ -484,13 +502,15 @@ end
     niters = ncauchy = 0
     history = _LineHistoryEntry[]
     first_refresh = nothing
+    tol_next = 0.0
+    polished_held = false
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
     for iteration in 1:cfg.solver.newton_max_iter
         coupled = _with_lines(old,field,st.nz)
-        allow_reuse = iteration == 1 ? allow_cross_stage_reuse : cfg.solver.h2_precond_reuse
+        allow_reuse = !polished_held && (iteration == 1 ? allow_cross_stage_reuse : cfg.solver.h2_precond_reuse)
         result = newton_solve!(st,coupled,nk,cfg,bc,L,dt,θ;u_grid_prescribed,
-            allow_cross_stage_reuse=allow_reuse,kwargs...)
+            allow_cross_stage_reuse=allow_reuse,tol_override=tol_next,kwargs...)
         niters += result.niters
         ncauchy += result.ncauchy
         status = (;result...,niters,ncauchy)
@@ -500,7 +520,14 @@ end
         # same field before spending another transfer or updating secants.
         required = !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
         check = nk.step_check
-        required && check === nothing && continue
+        if required && check === nothing
+            g_rat = _max_held_gas_ratio(sink,L,dt)
+            tol_next = (isfinite(g_rat) && g_rat > 0.0) ?
+                clamp(0.1 * cfg.solver.newton_tol * (cfg.solver.newton_tol / g_rat), 1.0e-11, 0.1 * cfg.solver.newton_tol) :
+                0.05 * cfg.solver.newton_tol
+            polished_held = true
+            continue
+        end
         # Even a closed gas row can hide a large individual line error.
         # Try one further reduction within the same Newton budget. Only
         # a failed mandatory correction requires another Newton solve.
@@ -514,14 +541,24 @@ end
             required = false
         end
         if required
-            # If the Newton state is already converged to machine-level step precision with
-            # consistent combined-row flags and local group correction still cannot close the
-            # held gas row, repeating the identical held-field solve cannot make progress.
-            if result.dmax <= 1.0e-3 * cfg.solver.newton_tol && check !== nothing && check.combined == sink[:rad_therm]
+            if !polished_held
+                g_rat = _max_held_gas_ratio(sink,L,dt)
+                tol_next = (isfinite(g_rat) && g_rat > 0.0) ?
+                    clamp(0.1 * cfg.solver.newton_tol * (cfg.solver.newton_tol / g_rat), 1.0e-11, 0.1 * cfg.solver.newton_tol) :
+                    0.05 * cfg.solver.newton_tol
+                polished_held = true
+                continue
+            end
+            # If a tightened fresh-band polish already converged to machine-level step precision
+            # with consistent combined-row flags and still cannot close the held gas row, abort.
+            eff_tol = tol_next > 0.0 ? tol_next : cfg.solver.newton_tol
+            if result.dmax <= 1.0e-3 * eff_tol && check !== nothing && check.combined == sink[:rad_therm]
                 return (;status..., converged = false)
             end
             continue
         end
+        tol_next = 0.0
+        polished_held = false
         # Keep every potential θ == 1 checkpoint on the canonical, reproducible LTE start
         # so predicted endpoint iterations can also close immediately when small.
         guess = cfg.solver.h2_local_start && θ == 0.5 ? field : nothing
