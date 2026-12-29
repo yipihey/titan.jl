@@ -478,7 +478,7 @@ function _finish_ir!(result,st,old,sink,L,dt,θ)
     result
 end
 
-function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=nothing,line_seed=nothing,kwargs...)
+@noinline function _solve_stage!(::Nothing,st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed=nothing,line_seed=nothing,kwargs...)
     result = newton_solve!(st,old,nk,cfg,bc,L,dt,θ;u_grid_prescribed,kwargs...)
     if result.converged && old.ir !== nothing
         sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
@@ -504,6 +504,8 @@ end
     first_refresh = nothing
     tol_next = 0.0
     polished_held = false
+    best_bal = Inf
+    max_cum_nit = max(2 * cfg.solver.newton_max_iter, cfg.solver.newton_max_iter)
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
     for iteration in 1:cfg.solver.newton_max_iter
@@ -566,7 +568,8 @@ end
         balance, defect = _line_balance(sink,lines.ws,dt,iteration;newton=niters,
             gmres=nk.gmres_total-gm_start,predictions=lines.predictions-pred_start,first_refresh)
         isnothing(first_refresh) && (first_refresh = balance)
-        small = max(balance.relative,balance.thermal) <= cfg.solver.h2_coupling_tol
+        bal = max(balance.relative,balance.thermal)
+        small = bal <= cfg.solver.h2_coupling_tol
         if small
             status = _finish_ir!(status,st,old,sink,L,dt,θ)
             status.converged || return status
@@ -584,6 +587,11 @@ end
             end
             return status
         end
+        if (cfg.solver.newton_max_iter >= 4 && niters >= max_cum_nit) ||
+           (iteration >= 5 && bal > 0.85 * best_bal)
+            return (;converged=false,niters,dmax=Inf,trueres=Inf,ncauchy)
+        end
+        best_bal = min(best_bal, bal)
         predicted = false
         if cfg.solver.h2_iteration in (:secant,:midpoint_secant)
             fresh = field

@@ -43,7 +43,7 @@ Indices are one based. u and w use a face and a speed scale. All
 other terms use a shell and an additive offset in the logarithm.
 The component is zero for scalar fields.
 """
-function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanConfig; dt::Float64 = 0.0)
+@noinline function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanConfig; dt::Float64 = 0.0)
     rtol = cfg.solver.dterr_rtol
     nz   = st_n.nz
     ng   = st_n.ngroups

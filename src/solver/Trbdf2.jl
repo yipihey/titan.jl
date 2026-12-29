@@ -8,7 +8,7 @@ splitting of `burn!` or `mix_field!`.
 """
 module Trbdf2
 
-using ..Constants: A_RAD, M_SUN, titan_pfor
+using ..Constants: A_RAD, K_BOLTZ, M_H, M_SUN, titan_pfor
 using ..Config: TitanConfig
 using ..State: SimState, target_cap, step_clock, ir_shape, check_ir_storage, check_density_storage, density_tail
 import ..TimeRays
@@ -18,7 +18,7 @@ using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 using ..TDC: TDCPar, _tdc_par, tdc_pturb
 using ..NucNet: NS as NNUC_NS
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
-using ..Residuals: fixed_radius, BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, state_lyman_cols, compute_scales
+using ..Residuals: fixed_radius, BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, eval_opacity, state_lyman_cols, compute_scales
 using ..Residuals: GasStorage
 using ..NewtonKrylov: NKWorkspace, newton_solve!
 using ..FreeEnergyEOS: EOSConvergenceError
@@ -41,7 +41,7 @@ include("ErrorControl.jl")
 
 include("H2Coupling.jl")
 include("TimestepLimits.jl")
-function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, bc::BoundarySpec, dt_s::Float64)
+@noinline function _predict_lagrangian!(st_p::SimState, st_0::SimState, cfg::TitanConfig, bc::BoundarySpec, dt_s::Float64)
     cfg.mesh.mode == :lagrangian || return nothing
     nz = st_0.nz; nb = nz + 1
     sph = is_spherical(cfg.mesh)
@@ -271,6 +271,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     if st.step == 0 || st.step != nk.nl_cap_step
         nk.dt_nl_cap = Inf
         nk.nl_clean_streak = 0
+        nk.prev_tot_nit = 0
     end
     nk.next_limiter = :backward_euler
     dt_phys0 = _lagrangian_dt_phys(st, cfg, bc)
@@ -282,6 +283,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
 
     for attempt in 1:cfg.solver.max_retries
         lines !== nothing && (lines.last_warm = nothing)
+        nk.last_init_dmax = 0.0
         # An error retry can change a proposed landing on target into
         # a step leaving less than dt_min. Recheck the shortened proposal.
         if isfinite(target)
@@ -377,26 +379,28 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 st_g_out !== nothing && copyto!(st_g_out, st_g)
                                 _commit_step!(st,dt,clock)
                                 max_st_it  = max(res1.niters, st2_it)
+                                tot_nit    = res1.niters + st2_it
                                 has_cauchy = (res1.ncauchy + st2_cauchy) > 0
                                 under_res  = (0.0 < err < 0.15)
+                                # Smooth Gustafsson–Söderlind PI work-optimal convergence controller:
+                                # replaces the discrete iteration-count staircase to eliminate 1.20x/0.79x hunting
+                                # while parking steps smoothly at the knee of `Δt / wall_time(Δt)`.
+                                n_opt   = lines === nothing ? 11.0 : 13.0
+                                nit_cur = Float64(max(tot_nit, 1))
+                                nit_eff = nk.prev_tot_nit > 0 ? (nit_cur^0.70 * Float64(nk.prev_tot_nit)^0.30) : nit_cur
+                                fac_pi  = clamp((n_opt / nit_eff)^0.65, 0.65, 1.50)
                                 fac_max = if radiation_retry
                                     1.0
                                 elseif nrej_newton > 0
-                                    0.90
+                                    min(0.90, fac_pi)
                                 elseif has_cauchy
-                                    (max_st_it <= 8 && under_res) ? 1.05 : 0.90
-                                elseif max_st_it >= 16
-                                    lo_it = lines === nothing ? 0.85 : 0.60
-                                    (nrej_newton == 0 && nrej_err == 0 && 0.0 < err < 1.0e-3) ? 1.15 : clamp(15.0 / max(max_st_it, 16), lo_it, 0.95)
-                                elseif max_st_it >= 12
-                                    under_res ? 1.05 : 1.0
-                                elseif max_st_it >= 9
-                                    under_res ? 1.20 : 1.10
-                                elseif max_st_it >= 7
-                                    under_res ? 1.35 : 1.20
+                                    (max_st_it <= 8 && under_res) ? min(1.05, fac_pi) : min(0.90, fac_pi)
+                                elseif lines === nothing && nrej_err == 0 && 0.0 < err < 1.0e-3 && max_st_it >= 16
+                                    1.15
                                 else
-                                    1.5
+                                    fac_pi
                                 end
+                                nk.prev_tot_nit = tot_nit
                                 if nrej_err > 0
                                     fac_max = min(fac_max, 1.0)
                                 elseif st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
@@ -522,7 +526,12 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
 
         copyto!(st, st_n)
         nrej_newton += 1
-        dt *= 0.5
+        # First-Newton-iterate domain-of-attraction rescaling: when the initial linear solve
+        # overshoots the local trust radius (`last_init_dmax >> 4`), scale `dt` proportionally
+        # in one shot instead of grinding through blind `0.5x` halvings.
+        f_retry = (isfinite(nk.last_init_dmax) && nk.last_init_dmax > 5.0) ?
+                  clamp(2.5 / nk.last_init_dmax, 0.125, 0.5) : 0.5
+        dt *= f_retry
         if dt < cfg.solver.dt_min
             _flush_rejects!(st, nrej_newton, nrej_err)
             return (ok = false, dt_used = dt, mode = :failed, niters = 0, err_est = Inf)

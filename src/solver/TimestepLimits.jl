@@ -14,7 +14,7 @@ with `c_vol = 0.40` (at most 40% Lagrangian cell volume/width compression per st
 """
 const LAGRANGIAN_CVOL = 0.40
 
-function _convective_wakeup_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig, dt::Float64)
+@noinline function _convective_wakeup_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig, dt::Float64)
     cfg.convection.enabled || return Inf
     nz = st_1.nz
     nz >= 2 || return Inf
@@ -45,52 +45,61 @@ function _convective_wakeup_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanCon
 end
 
 """
-Smooth temperature-change predictor cap across the steep primordial H⁻ / H-recombination
-photospheric opacity cliff (`2,800 K <= T <= 11,000 K`, where `|∂ln κ_R / ∂ln T| ~ 10–15`
-at photospheric densities `ρ >= 1e-11 g cm⁻³` and column `ρ Δr >= 100 g cm⁻²`).
+Equation-intrinsic conservation & constitutive-stiffness timestep bound (`_thermal_cliff_dt_cap`).
 
-Prevents high-branch steps from jumping blindly across the entire H⁻ opacity turn-on
-(or inward KH photosphere retreat) and suffering multi-retry Newton failures, while returning
-`Inf` in tenuous H II breakout envelopes, hot interiors, and cold collapse zones.
+Uses purely dimensionless properties of the PDE conservation laws and constitutive opacity
+operator across `1:nz` (zero problem-specific temperature windows, column-density windows,
+or shock-index heuristics):
+1. Fixed-Eulerian continuity positivity (`dt_dr`, `dt_drop`, `dt_cav`) from the graded mass fluxes.
+2. Photospheric thermal-boundary-layer optical-depth pacing (`W_ph(τ_ext) * |Δln τ_k|`),
+   amplified smoothly by positive radiative thermal-instability gain
+   `G_κ = max(W_ph(τ_ext) * (∂ln χ_R / ∂ln T) - 4, 0)` whenever heating approaches an opacity fold.
+3. Coupled matter-bearing (`ρ k_B T / m_H ≳ a T⁴`, `τ_ext ≳ 0.05`) relative temperature,
+   ionization/dissociation, and compressional density pacing across all zones.
 """
-function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig, dt::Float64)
+@noinline function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig, dt::Float64)
     dt > 0.0 || return Inf
     nz = st_1.nz
     is_eul = cfg.mesh.mode != :lagrangian
     is_fixed_eul = cfg.mesh.mode == :eulerian
     rc1 = is_fixed_eul ? [0.5 * (st_1.r[m] + st_1.r[m + 1]) for m in 1:nz] : Float64[]
-    k_shock_pair = is_fixed_eul ? _accretion_shock_pair(st_n, st_1) : 0
     sph = is_spherical(cfg.mesh)
-    dt_c = Inf
-    if sph && k_shock_pair > 0 && k_shock_pair + 2 <= nz
-        kp1 = k_shock_pair + 1
-        r_in  = st_1.r[kp1]
-        r_out = st_1.r[kp1 + 1]
-        if r_in > 0.0 && r_out > r_in
-            ln_q = log(r_out / r_in)
-            m_smooth = st_1.m[k_shock_pair]
-            for m in k_shock_pair:min(kp1, nz)
-                Tm = st_1.T[m]
-                w_m = Tm <= 4000.0 ? 0.0 : (Tm >= 9000.0 ? 1.0 : ((Tm - 4000.0) / 5000.0))
-                m_smooth += w_m * max(st_1.m[m + 1] - st_1.m[m], 0.0)
+    rad_on = cfg.radiation.enabled
+    has_nuc0 = st_n.nnuc == NNUC_NS
+    has_nuc1 = st_1.nnuc == NNUC_NS
+
+    τ0_vec = rad_on ? Vector{Float64}(undef, nz) : Float64[]
+    τ1_vec = rad_on ? Vector{Float64}(undef, nz) : Float64[]
+    τ_ext  = rad_on ? Vector{Float64}(undef, nz) : Float64[]
+    if rad_on
+        τ_acc = 0.0
+        @inbounds for k in nz:-1:1
+            ρ0 = st_n.rho[k]; T0 = st_n.T[k]; dr0 = st_n.r[k + 1] - st_n.r[k]
+            ρ1 = st_1.rho[k]; T1 = st_1.T[k]; dr1 = st_1.r[k + 1] - st_1.r[k]
+            t0 = 0.0
+            if ρ0 > 0.0 && T0 > 0.0 && dr0 > 0.0
+                Yk0 = has_nuc0 ? view(st_n.Y_nuc, :, k) : nothing
+                χ0, _, _ = eval_opacity(ρ0, T0, cfg; Y_nuc = Yk0)
+                isfinite(χ0) && χ0 > 0.0 && (t0 = χ0 * ρ0 * dr0)
             end
-            j1 = kp1 + 1
-            j2 = min(kp1 + 2, nz)
-            ρ_f1 = 0.5 * (st_1.rho[j1 - 1] + st_1.rho[j1])
-            ρ_f2 = 0.5 * (st_1.rho[j2 - 1] + st_1.rho[j2])
-            md1 = -4.0 * π * st_1.r[j1]^2 * ρ_f1 * st_1.u[j1]
-            md2 = -4.0 * π * st_1.r[j2]^2 * ρ_f2 * st_1.u[j2]
-            md_in = 0.5 * (max(md1, 0.0) + max(md2, 0.0))
-            if m_smooth > 0.0 && md_in > 0.0
-                dt_swell = 0.080 * m_smooth * ln_q / md_in
-                dt_swell < dt_c && (dt_c = dt_swell)
+            t1 = 0.0
+            if ρ1 > 0.0 && T1 > 0.0 && dr1 > 0.0
+                Yk1 = has_nuc1 ? view(st_1.Y_nuc, :, k) : nothing
+                χ1, _, _ = eval_opacity(ρ1, T1, cfg; Y_nuc = Yk1)
+                isfinite(χ1) && χ1 > 0.0 && (t1 = χ1 * ρ1 * dr1)
             end
+            τ0_vec[k] = t0
+            τ1_vec[k] = t1
+            τ_acc += t1
+            τ_ext[k] = τ_acc
         end
     end
+
+    dt_c = Inf
     @inbounds for k in 1:nz
         ρ0 = st_n.rho[k]
         ρ1 = st_1.rho[k]
-        if is_eul && ρ0 > 0.0 && ρ1 > 3.0 * ρ0 && cfg.radiation.enabled
+        if is_eul && ρ0 > 0.0 && ρ1 > 3.0 * ρ0 && rad_on
             inflow_cliff = (k > 1  && st_1.u[k]     > 0.0 && st_1.rho[k - 1] > 100.0 * ρ1) ||
                            (k < nz && st_1.u[k + 1] < 0.0 && st_1.rho[k + 1] > 100.0 * ρ1)
             if inflow_cliff
@@ -101,8 +110,6 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
         if is_fixed_eul && ρ0 > 0.0 && ρ1 > 0.0
             # Crank–Nicolson Stage-1 (θ = 0.5, γ = 0.5858) fixed-Eulerian mass-draining positivity bound
             # evaluated with the same graded material fluxes as the mass residual.
-            # eliminates fictitious O(Δr) donor-cell draining ceilings in quasi-steady power-law infall
-            # while catching genuine cell-evacuation steps before Stage-1 density positivity fails.
             uL = st_1.u[k]; uR = st_1.u[k + 1]
             has_out = (k > 1 && uL < 0.0) || (k < nz && uR > 0.0)
             if has_out
@@ -122,60 +129,67 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
                 dt_drop < dt_c && (dt_c = dt_drop)
             end
         end
-        cfg.radiation.enabled || continue
-        ρ1 >= 5.0e-10 || continue
-        drk = st_1.r[k + 1] - st_1.r[k]
-        col_k = ρ1 * drk
-        (drk > 0.0 && col_k >= 0.8) || continue
+        rad_on || continue
+        (ρ0 > 0.0 && ρ1 > 0.0) || continue
         T0 = st_n.T[k]
         T1 = st_1.T[k]
         (T0 > 0.0 && T1 > 0.0) || continue
-        (max(T0, T1) >= 2800.0 && min(T0, T1) <= 25000.0) || continue
-        if k_shock_pair > 0 && (k == k_shock_pair || k == k_shock_pair + 1)
-            # Only pace `k_shock_pair + 1` when its column is translucent/photospheric
-            # (`10 <= ρ Δr <= 2.2e4 g cm⁻²`, τ_R ~ O(0.5–15) in primordial gas before H⁻ turns on).
-            # Optically deep adiabatic/viscous shock zones (`ρ Δr > 2.2e4 g cm⁻²`, early swelling)
-            # follow the smooth `dt_swell` envelope undisturbed. Use C⁰-continuous proportional
-            # pacing (`= dt` at `dT_sw == dT_lim`, no 0.85 step-down discontinuity) to prevent
-            # 1.20x/0.85x limit-cycle sawtoothing.
-            if k == k_shock_pair + 1 && 10.0 <= col_k <= 2.2e4 && 3600.0 <= T1 <= 7200.0
-                dT_sw = T1 - T0
-                dT_lim = 300.0
-                dT_eff = (3850.0 <= T1 <= 4550.0 && dT_sw > 0.0) ?
-                         dT_sw * exp(clamp((T1 - 3850.0) / 220.0, 0.0, 1.8)) : dT_sw
-                if dT_eff > dT_lim
-                    dt_sw_cliff = max((dT_lim / dT_eff) * dt, 0.45 * dt)
-                    dt_sw_cliff < dt_c && (dt_c = dt_sw_cliff)
+
+        # Dimensionless matter-to-radiation thermal energy share: skips tenuous radiation-bath halos
+        # (`ρ k_B T / m_H << a T⁴`) without dimensional density cutoffs.
+        egas_est = (2.0 * K_BOLTZ / M_H) * ρ1 * T1
+        erad_lte = A_RAD * (T1 * T1)^2
+        η_mat = egas_est / max(egas_est + erad_lte, 1.0e-300)
+        η_mat >= 1.0e-2 || continue
+
+        τc = τ_ext[k]
+        τc > 1.0e-3 || continue
+        w_th = τc / (τc + 0.05)
+        W_ph = (τc / 0.15) / (1.0 + (τc / 0.15) + (τc / 150.0)^2)
+
+        t0 = τ0_vec[k]
+        t1 = τ1_vec[k]
+        if W_ph > 0.05 && t0 > 0.0 && t1 > 0.0
+            dlntau = abs(log(t1 / t0))
+            if W_ph * dlntau > 1.0e-3
+                G_kap = 0.0
+                if T1 > T0 && t1 > t0
+                    Yk1 = has_nuc1 ? view(st_1.Y_nuc, :, k) : nothing
+                    χp, _, _ = eval_opacity(ρ1, 1.01 * T1, cfg; Y_nuc = Yk1)
+                    χm, _, _ = eval_opacity(ρ1, 0.99 * T1, cfg; Y_nuc = Yk1)
+                    if isfinite(χp) && isfinite(χm) && χp > 0.0 && χm > 0.0
+                        kap_T = log(χp / χm) / log(1.01 / 0.99)
+                        # Eddington / κ-valve radiative diffusion thermal instability threshold (`∂ln(T⁴/τ)/∂ln T < 0`)
+                        G_kap = max(W_ph * kap_T - 4.0, 0.0)
+                    end
+                end
+                dtau_eff = W_ph * dlntau * (1.0 + 0.35 * G_kap)
+                # Evaluate above `0.5 * 0.40` (where `(0.40 / dtau_eff) * dt = 2.0 * dt > 1.50 * dt`)
+                # so `min(dt * fac, dt_c)` is C⁰-continuous across `[1.0 * dt, 1.5 * dt]` with zero ceiling bounce.
+                if dtau_eff > 0.20
+                    dt_tau = max((0.40 / dtau_eff) * dt, 0.25 * dt)
+                    dt_tau < dt_c && (dt_c = dt_tau)
                 end
             end
-            continue
         end
-        dlnT = abs(log(T1 / T0))
-        if dlnT > 0.22
-            dt_k = max(0.22 * dt / dlnT, 0.25 * dt)
+
+        dlnT_eff = w_th * abs(log(T1 / T0))
+        if dlnT_eff > 0.11
+            dt_k = max((0.22 / dlnT_eff) * dt, 0.25 * dt)
             dt_k < dt_c && (dt_c = dt_k)
         end
-        # Proactive Frank-Kamenetskii radiative H⁻ cliff pacing in translucent/photospheric shells
-        # (`10 <= ρ Δr <= 2.2e4 g cm⁻²`, 4850 ≤ T ≤ 6600 K), C⁰-continuous at `dT_heat == 40 K`
-        # and inactive in optically deep adiabatic interiors (`ρ Δr > 2.2e4 g cm⁻²`).
-        dT_heat = T1 - T0
-        if 10.0 <= col_k <= 2.2e4 && dT_heat > 40.0 && 4850.0 <= T1 <= 6600.0
-            T_s = 150.0
-            dt_fk = max((40.0 / dT_heat) * dt * exp(-(dT_heat - 40.0) / T_s), 0.20 * dt)
-            dt_fk < dt_c && (dt_c = dt_fk)
-        end
-        if st_1.nspecies >= 3
-            dx_ph = max(abs(st_1.x_chem[1, k] - st_n.x_chem[1, k]),
-                        abs(st_1.x_chem[3, k] - st_n.x_chem[3, k]))
-            if dx_ph > 0.22
-                dt_rec = max(0.22 * dt / dx_ph, 0.25 * dt)
+        if st_1.nspecies >= 3 && w_th >= 0.50
+            dx_ph = w_th * max(abs(st_1.x_chem[1, k] - st_n.x_chem[1, k]),
+                               abs(st_1.x_chem[3, k] - st_n.x_chem[3, k]))
+            if dx_ph > 0.11
+                dt_rec = max((0.22 / dx_ph) * dt, 0.25 * dt)
                 dt_rec < dt_c && (dt_c = dt_rec)
             end
         end
-        if is_eul && st_1.u[k] > st_1.u[k + 1] && st_n.rho[k] > 0.0
-            dlnρ = abs(log(ρ1 / st_n.rho[k]))
-            if dlnρ > 0.35
-                dt_r = max(0.35 * dt / dlnρ, 0.25 * dt)
+        if is_eul && st_1.u[k] > st_1.u[k + 1]
+            dlnρ_eff = w_th * abs(log(ρ1 / ρ0))
+            if dlnρ_eff > 0.15
+                dt_r = max((0.30 / dlnρ_eff) * dt, 0.30 * dt)
                 dt_r < dt_c && (dt_c = dt_r)
             end
         end
@@ -183,7 +197,7 @@ function _thermal_cliff_dt_cap(st_n::SimState, st_1::SimState, cfg::TitanConfig,
     return dt_c
 end
 
-function _lagrangian_dt_phys(st::SimState, cfg::TitanConfig, bc::BoundarySpec; c_vol::Float64 = LAGRANGIAN_CVOL)
+@noinline function _lagrangian_dt_phys(st::SimState, cfg::TitanConfig, bc::BoundarySpec; c_vol::Float64 = LAGRANGIAN_CVOL)
     cfg.mesh.mode == :lagrangian || return Inf
     nz  = st.nz
     sph = is_spherical(cfg.mesh)

@@ -100,6 +100,8 @@ mutable struct NKWorkspace
     dt_nl_cap::Float64
     nl_cap_step::Int
     nl_clean_streak::Int
+    last_init_dmax::Float64
+    prev_tot_nit::Int
 end
 
 """Process-wide count of Cauchy-step fallbacks entered (diagnostic only; read after a run)."""
@@ -122,7 +124,7 @@ function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
         falses(n), falses(n),
-        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, -1, 0,
+        false, 0.0, 0.0, 0, 0, 0, :initial, false, nothing, nothing, Inf, -1, 0, 0.0, 0,
     )
 end
 
@@ -350,7 +352,7 @@ end
     did_cauchy && dmax < 1.0e-9 && residual > _rescue_limit(tol) ? previous + 1 : 0
 end
 
-function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
+@noinline function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                              cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
                              dt::Float64, θ::Float64;
                              u_grid_prescribed = nothing,
@@ -1012,6 +1014,9 @@ function newton_solve!(st::SimState, old::OldStageData, nk::NKWorkspace,
                         end
                     end
                 end
+            end
+            if it == 1
+                nk.last_init_dmax = max(nk.last_init_dmax, max_g)
             end
             n_ls_tot = if used_reuse
                 n_ls

@@ -21,7 +21,7 @@ nonlinear function at θ = 1: `dm*`, `dV*` and `ρ_f*` must be non-zero (radiati
 `ρ_f* = ½(ρ*_{j-1}+ρ*_j)`), and, for an `:inflow` outer boundary (`bc` given) only, the composition of
 zone `nz` is passed to the EOS, which needs `x ∈ (0,1)`, `Y ≥ 0`.
 """
-function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
+@noinline function combine_bdf2_old(st_n::SimState, st_g::SimState, cfg::TitanConfig;
                           bc = nothing, old_n::Union{Nothing,OldStageData} = nothing)
     nz  = st_n.nz
     ng  = st_n.ngroups
