@@ -1,6 +1,7 @@
 """Run from the analysis repository with PYTHONPATH=scripts."""
 import math
 from csv import DictReader
+from itertools import combinations
 from pathlib import Path
 import sys
 
@@ -18,8 +19,8 @@ TARGET = (136594603667000.,0.)
 FIELDS = ("Tc","M_surface","M_enclosed_shock","T125","H2_125","Hp_125","T126","H2_126","L125","L126","L170")
 
 
-def trajectory(root, label, last):
-    _, start, state = read(ck(root,FIRST),precise=True)
+def trajectory(root, label, last, first=FIRST, target=TARGET):
+    _, start, state = read(ck(root,first),precise=True)
     costs, curve = [], []
     def add(step,clock,data,diag):
         assert state["r"]==data["r"]
@@ -33,20 +34,20 @@ def trajectory(root, label, last):
                    L125=luminosity(125),L126=luminosity(126),L170=luminosity(170),sha256=file_digest(ck(root,step)))
         assert all(math.isfinite(row[k]) for k in FIELDS)
         curve.append(row)
-    add(FIRST,start,state,window(root/"diagnostics.csv",FIRST,FIRST)[FIRST])
+    add(first,start,state,window(root/"diagnostics.csv",first,first)[first])
     previous=start
-    for step,clock,data,diag,s in check(root,FIRST+1,last):
+    for step,clock,data,diag,s in check(root,first+1,last):
         dt = remaining(previous,clock)
         assert dt>0 and math.isclose(dt,float(s["dt_s"]),rel_tol=1e-14)
         add(step,clock,data,diag)
         costs.append(dict(label=label,**s))
         previous=clock
-    if previous!=TARGET:
+    if previous!=target:
         raise ValueError(f"{label} has not landed on the requested clock")
-    energy=list(window(root/"conservation.csv",FIRST+1,last).values())
+    energy=list(window(root/"conservation.csv",first+1,last).values())
     def total(field):
         return sum(int(s[field]) for s in costs)
-    elapsed = remaining(start,TARGET)
+    elapsed = remaining(start,target)
     wall=math.fsum(float(s["wall_s"]) for s in costs)
     escaped=math.fsum(float(s["h2_escaped_erg"]) for s in energy)
     held=math.fsum(float(s["h2_held_erg"]) for s in energy)
@@ -57,21 +58,28 @@ def trajectory(root, label, last):
     return curve,costs,work
 
 
-def end(root):
+def end(root,target):
     with (root/"solver.csv").open() as f:
         for row in DictReader(f):
-            if (float(row["time_s"]),float(row["time_lo_s"]))==TARGET:
+            if (float(row["time_s"]),float(row["time_lo_s"]))==target:
                 return int(row["step"])
     raise ValueError("Missing target")
 
 
 def audit(ref,only,hold,out):
+    first,target = (FIRST,TARGET) if hold else (6118,(136594623667000.,0.))
+    runs = {"reference":ref, "screen":only}
+    if hold:
+        runs["hold"]=hold
     assert file_digest(ck(ref,FIRST))=="c0832f7fcf55b3fe5d49d483751dfeeb718e06f96f95638f275f12f9dd221286"
     paths, costs, work, errors, endpoint, crossings = {}, [], [], [], [], []
-    for label,root in (("reference",ref),("screen",only),("hold",hold)):
+    if not hold:
+        assert file_digest(ck(ref,first))=="e4148a9db8d095096af12cc4aed62e1ba40cb3d9c578564f754f702f3ab328ba"
+        assert file_digest(ck(only,first))=="76925ed5e191eda07ae4eb17298fd559b22d512deea118a6fd5008b23ee9dd3c"
+    for label,root in runs.items():
         if root!=ref:
             identical(ck(ref,FIRST),ck(root,FIRST))
-        curve,steps,stats = trajectory(root,label,end(root))
+        curve,steps,stats = trajectory(root,label,end(root,target),first,target)
         paths[label]=curve
         costs.extend(steps)
         work.append(stats)
@@ -79,14 +87,13 @@ def audit(ref,only,hold,out):
             if a["R_shock"]!=b["R_shock"]:
                 crossings.append(dict(label=label,step=b["step"],start_s=a["seconds"],end_s=b["seconds"],
                                       from_Rsun=a["R_shock"],to_Rsun=b["R_shock"]))
-    for left,right,i,j in (("reference","screen",ref,only),("reference","hold",ref,hold),
-                           ("screen","hold",only,hold)):
+    for (left,i),(right,j) in combinations(runs.items(),2):
         x,y=paths[left],paths[right]
         for r in summarize(x,y,FIELDS):
             key=r["field"]
             rel=(y[-1][key]-x[-1][key])/x[-1][key] if x[-1][key] else ""
             errors.append(dict(base=left,trial=right,**r,end_relative=rel))
-        for r in compare(ck(i,end(i)),ck(j,end(j)),h2_opaque_core=i==ref):
+        for r in compare(ck(i,end(i,target)),ck(j,end(j,target)),h2_opaque_core=i==ref):
             endpoint.append(dict(base=left,trial=right,**r))
     write(out/"curves.csv",[r for curve in paths.values() for r in curve])
     for name,data in (("solver",costs),("work",work),("errors",errors),
@@ -95,4 +102,10 @@ def audit(ref,only,hold,out):
 
 
 if __name__=="__main__":
-    audit(*map(Path,sys.argv[1:]))
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("ref",type=Path)
+    parser.add_argument("only",type=Path)
+    parser.add_argument("hold",type=Path,nargs="?",help="Include hold for the first interval. Omit for the second.")
+    parser.add_argument("out",type=Path)
+    audit(**vars(parser.parse_args()))
