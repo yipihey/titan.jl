@@ -411,8 +411,17 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 # Smooth Gustafsson–Söderlind PI work-optimal convergence controller:
                                 # replaces the discrete iteration-count staircase to eliminate 1.20x/0.79x hunting
                                 # while parking steps smoothly at the knee of `Δt / wall_time(Δt)`.
-                                n_opt   = lines === nothing ? 11.0 : 13.0
-                                nit_cur = Float64(max(tot_nit, 1))
+                                # Subtract the irreducible ~3-iter baseline of extra outer H₂ fixed-point refreshes
+                                # (`n_outer > 2`) so multi-refresh line-cooling stages measure inner PDE stiffness.
+                                n_outer = if lines === nothing
+                                    2
+                                else
+                                    s_mid = lines.midpoint === nothing ? 1 : lines.midpoint.solves
+                                    s_end = lines.endpoint === nothing ? 1 : lines.endpoint.solves
+                                    max(s_mid + s_end, 2)
+                                end
+                                n_opt   = lines === nothing ? 11.0 : 12.0
+                                nit_cur = max(Float64(tot_nit) - 3.0 * Float64(max(n_outer - 2, 0)), 2.0)
                                 nit_eff = nk.prev_tot_nit > 0 ? (nit_cur^0.70 * Float64(nk.prev_tot_nit)^0.30) : nit_cur
                                 fac_pi  = clamp((n_opt / nit_eff)^0.65, 0.65, 1.50)
                                 fac_max = if radiation_retry
@@ -426,7 +435,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 else
                                     fac_pi
                                 end
-                                nk.prev_tot_nit = tot_nit
+                                nk.prev_tot_nit = round(Int, nit_cur)
                                 if nrej_err > 0
                                     fac_max = min(fac_max, 1.0)
                                 elseif st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
@@ -442,7 +451,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                     fac_max
                                 end
                                 if lines !== nothing
-                                    tot_nit = res1.niters + res2.niters
+                                    nit_nl = max((res1.niters + res2.niters) - 3 * max(n_outer - 2, 0), 2)
                                     if nrej_newton > 0 && err < 0.10
                                         repeated_wall = nrej_newton >= 2 || (isfinite(nk.dt_nl_cap) && nk.nl_clean_streak <= 8)
                                         cap_mult = repeated_wall ? 1.15 : 1.65
@@ -450,13 +459,13 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                         nk.nl_clean_streak = 0
                                     elseif nrej_newton == 0 && nrej_err == 0 && isfinite(nk.dt_nl_cap)
                                         nk.nl_clean_streak += 1
-                                        if (nk.nl_clean_streak >= 20 && tot_nit <= 14) || nk.dt_nl_cap > 4.0 * dt
+                                        if (nk.nl_clean_streak >= 20 && nit_nl <= 14) || nk.dt_nl_cap > 4.0 * dt
                                             nk.dt_nl_cap = Inf
                                             nk.nl_clean_streak = 0
-                                        elseif tot_nit >= 18
+                                        elseif nit_nl >= 18
                                             nk.dt_nl_cap = min(nk.dt_nl_cap, 0.98 * max(dt, nk.dt_nl_cap))
                                         else
-                                            nk.dt_nl_cap *= (tot_nit <= 10 ? 1.08 : (tot_nit <= 14 ? 1.04 : 1.015))
+                                            nk.dt_nl_cap *= (nit_nl <= 10 ? 1.08 : (nit_nl <= 14 ? 1.04 : 1.015))
                                         end
                                     end
                                     nk.nl_cap_step = st.step
