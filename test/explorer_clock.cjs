@@ -97,9 +97,18 @@ async function verify(browser,touch) {
   assert.equal(+range.gmres,total(6));
   assert.equal(+range.rejected_newton,total(8));
   assert.equal(+range.rejected_error,total(9));
-  const wall = fs.readFileSync(path.join(root,"export/perf.csv"),"utf8").trim().split("\n")
-    .slice(-27).reduce((a,line)=>a+Number(line.split(",")[3]),0);
+  const timings=fs.readFileSync(path.join(root,"export/perf.csv"),"utf8").trim().split("\n").slice(-27);
+  const wall=timings.reduce((a,line)=>a+Number(line.split(",")[3]),0);
   assert.equal(+range.wall_s,wall);
+  const retryIndices=data.slice(-27).flatMap((line,i)=>{
+    const values=line.split(",");
+    return +values[8]+(+values[9])>0 ? [i] : [];
+  });
+  const retryWall=retryIndices.reduce((sum,i)=>sum+Number(timings[i].split(",")[3]),0);
+  assert.equal(+range.retried_steps,retryIndices.length);
+  assert.equal(+range.wall_s_on_retried_steps,retryWall);
+  assert.equal(+range.retried_wall_fraction,retryWall/wall);
+  assert.match(await page.innerText("#intervalChips"),/wall time on those steps/i);
   assert.equal(+range.simulated_s_per_wall_s,+range.duration_s/wall);
   assert.equal((await read()).overflow,false);
   await page.click("#pin");

@@ -561,7 +561,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <div class="sechead"><h3 id="intervalTitle"></h3><button id="intervalCSV" disabled>Interval CSV</button></div>
       <div class="chips" id="intervalChips"></div>
       <p class="note">Compare the signed energy imbalance with the sum of its absolute values to see cancellation. The H₂ ratio divides that absolute sum by the sum of absolute escaping H₂ energies. Each energy total requires matching saved records for every step. The peak step has the largest absolute imbalance, shown with its sign.</p>
-      <p class="note">The interval begins after the earlier profile and includes the later step. Central extrema use all accepted steps in that interval. Ties use the first step. A missing measurement leaves that quantity blank. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation and retries.</p>
+      <p class="note">The interval begins after the earlier profile and includes the later step. Central extrema use all accepted steps in that interval. Ties use the first step. A missing measurement leaves that quantity blank. Physical time sums accepted Δt. Wall time sums rounded step timings and can include compilation. Retried steps include their successful attempt. Their percentage is the share of interval wall time.</p>
       <p class="note" id="outsideNote" hidden>GMRES outside accepted H₂ stages includes rejected steps and repeated stage attempts. The percentage divides their iteration count by all GMRES iterations in this interval. The peak identifies the first step with the largest extra count. Both require complete stage records.</p>
       <p class="note">Δt changes include the earlier profile’s positive timestep when available. A reversal switches between growth and shrinkage, ignoring equal steps. The largest drop is relative to the preceding accepted Δt. Output limits can also shorten a step. Newton and H₂ gas solve totals cover accepted attempts. GMRES includes retries.</p>
     </div>
@@ -588,7 +588,7 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
     </div>
     <p class="note" id="attemptNote" hidden>On the Δt plot, <span style="color:var(--c5)">diamonds</span> mark the first rejected proposal. The line shows the accepted duration. Select a step to see how many retries came from time curvature and how many came from the radiation midpoint test. This breakdown requires a saved profile and a complete sequence of midpoint checks with no stage failures.</p>
     <p class="note" id="memoryNote" hidden>Allocations count bytes requested during the solver step, including retries. Garbage collection time is included in wall time. Peak resident memory is the process high-water mark since launch and can reset on restart. MB and GB use decimal units. Missing measurements leave gaps.</p>
-    <p class="note" id="retryNote">Stage failures count timestep retries triggered by Newton, the equation of state, or other stage checks such as H₂ convergence and infrared positivity. The counter alone cannot identify which check failed. Accuracy retries include the time error estimate and the radiation midpoint test.</p>
+    <p class="note" id="retryNote">Wall time on steps with retries includes the successful attempt. Each step counts once, even after multiple failures. The percentage is its share of total wall time. Stage failures count timestep retries triggered by Newton, the equation of state, or other stage checks such as H₂ convergence and infrared positivity. The counter alone cannot identify which check failed. Accuracy retries include the time error estimate and the radiation midpoint test.</p>
     <p class="note" id="curvatureNote" hidden>The curvature panel identifies the field with the largest accepted estimate. Curvature CSV includes earlier rejected estimates for the same saved steps. Shells and faces count from one, including the inner face. For velocities u and w, scale is a speed in cm/s. Other fields use a log offset. The three samples are the start, TR stage and proposed endpoint. The starting shock is the candidate shock at the outer edge of the indicated shell before the step. Shell offset 0 is immediately inside it and +1 is immediately outside it. Offsets require a unique match to a stored radius and consecutive frames on the same recorded grid. Face variables have no shell offset.</p>
     <p class="note" id="solveNote" hidden>TR and end show accepted stages. Backward Euler has only an endpoint. A failed energy check can repeat a gas solve with the H₂ field held fixed. The lower bound adds guaranteed initial field requests to gas solves and subtracts all transfers and cache hits. A predicted endpoint can skip its initial request. Discarded attempts can lower the bound to zero. Both iteration averages use accepted stages only. “Other” includes extra work such as an endpoint retry. GMRES outside accepted stages also includes rejected attempts. Missing counts leave gaps.</p>
     <p class="note">Pin a profile and select another to measure the interval between them. Each point is an accepted step from perf.csv. Hover or tap to inspect it. Clicking selects the nearest saved profile. For densely sampled plots, enter a step number to inspect it exactly. A failed TR-BDF2 solve followed by backward Euler at the same duration adds no extra retry. Newton iterations cover the accepted attempt only. GMRES counts linear iterations including retries, available only for matching saved steps and times with solver records. Missing counts are blank in the CSV. The wall readout includes simulated seconds per wall second (Δt / wall time). For managed runs the timer covers the step including retries and any compilation, excluding output. The dotted line marks unity when in range. Log plots omit zero, which remains available in the readout and CSV.</p>
@@ -3101,7 +3101,7 @@ async function loadRun(e, retry=true) {
     for (const [key,value] of [["step_imbalance_per_h2","imbalance"],
                                ["radiation_gross_per_h2","radiation_absolute_erg"]]) {
       if (meta.scalars.includes(key) || ![value,"h2_escaped_erg"].every(k=>meta.scalars.includes(k))) continue;
-      for (const {s} of frames) s[key] = energyRatio(s[value],Math.abs(s.h2_escaped_erg));
+      for (const {s} of frames) s[key] = finiteRatio(s[value],Math.abs(s.h2_escaped_erg));
       if (frames.some(({s})=>finite(s[key]))) derived.push(key);
     }
     const first = frames[0].s;
@@ -4414,7 +4414,7 @@ function centralExtrema(rows, start, n, key) {
   }
   return {min:low[key],max:high[key],minStep:low.step,maxStep:high.step};
 }
-function energyRatio(value,scale) {
+function finiteRatio(value,scale) {
   const ratio=value/scale;
   return finite(value) && finite(scale) && scale>0 && finite(ratio) ? ratio : NaN;
 }
@@ -4431,7 +4431,7 @@ function addLineEnergy(keys,frames,derived) {
   };
   derive("h2_refresh_erg",["h2_escaped_erg","h2_held_erg"],s=>s.h2_escaped_erg-s.h2_held_erg);
   derive("after_h2_per_work",["imbalance","h2_refresh_erg","flux_work"],
-         s=>energyRatio(s.imbalance-s.h2_refresh_erg,Math.abs(s.flux_work)));
+         s=>finiteRatio(s.imbalance-s.h2_refresh_erg,Math.abs(s.flux_work)));
 }
 // Sum directly over the selected steps. Subtracting large rounded
 // cumulative totals can erase a small or sign-changing interval.
@@ -4456,8 +4456,32 @@ function intervalEnergy(rows,start,n) {
       if (Math.abs(rows[i].imbalance)>Math.abs(peak.imbalance)) peak=rows[i];
   }
   return {imbalance_erg:imbalance,abs_imbalance_erg:absolute,abs_h2_escaped_erg:escaped,
-    abs_imbalance_per_h2:energyRatio(absolute,escaped),
+    abs_imbalance_per_h2:finiteRatio(absolute,escaped),
     peak_imbalance_erg:peak?.imbalance ?? NaN,peak_imbalance_step:peak?.step ?? NaN};
+}
+// A timer covers the entire accepted step, including any failed attempts.
+function retryCost(rows, start=0, n=rows.length-start) {
+  let steps=0, retried=0, total=0;
+  for (let i=start; i<start+n; i++) {
+    const {wall_s,rej_newton,rej_err}=rows[i];
+    const seconds=finite(wall_s) && wall_s>0 ? wall_s : NaN;
+    total+=seconds;
+    if (!Number.isSafeInteger(rej_newton) || rej_newton<0 ||
+        !Number.isSafeInteger(rej_err) || rej_err<0) {
+      steps=retried=NaN;
+    } else if (rej_newton || rej_err) {
+      steps++;
+      retried+=seconds;
+    }
+  }
+  return {wall_s:total, retried_steps:steps, wall_s_on_retried_steps:retried,
+          retried_wall_fraction:finiteRatio(retried,total)};
+}
+function retryChips(cost, n) {
+  const pct=cost.retried_wall_fraction;
+  return [["steps with retries",finite(cost.retried_steps) ? cost.retried_steps+" · "+fmt(100*cost.retried_steps/n)+"%" : "–"],
+    ["wall time on those steps",finite(cost.wall_s_on_retried_steps) ?
+      fmt(cost.wall_s_on_retried_steps)+" s"+(finite(pct) ? " · "+fmt(100*pct)+"%" : "") : "–"]];
 }
 // Include unsampled steps between two saved profiles. A missing count
 // invalidates that total alone. A gap in the time history invalidates the span.
@@ -4468,7 +4492,7 @@ function intervalCost(rows, a, b) {
   if (start+n > rows.length || !finite(a.time_s)) return null;
   const count = x => Number.isSafeInteger(x) && x >= 0 ? x : NaN;
   const elapsed = elapsedTime();
-  let time = a, wall = 0, gmres = 0, newton = 0, error = 0;
+  let time = a, gmres = 0, newton = 0, error = 0;
   let recorded = 0, outside = 0, peakOutside = 0, peakOutsideStep = NaN;
   let solves = 0, iterations = 0, comparisons = 0, reversals = 0, direction = 0;
   // Frame zero stores a proposal, before any accepted duration.
@@ -4478,7 +4502,6 @@ function intervalCost(rows, a, b) {
     if (o.step !== a.step+1+i || !validAdvance(time,o,o.dt_s)) return null;
     elapsed.add(o.dt_s);
     time = o;
-    wall += o.wall_s > 0 && finite(o.wall_s) ? o.wall_s : NaN;
     gmres += count(o.gmres);
     recorded += count(o.gmres_h2);
     const extra = count(o.gmres_outside_h2);
@@ -4502,9 +4525,10 @@ function intervalCost(rows, a, b) {
   }
   if (!sameClock(time,b) || (finite(b.dt_s) && rows[start+n-1].dt_s !== b.dt_s)) return null;
   const t = centralExtrema(rows,start,n,"T_c"), d = centralExtrema(rows,start,n,"rho_c");
+  const cost = retryCost(rows,start,n);
   const complete = Number.isSafeInteger(gmres) && recorded + outside === gmres;
   return {from_step:a.step, to_step:b.step, accepted:n, duration_s:elapsed.seconds,
-    clock_increment_s:clockDifference(b,a), wall_s:wall, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,wall),
+    clock_increment_s:clockDifference(b,a), ...cost, simulated_s_per_wall_s:positiveRatio(elapsed.seconds,cost.wall_s),
     gmres, rejected_newton:newton, rejected_error:error,
     gmres_h2:complete ? recorded : NaN, gmres_outside_h2:complete ? outside : NaN,
     gmres_outside_h2_fraction:complete && gmres>0 ? outside/gmres : NaN,
@@ -4537,7 +4561,7 @@ function drawInterval(R) {
     ["central T range (K)",fmt(span.range_T_c_K)],
     ["central ρ min (g cm⁻³)",at(span.min_rho_c_g_cm3,span.min_rho_c_step)],
     ["central ρ max (g cm⁻³)",at(span.max_rho_c_g_cm3,span.max_rho_c_step)],
-    ["physical time (s)",fmt(span.duration_s)],["wall time (s)",fmt(span.wall_s)],
+    ["physical time (s)",fmt(span.duration_s)],["wall time (s)",fmt(span.wall_s)],...retryChips(span,span.accepted),
     ["simulated s / wall s",fmt(span.simulated_s_per_wall_s)],["GMRES iterations",integer(span.gmres)],
     ...(finite(span.gmres_h2) ? [["GMRES in accepted H₂ stages",integer(span.gmres_h2)],
       ["GMRES outside accepted H₂ stages",integer(span.gmres_outside_h2) +
@@ -4624,10 +4648,10 @@ function drawPerf() {
   $("costStep").min = P[0].step;
   $("costStep").max = P.at(-1).step;
   const xs = P.map(o => o.step), xl = P.length > 1 ? [xs[0], xs.at(-1)] : [xs[0] - 1, xs[0] + 1];
-  const wall = P.map(o => o.wall_s).filter(x => x > 0), tot = wall.reduce((a, b) => a + b, 0), nrej = P.filter(o => o.rej_newton + o.rej_err > 0).length;
+  const wall = P.map(o => o.wall_s).filter(x => finite(x) && x > 0), cost = retryCost(P);
   const modes = [...new Set(P.map(o => o.mode))], mcol = Object.fromEntries(modes.map((m, i) => [m, tok(MODECOL[i % MODECOL.length])]));
-  $("perfchips").innerHTML = costChips([["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", (tot / 3600).toFixed(1) + " h"], ["median s/step", fmt(median(wall))],
-    ["last 100 steps median", fmt(median(P.slice(-100).map(o => o.wall_s).filter(x => x > 0))) + " s"], ["steps with rejections", nrej + " (" + (100 * nrej / P.length).toFixed(1) + " %)"],
+  $("perfchips").innerHTML = costChips([["steps", P.length + " (" + P[0].step + "–" + P[P.length - 1].step + ")"], ["wall total", finite(cost.wall_s) ? (cost.wall_s / 3600).toFixed(1) + " h" : "–"], ["median s/step", fmt(median(wall))],
+    ["last 100 steps median", fmt(median(P.slice(-100).map(o => o.wall_s).filter(x => x > 0))) + " s"], ...retryChips(cost,P.length),
     ["mean Newton iterations on acceptance", fmt(P.reduce((a, o) => a + o.newton_iters, 0) / P.length)]]);
   $("perfkey").innerHTML = modes.map(m => `<span><i class="sw" style="background:${mcol[m]}"></i>${esc(m)}</span>`).join("");
   const panel = (cv, vid, ys, log, o) => {
