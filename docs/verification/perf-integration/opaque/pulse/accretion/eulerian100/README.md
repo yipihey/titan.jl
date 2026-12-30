@@ -901,3 +901,58 @@ also checks this ratio and its mechanical-drain link in Run 110. The
 largest relative discrepancy against the six step 7114 samples was
 0.0038% or less. The 233-zone pilot temporarily yielded its core during
 step 3 for browser testing. Exclude that startup step from timings.
+
+### Timing of the mechanical loss
+
+    PYTHONPATH=scripts python3 -B "$D/drain_crossings.py" "$RUN110" 681 7150 > drain_crossings.csv
+
+Scan the archived Float32 fields and reconstruct face speeds recursively
+from zero central speed and the stored shell means. Check ratios within
+0.1% of unity and apparent changes of side with the checkpoint data.
+This screening margin exceeds the observed display error in the step
+7114 comparison. It is not a bound on every frame. For each reported
+crossing confirm both endpoints with the higher precision mechanical
+reconstruction, retaining the archived Mach number for compression.
+
+The [two crossings](drain_crossings.csv) fall between steps 3328 and
+3329 at shell 145 and between 4863 and 4864 at shell 144. The right
+endpoints have surface masses of 0.08109 and 0.19829 solar masses.
+The temperatures are still 1987 and 1832 K. No return crossing was
+detected through step 7150. Times are seconds from the start of the
+cloud, with dt giving the full width of the bracket. This ratio flags
+the mechanical terms only. The balance can change well before the
+gas becomes cold.
+
+### Extending the fine grid outwards
+
+    PYTHONPATH=scripts python3 -B "$D/outward.py" "$ARCHIVE" 6047 7000 7114 7274 > outward.csv
+
+Use only6046 and the same two frozen density projections as above.
+Keep every face through parent face 145 (196 solar radii). Each added
+block replaces one coarse shell with four fine shells, adding three
+zones. For B blocks, the corresponding z19 options on 4f5d6d60 are
+nz = 209 + 3B, refine_log = (35 + B, 4), grade_log = 4B. To isolate the
+effect of grading also evaluate grade_log = 0 at the same resolution.
+Grading spans 8B new shells over exactly 5B old coarse widths. The
+outer grid beyond this span is unchanged. No checkpoint was restarted
+on a different grid.
+
+[Spatial comparisons](outward.csv) use the physical interval of native
+shells 138–163, extended far enough to cover even the longest ramp and
+its exterior stencils. Normalize by the same inward mass flux at the
+outer edge. This differs from the shorter interval in frozen_ramp.csv.
+At step 7274, for the infall projection, the magnitude of the combined
+gravity correction, kinetic and viscous powers per incoming gram is
+
+| Zones | Sharp (erg/g) | Graded (erg/g) | Graded reduction vs native |
+|---|---:|---:|---:|
+| 209 | 8.973e11 | — | — |
+| 212 | 7.212e11 | 5.521e11 | 38.5% |
+| 215 | 5.635e11 | 3.730e11 | 58.4% |
+| 218 | 4.473e11 | 2.789e11 | 68.9% |
+
+The peak fractional deficit is slightly higher for 218 than 215
+(5.47% versus 5.38%) even as the summed loss falls. A decision based
+only on the largest fractional error would miss this. These comparisons
+preserve the gravity and energy operators. They cannot establish a
+converged thermal history or the runtime of a coupled calculation.

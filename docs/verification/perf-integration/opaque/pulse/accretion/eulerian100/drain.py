@@ -12,7 +12,11 @@ from profiles import checkpoint
 def sample(root, step):
     _, data = checkpoint(root, step, 209, ("m","r","u","rho","T"))
     frame = next(saved_frames(root,step,step))[2]
-    for j in range(141,147):
+    yield from evaluate(data,frame,step)
+
+
+def evaluate(data, frame, step, zones=range(141,147)):
+    for j in zones:
         g,k,v,div,_ = terms(data[:4],j)
         mean = (data[2][j]+data[2][j+1])/2
         mach = frame["cv_mach"][j]

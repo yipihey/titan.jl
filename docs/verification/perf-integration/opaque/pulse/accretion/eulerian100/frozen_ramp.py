@@ -13,13 +13,15 @@ from profiles import checkpoint
 def project(data, target, model):
     """Preserve mass at common faces. Interpolate log inward speed in log r."""
     m, r, u, rho = data
-    if len(r) != len(target) or any(a >= b for a,b in zip(target,target[1:])):
+    if not target or target[0]!=r[0] or target[-1]!=r[-1] or any(a >= b for a,b in zip(target,target[1:])):
         raise ValueError("bad target mesh")
-    mass, speed, density = m.copy(), u.copy(), rho.copy()
+    mass, speed, density = [0.]*len(target), [0.]*len(target), [0.]*(len(target)-1)
     for i, x in enumerate(target):
-        if x == r[i]:
+        j = bisect_left(r,x)
+        if x == r[j]:
+            mass[i],speed[i] = m[j],u[j]
             continue
-        j = bisect_left(r, x)-1
+        j -= 1
         if not 1 < j < len(rho)-1 or max(u[j:j+2]) >= 0:
             raise ValueError("requires interior inward flow")
         if model == "infall":
@@ -35,7 +37,10 @@ def project(data, target, model):
         fraction = t if a == 0 else math.expm1(a*t)/math.expm1(a)
         mass[i] = m[j]+fraction*(m[j+1]-m[j])
     for j,(l,h) in enumerate(zip(target,target[1:])):
-        if (l,h) != (r[j],r[j+1]):
+        i = bisect_left(r,l)
+        if (l,h) == (r[i],r[i+1]):
+            density[j] = rho[i]
+        else:
             density[j] = (mass[j+1]-mass[j])/(4*math.pi/3*(h**3-l**3))
             if density[j] <= 0:
                 raise ValueError("nonpositive projected density")
@@ -60,10 +65,10 @@ def work(data, lo, hi):
     return [incoming,peak,gravity,kinetic,visc,gravity+kinetic+visc]
 
 
-def ramp(r, n):
-    """ABN02 grade_log for four-way refinement, transition at face 145."""
+def ramp(r, n, transition=144):
+    """ABN02 grade_log for four-way refinement, default transition at face 145."""
     target = r.copy()
-    left = 144-n
+    left = transition-n
     span = math.log(r[left+2*n]/r[left])
     for q in range(1,2*n):
         fraction = (q+3*q*q/(4*n))/(5*n)
