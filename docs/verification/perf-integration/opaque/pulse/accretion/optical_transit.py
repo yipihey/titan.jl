@@ -96,7 +96,7 @@ def energy(control,trial):
                    unsigned_fraction=area(samples,"a","b")/amount)
 
 
-def run(parent,mode):
+def trajectories(parent):
     ck = parent/"ck/ck_000005200.h5"
     _,_,s = read(ck,precise=True,include_h2=False)
     curves = ledger(Path(__file__).with_name("curves.csv"))
@@ -107,10 +107,17 @@ def run(parent,mode):
         rows = [{k:float(r[k]) for k in ("step","seconds","L125","L162","L166","L169")} for r in path]
         if any(r["step"]!=5200+i for i,r in enumerate(rows)):
             raise ValueError("missing steps")
+        if label=="opaque":
+            control = rows
+        if rows[0]["seconds"]!=0 or rows[-1]["seconds"]!=control[-1]["seconds"]:
+            raise ValueError("clock mismatch")
+        yield label,s,rows,control
+
+
+def run(parent,mode):
+    for label,s,rows,control in trajectories(parent):
         if mode=="energy":
-            if label=="opaque":
-                control = rows
-            else:
+            if label!="opaque":
                 for record in energy(control,rows):
                     yield dict(label=label,**record)
             continue

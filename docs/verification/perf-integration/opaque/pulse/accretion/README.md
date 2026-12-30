@@ -365,3 +365,26 @@ seconds and luminosities are solar.
     python3 -B "$v/optical_transit.py" "$B" energy > "$v/optical_energy.csv"
     python3 -B -m unittest discover -s "$v" -p 'test_*.py'
     python3 -B -m unittest discover -s "$p" -p 'test_*.py'
+
+### Translation without repeated shell averaging
+
+[The source-free check](retarded_check.csv) applies the
+[conservative radial history calculation](../../../../graded-transfer/options/cloud209/branch/front/streaming/pulse/README.md#conservative-radial-transport-with-recorded-sources)
+to each measured L162 input. Start with the same seven shell energies
+at step 5200. For every complete interval after one light crossing,
+compare the exit energy divided by duration with an independent integral
+of that input shifted by 242899.49 s. Maximum discrepancies are below
+8e-11 solar luminosities on all three histories. Peak retained records
+are 53, 25 and 5. Step and cumulative signed balances are normalized
+by initial energy, with the step column reporting maximum magnitude.
+
+Replacing each exact input by the control's interpolated inlet at the
+same retarded times isolates differences already present at shell 162,
+including sampling. Maximum differences of interval means are 2.89
+solar luminosities at 0.00125 and 14.62 at 0.02. Signed and unsigned
+fractions divide the sum of signed or absolute exit energy differences
+by translated control energy on those intervals. The first usable
+interval depends on each trajectory's clock. These are checks of a
+vacuum benchmark, not predictions of the coupled outer luminosity.
+
+    PYTHONPATH=scripts:"$p" python3 -B "$v/retarded_check.py" "$B" > "$v/retarded_check.csv"

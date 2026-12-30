@@ -479,3 +479,46 @@ PYTHONPATH=scripts python3 -B "$d/exchange.py" "$B" "$OUT/reference" \
 [Optical flux transition sensitivity](tie/README.md) tests how the choice of closure affects both peaks and local gas evolution.
 
 [Later dissociation and optical pulse](late/README.md) separates chemistry, advection and radiation limits in Run 110.
+
+## Conservative radial transport with recorded sources
+
+[The offline calculation](retarded.py) tests the outward radial limit
+on a stationary grid. A photon retains the coordinate y = t − r/c.
+For a shell with light-time boundaries a and b, stored energy at time t
+comes from y in [t−b,t−a]. The energy crossing b during [u,t] comes
+from y in [u−b,t−b] emitted at or inside b. Both integrals are computed
+directly. No transmitted power is inferred by subtracting storage.
+Records expire once even the last light from the inlet has passed the
+outer face. Storage scales with shell count times the number of accepted
+steps within one transit. Very short steps can make that count large.
+
+Initial energy is taken from each saved shell and spread uniformly in
+radial length, as for constant outward power. Boundary power and net
+shell powers are linear in time between recorded endpoints. Within a
+shell use constant net input per unit volume. At each emitting radius
+integrate over the emission times that reach the required y interval.
+The time integral is piecewise quadratic in radius. Splitting at clipping
+points leaves polynomials of degree at most four including the spherical
+volume factor, integrated exactly in real arithmetic by three-point
+Gauss quadrature. No angular or gas evolution is solved here.
+
+[Run 110 steps 3629–3687](retarded_pulse.csv) use the verified
+[endpoint exchange data](exchange/interval.csv). Prescribe continuum
+plus lines minus the transport term defined above. This signed source
+is frozen from the original solution. It cannot respond to the new
+radiation field. At most 24 time intervals were retained. Of 1.60824e38
+erg of net prescribed input, 1.32117e38 erg crossed the outlet by the
+end, measured by subtracting the source-free solution. Boundary input
+was 6.11995e40 erg. A comparison of interval means against the independent
+translated inlet is available only for the 35 intervals starting after
+one crossing. The largest source-free difference was below 5e-14 solar
+luminosities. Column max_shell_residual is the largest absolute local
+energy mismatch divided by that shell's initial radiation energy. It
+stayed below 1.4e-15 over all 406 shell intervals. The whole-segment
+balance uses total initial energy. This verifies integration of the
+prescribed powers only. Absorption of an evolving beam, inward intensity,
+angular closure, moving matter and coupled stage consistency remain open.
+
+    p=docs/verification/graded-transfer/options/cloud209/branch/front/streaming/pulse
+    PYTHONPATH=scripts:"$p" python3 -B "$p/retarded_pulse.py" "$B" > "$p/retarded_pulse.csv"
+    PYTHONPATH=scripts:"$p" python3 -B -m unittest discover -s "$p" -p 'test_*.py'
