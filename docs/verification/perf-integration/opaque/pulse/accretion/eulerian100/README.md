@@ -1814,3 +1814,39 @@ fresh step 90 and Run 108 checkpoint 342 have central molecular fractions
 28.4. Neither rejected attempts. The fresh checkpoint 75 has dterr_rtol
 0.02 and four chunks versus 0.0003125 and one chunk in Run 108. The logs
 cannot separate resolution, solver version, parallelism and machine load.
+
+## Deuterium residual and isolated retry experiment
+
+    PYTHONPATH=scripts python3 -B "$d/deuterium_residual.py" "$PAIR/extended.csv" > deuterium_residual.csv
+
+For each zone and accepted stage divide |Rd| by the largest of the
+absolute input abundance, output abundance and trace weight. Rd is the
+D number equation times stage duration divided by endpoint gas mass.
+This diagnostic retains the input scale at depletion and allows a signed
+BDF history. It does not weight the residual by the depleted output.
+It measures equation closure, not truncation error.
+
+At the replay defaults (trace 1e-8, Newton tolerance 1e-6), six of
+6400 rows exceed tolerance, three in each stage. Three of the six
+negative histories pass this screen. The largest ratio outside steps
+1323 and 1324 is 9.27e-9. Varying both scales independently by factors
+of ten flags five to ten rows, always at those same two steps. This
+single replay cannot establish an acceptance policy for other isotopes
+or for near-equilibrium burning.
+
+For an isolated experiment use a fresh copy of the 82ab0736 source
+and matching manifest described above. Place isotope_replay.jl and
+isotope_clock.csv at its root. From there run
+
+    git apply "$d/deuterium_retry.patch"
+    julia --startup-file=no --gcthreads=1 --project=. --compiled-modules=existing isotope_replay.jl "$INPUT" "$LIT" "$OUT" adaptive
+
+Use the same single-thread settings and checkpoint 1300. The patch
+checks the final H₂-coupled stage snapshot before committing IR history,
+including the native retry path. D_retry lines record state step, theta,
+stage duration, shell, signed Rd and scale. The driver requires TR-BDF2
+and stops on a backward Euler fallback or failure to reach the target
+within 60 accepted steps. Keep any such log as a failed trial. Compare
+the endpoint inventory, stage residuals, temperature and step count
+against the adaptive extended replay at the same clock. The experiment
+is queued. No successful guarded trajectory has been demonstrated.

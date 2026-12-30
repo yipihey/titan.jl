@@ -1,0 +1,36 @@
+--- a/src/solver/H2Coupling.jl
++++ b/src/solver/H2Coupling.jl
+@@ -1,2 +1,4 @@
++using ..NucNet: I_D
++const OFFLINE_D_RETRY = true
+ using ..Constants: SIGMA_SB, H_PLANCK, K_BOLTZ, EV_ERG, C_LIGHT, titan_pfor
+ using ..H2Levels: H2Tables
+@@ -675,4 +677,18 @@
+         small = bal <= cfg.solver.h2_coupling_tol
+         if small
++            # Offline D depletion experiment for coupled stages only.
++            rows = sink[:residual]::Vector{Float64}
++            for k in 1:st.nz
++                mass = st.rho[k]*zone_volume(st.r[k],st.r[k+1],is_spherical(cfg.mesh))
++                idx = (k-1)*L.neqn + L.iy0 + I_D
++                delta = rows[idx]*dt/mass
++                scale = max(trace_x_weight,abs(old.Y_nuc[I_D,k]),st.Y_nuc[I_D,k])
++                if !(isfinite(scale) && isfinite(mass) && mass > 0 && abs(delta) <= cfg.solver.newton_tol*scale)
++                    println("D_retry,",st.step,",",θ,",",dt,",",k,",",delta,",",scale)
++                    flush(stdout)
++                    nk.last_fail_reason = :deuterium_residual
++                    return (;status...,converged=false)
++                end
++            end
+             status = _finish_ir!(status,st,old,sink,L,dt,θ)
+             if !status.converged
+--- a/isotope_replay.jl
++++ b/isotope_replay.jl
+@@ -91,5 +91,6 @@
+     @assert prob.st.r==st.r
+     mkdir(out)
+-    for mode in ("extended","underflow")
++    @assert Titan.Trbdf2.OFFLINE_D_RETRY
++    for mode in ("extended",)
+         d = Titan.Config.config_to_dict(orig)
+         d["solver"]["nchunks"] = 1

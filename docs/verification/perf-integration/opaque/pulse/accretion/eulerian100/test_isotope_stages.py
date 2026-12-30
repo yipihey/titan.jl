@@ -69,3 +69,21 @@ class ReplayRecord(unittest.TestCase):
         self.assertLess(float(bdf["old_d"]),0)
         step_source = (1+B)*float(tr["residual_Msun"])+float(bdf["residual_Msun"])
         self.assertTrue(math.isclose(step_source,float(bdf["step_source"]),rel_tol=1e-9))
+
+
+class DeuteriumResidual(unittest.TestCase):
+    def test_depletion_and_signed_history(self):
+        from deuterium_residual import relative, sweep
+        data = stage(1301,"tr",0.,0.) + stage(1301,"bdf",0.,0.)
+        data[25].update(old_d=3.9527928651136665e-8, d=2.805952220164949e-15,
+                        Rd=2.9622770331057725e-8)
+        data[125].update(old_d=-8.15907649156473e-9, d=2.805952220164949e-15,
+                         Rd=8.18396916664457e-9)
+        self.assertAlmostEqual(relative(data[25],1e-8),0.7494136764033521)
+        self.assertAlmostEqual(relative(data[125],1e-8),0.8183969166644569)
+        for r in sweep(data):
+            self.assertEqual((r["flagged"],r["tr"],r["negative"],r["negative_flagged"]),(2,1,2,1))
+        data[25].update(old_d=0.,d=0.,Rd=-1e-14)
+        self.assertAlmostEqual(relative(data[25],1e-8),1e-6)
+        with self.assertRaises(ValueError):
+            list(sweep(data[:-1]))
