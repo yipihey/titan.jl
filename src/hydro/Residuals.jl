@@ -955,7 +955,8 @@ function accum_lyman_cols!(N_col_H::Vector{T}, N_col_He1::Vector{T}, N_col_He2::
             Y_k = convert(T, _helium_fraction(Y_nuc[I_HE3,k],Y_nuc[I_HE4,k]))
             doh_k = inc_D ? convert(T, _doh_from_yp_yd(Yp, Yd)) : convert(T, D_OVER_H)
         else
-            X_k, Y_k, doh_k = X, Y, D_OVER_H
+            # Keep the species call concrete when differentiating with a nuclear network.
+            X_k, Y_k, doh_k = T(X), T(Y), T(D_OVER_H)
         end
         sp = species_densities(d[k], X_k, Y_k, x[I_HP, k], x[I_H2, k], x[I_HEP, k], x[I_HEPP, k];
                                xDp=xDp_k, xHD=xHD_k, include_D=inc_D, d_over_h=doh_k)

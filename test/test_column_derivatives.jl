@@ -3,8 +3,7 @@ using Test, Titan, ForwardDiff
 import Titan.Residuals as R
 using Titan.Constants: M_H, M_HE
 
-function columns(d,freeze,nuclear,inc_D; abundance_scale=ones(eltype(d),3))
-    T = eltype(d)
+function column_inputs(T, abundance_scale)
     r = T[0,1,3,6]
     x = repeat(T[0.1,0.2,0.3,0.05,0.1,0.2],1,3)
     Y = zeros(T,R.NNUC_NS,3)
@@ -13,12 +12,31 @@ function columns(d,freeze,nuclear,inc_D; abundance_scale=ones(eltype(d),3))
     Y[R.I_HE3,:] .= 0.002
     Y[R.I_HE4,:] .= 0.098
     Y .*= transpose(abundance_scale)
+    return r,x,Y
+end
+
+function columns(d,freeze,nuclear,inc_D; abundance_scale=ones(eltype(d),3))
+    T = eltype(d)
+    r,x,Y = column_inputs(T,abundance_scale)
     Y_nuc = nuclear ? Y : nothing
     a = ntuple(_->zeros(T,3),6)
     R.accum_lyman_cols!(a...,r,d,x,0.75,0.25,inc_D,freeze;Y_nuc)
     h2 = zeros(T,3)
     R._accum_h2_col!(h2,r,d,x,0.75,freeze;Y_nuc)
     vcat(a...,h2)
+end
+
+function band_column_bytes(a,r,d,x,Y)
+    @allocated R.accum_lyman_cols!(a...,r,d,x,0.75,0.25,true,true;Y_nuc=Y)
+end
+
+@testset "Lyman columns with the full band derivative width" begin
+    T = Titan.Constants._NKBandDual
+    d = T[0.9,0.8,0.7]
+    r,x,Y = column_inputs(T,ones(T,3))
+    a = ntuple(_->similar(d),6)
+    band_column_bytes(a,r,d,x,Y)
+    @test band_column_bytes(a,r,d,x,Y) == 0
 end
 
 @testset "Column integrals and local preconditioner derivatives" begin

@@ -1103,3 +1103,38 @@ cumulatively in 114.595 wall seconds. Collection accounted for 0.135 s
 (0.117%). The process high-water mark remained 7.344 GB. This includes
 startup compilation. It does not measure live heap size. The small
 collection fraction does not bound time spent allocating or copying.
+
+## Lyman column allocation check
+
+The band derivative width is 25. In the old loop, checking the isotope
+matrix size at runtime left a choice between Float64 and Dual inputs to
+species_densities. Converting the fallback constants to the same type as
+the live fractions removes that choice. No column integral, radiation
+coupling, reaction rate or timestep policy was changed.
+
+Run the focused test from the project root.
+
+    julia --startup-file=no --project=. -t1 test/test_column_derivatives.jl
+
+For the local comparison against 1226b0e8, use 209 shells with unit widths,
+density decreasing linearly from 1e-3 to 1e-16 and the uniform composition
+in column_inputs. Seed direction i of each input v with v/(1+i), including
+radius. All six output vectors matched exactly including partials for
+Float64 and Dual widths 1 and 25, both deuterium settings, both freezing
+settings and with and without the isotope matrix. These are synthetic inputs.
+
+With deuterium and freezing enabled, minimum mean times over five batches
+of 200 warmed calls in the same process were as follows. Bytes exclude
+preallocated input and output arrays.
+
+| Width | Isotope matrix | Old µs | New µs | Old bytes | New bytes |
+|---|---|---:|---:|---:|---:|
+| 0 | yes | 0.58 | 0.58 | 0 | 0 |
+| 1 | yes | 1.60 | 1.65 | 0 | 0 |
+| 25 | yes | 153.84 | 32.07 | 1558304 | 0 |
+| 25 | no | 23.14 | 22.78 | 0 | 0 |
+
+This measures the column loop alone. The observed difference would save
+only about 12 ms in 100 such wide calls. Exclude Run 113 step 40 from
+wall timing because the grid worker lent its core to both checks.
+The running simulations still use their original executables.
