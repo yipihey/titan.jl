@@ -202,6 +202,38 @@ end
 # a numerical policy, not a bound on the error of a physical observable.
 const TRBDF2_ACCEPT_LIMIT = 1.2
 
+# Research comparison with 82ab0736. Keep only the curvature input of
+# the H211b filter. The physical caps and all acceptance tests stay in
+# effect. This experiment deliberately inherits the upstream constants.
+@inline function _filtered_proposal(err,dt,previous_dt,previous_error,nnewton,nerror,radiation_retry)
+    target = 0.81  # square of the existing 0.9 safety factor
+    d = max(err / target, 1e-6)  # bound inverse powers near zero
+    w = d^(-0.5)
+    if nnewton == 0 && nerror == 0 && previous_dt > 0 && previous_error > 0
+        # Limit the influence of unusually short scheduled output steps.
+        ratio = clamp(dt/previous_dt, 0.1, 10.0)
+        prior = max(previous_error/target, 1e-6)
+        w = min(w, d^(-0.25) * prior^(-0.25) * ratio^(-0.5))
+    end
+    # Unit slope at unchanged step size. The atan asymptotes are 0.35 and 1.85.
+    width = (w >= 1 ? 0.85 : 0.65) / (0.5π)
+    factor = 1.0 + width * atan((w-1.0)/width)
+    history = target*d
+    # Suppress immediate growth after retry. Nonlinear failures carry
+    # stronger damping into the next proposal than accuracy failures.
+    if nnewton > 0
+        factor = min(factor, radiation_retry ? 1.0 : 0.72)
+    elseif nerror > 0
+        factor = min(factor, radiation_retry ? 1.0 : 0.90)
+    end
+    if nnewton > 0 && !radiation_retry
+        history = max(history,4*target)
+    elseif nerror > 0
+        history = max(history,target)
+    end
+    return factor,history
+end
+
 @inline function _commit_step!(st,dt,clock)
     st.step += 1
     st.time,st.time_lo = clock
@@ -316,8 +348,6 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         res2 = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                              u_grid_prescribed = ug_step, trace_x_weight, underflow_guard, line_seed,
                                              allow_cross_stage_reuse = allow_csr)
-                        st2_it     = res2.niters
-                        st2_cauchy = res2.ncauchy
                         # Retry from the untouched TR state with fresh
                         # transport and no preconditioner reuse.
                         if !res2.converged && (allow_csr || line_seed !== nothing)
@@ -326,8 +356,6 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                             res2_fb = _solve_stage!(lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
                                                     u_grid_prescribed = ug_step, trace_x_weight, underflow_guard,
                                                     allow_cross_stage_reuse = false)
-                            st2_it     = res2_fb.niters
-                            st2_cauchy = res2_fb.ncauchy
                             res2 = (converged = res2_fb.converged,
                                     niters    = res2.niters + res2_fb.niters,
                                     dmax      = res2_fb.dmax,
@@ -345,35 +373,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                             if err <= TRBDF2_ACCEPT_LIMIT
                                 st_g_out !== nothing && copyto!(st_g_out, st_g)
                                 _commit_step!(st,dt,clock)
-                                max_st_it  = max(res1.niters, st2_it)
-                                has_cauchy = (res1.ncauchy + st2_cauchy) > 0
-                                under_res  = (0.0 < err < 0.15)
-                                low_err_fl = (0.0 < err < 0.50) ? 1.0 : 0.75
-                                fac_max = if nrej_newton > 0 || radiation_retry
-                                    1.0
-                                elseif has_cauchy
-                                    (under_res || (max_st_it <= 10 && 0.0 < err < 0.25)) ? 1.2 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
-                                elseif max_st_it >= 16
-                                    under_res ? 1.35 : clamp(16.0 / max(max_st_it, 16), low_err_fl, 1.0)
-                                elseif max_st_it >= 11
-                                    under_res ? 1.35 : 1.05
-                                elseif max_st_it >= 7
-                                    under_res ? 1.5 : 1.2
-                                else
-                                    1.5
-                                end
-                                if st.ctrl.dt_prev > 0.0 && dt <= 1.001 * st.ctrl.dt_prev
-                                    fac_max = min(fac_max, 1.2)
-                                end
-                                fac = if err > 0.0
-                                    if nrej_newton == 0 && nrej_err == 0 && st.ctrl.err_prev > 0.0
-                                        clamp(0.9 * (err ^ (-0.55)) * (st.ctrl.err_prev ^ 0.20), 0.5, fac_max)
-                                    else
-                                        clamp(0.9 * (err ^ (-0.5)), 0.5, fac_max)
-                                    end
-                                else
-                                    fac_max
-                                end
+                                fac,history = _filtered_proposal(err,dt,st.ctrl.dt_prev,
+                                    st.ctrl.err_prev,nrej_newton,nrej_err,radiation_retry)
                                 compression = _lagrangian_dt_phys(st, cfg, bc)
                                 convection = _convective_wakeup_dt_cap(st_n, st, cfg, dt)
                                 thermal = _thermal_cliff_dt_cap(st_n, st, cfg, dt)
@@ -389,7 +390,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 end
                                 st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                                 st.ctrl.dt_prev  = dt
-                                st.ctrl.err_prev = err
+                                st.ctrl.err_prev = history
                                 st.ctrl.n_accept += 1
                                 _flush_rejects!(st, nrej_newton, nrej_err)
                                 return _with_budget(lines,(ok = true, dt_used = dt, mode = :trbdf2,
