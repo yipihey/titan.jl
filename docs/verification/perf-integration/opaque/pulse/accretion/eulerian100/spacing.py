@@ -58,7 +58,7 @@ def point_limit(data,j):
     return 1-ratio, ratio*(1-graded_face(rho,r,rc,u[j],j)/exact)
 
 
-def measure(case,n,h,gas=1e-12):
+def measure(case,n,h,gas=1e-12,*,limited=False):
     data,band = flow(case,n,h,gas)
     m,r,u,rho = data
     gaps = []
@@ -69,7 +69,7 @@ def measure(case,n,h,gas=1e-12):
         gaps.append((gap/force, a, b))
         # Uniform mass flux gives the exact transit time for this smooth profile.
         dt = (2/3)*(r[j+1]**1.5-r[j]**1.5)/math.sqrt(2)
-        g,k,v,_,_ = terms(data,j)
+        g,k,v,_,_ = terms(data,j,limited=limited)
         if v != 0:
             raise ValueError("unexpected viscosity in analytic infall")
         gravity += dt*g

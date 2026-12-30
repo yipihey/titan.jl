@@ -1510,3 +1510,47 @@ accepted steps 7186–7190 without retries. This establishes that the
 cooling and timestep contraction occur even with core screening absent.
 It does not establish that Run 110 will reach the replay's later minimum
 or reproduce its radiation pulse.
+
+## Momentum reconstruction and the mechanical loss estimate
+
+    PYTHONPATH=scripts python3 -B "$d/momentum_compare.py" "$RUN110" 7114 7190 > check_momentum.csv
+    PYTHONPATH=scripts python3 -B "$d/momentum_compare.py" --freefall > check_freefall.csv
+    cmp check_momentum.csv "$d/momentum_compare.csv"
+    cmp check_freefall.csv "$d/momentum_freefall.csv"
+    node test/explorer_gravity_math.cjs
+    node test/explorer_gravity.cjs "$URL" "$d/transition.csv"
+
+The Explorer shows two estimates evaluated on one fixed spherical
+snapshot. Run 110 uses van Leer velocity slopes. The integration
+checkout at 67f51d94 uses the squared slope ratio and energy cap in
+ResidualAssembly._resid_uz_avchi_range!. The reconstruction affects
+both the momentum flux and the kinetic energy returned to the gas.
+These plots hold the state fixed and change only the latter calculation.
+Do not add the two curves or interpret either as an accepted-step budget.
+
+In the [checkpoint comparison](momentum_compare.csv), heating is in
+erg/g/s. For mean mass flux F across the shell, velocity difference du
+and outward minus inward excess kinetic flux D, the limited power is
+|F| du² (1/2 − phi) − D. The independent browser calculation instead
+computes the transported velocity. Both retain the solver's smoothing
+constants. At step 7190 in shell 133 the estimated heating drops from
+9539 to 578 and the mechanical loss ratio rises from 79.69 to 88.51.
+The limiter alone cannot remove the loss on this frozen profile.
+
+The limited_frame column repeats the calculation using Float32 log
+radii, densities and velocities reconstructed from shell means. Shell
+133 gives 578.4034 versus 577.6554 at full precision, a 0.13% difference
+in the small residual. The mobile CSV test checks the arithmetic against
+the same inputs to one part per million with a 1 erg/g/s scale at zero.
+It separately checks export error within 0.1% of the larger kinetic term
+and each loss ratio within 0.1% of the full precision estimate. These
+are fixture checks. Cancellation prevents a general relative guarantee.
+
+For the [analytic tracer](momentum_freefall.csv) use the same definitions
+as the smooth pressureless reference. At the original spacing the
+combined specific energy change in GM₀/R units is −0.06094 with van
+Leer and −0.06343 with the energy limiter. With eight shells the delayed
+jump gives −0.04784 and −0.04969, versus −0.03320 and −0.03494 on the
+equal-count ramp. Refining the ramp by 16 reduces the magnitudes to
+0.000130 and 0.000145. This is a spatial operator test. The coupled
+mesh experiments must still measure changes in the actual inflow.

@@ -46,9 +46,29 @@ const [url,csv,html]=process.argv.slice(2);
       console.log("drain",r.zone,ratio,r.drain);
       assert(Math.abs(ratio/r.drain-1)<.001);
     }
-    await page.goto(url+"?run=run110&view=mechanical-drain&step=7114&zone=145");
+    const fixture=read(require("node:path").join(require("node:path").dirname(csv),"momentum_compare.csv"));
+    function checkMomentum(data,step){
+      const samples=fixture.filter(r=>r.step===step);
+      assert.equal(samples.length,7);
+      for(const r of samples){
+        const f=data[r.zone-1], prev=data[r.zone-2];
+        assert.equal(f.step,step);
+        const mass=4*Math.PI/3*6.957e10**3*(10**(3*f.logr_o)-10**(3*prev.logr_o))*10**f.logrho;
+        const limited=f.limited_kinetic_est*3.828e33/mass;
+        console.log("limited",step,r.zone,limited,r.limited_kinetic,f.limited_drain_est,r.limited_drain);
+        assert(Math.abs(f.limited_drain_est/r.limited_drain-1)<.001);
+        assert(Math.abs(f.mechanical_drain_est/r.drain-1)<.001);
+        // Check the arithmetic with identical frame inputs, then measure
+        // compression error against the larger kinetic heating scale.
+        assert(Math.abs(limited-r.limited_frame)<1e-6*Math.max(1,r.limited_frame));
+        assert(Math.abs(limited-r.limited_kinetic)<.001*Math.max(r.kinetic,r.limited_kinetic));
+      }
+    }
+    checkMomentum(rows,7114);
+    await page.goto(url+"?run=run110&view=mechanical-drain&step=7190&zone=145");
     await page.waitForFunction(()=>window.__ready,null,{timeout:90000});
     assert.equal(await page.inputValue("#field"),"mechanical_drain_est");
+    checkMomentum(await download(page,"#profileCSV"),7190);
     assert.equal(await page.inputValue("#zone"),"145");
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.deepEqual(errors,[]);

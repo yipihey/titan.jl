@@ -9,7 +9,17 @@ from gravity import G, graded_face
 from profiles import checkpoint
 
 
-def terms(data, k):
+def energy_fraction(a,b,capacity,divergence):
+    # Match _momentum_fraction and the cap in _resid_uz_avchi_range!.
+    q = min(abs(a/b),abs(b/a)) if a*b>0 else 0.
+    raw = 2*(q/(1+q*q))**2
+    positive = (divergence+math.hypot(divergence,1e-100))/2
+    psi = .5-(positive-.5e-100)/(capacity+1e-100)
+    cap = (psi+math.hypot(psi,1e-8))/2
+    return (raw+cap-math.hypot(raw-cap,1e-8))/2
+
+
+def terms(data, k, *, limited=False):
     m,r,u,rho = data
     rc = [(l+h)/2 for l,h in zip(r,r[1:])]
     dm = [4*math.pi/3*d*(h**3-l**3) for l,h,d in zip(r,r[1:],rho)]
@@ -29,7 +39,11 @@ def terms(data, k):
     slope = 2*a*b/(a+b) if a*b>0 else 0.
     uz = u[j]+slope*(rc[k]-r[j])
     du = u[k+1]-u[k]
-    kin = (f*du*((u[k]+u[k+1])/2-uz)+sl-sh)/dm[k]
+    if limited:
+        capacity = abs(f)*du**2
+        kin = (capacity*(.5-energy_fraction(a,b,capacity,sh-sl))+sl-sh)/dm[k]
+    else:
+        kin = (f*du*((u[k]+u[k+1])/2-uz)+sl-sh)/dm[k]
     div = 4*math.pi*(r[k+1]**2*u[k+1]-r[k]**2*u[k])*rho[k]/dm[k]
     shear = du/(r[k+1]-r[k])-(u[k+1]/r[k+1]+u[k]/r[k])/2
     stress = (4/3)*rho[k]*(2*(r[k+1]-r[k]))**2*div*shear if div<0 and shear<0 else 0.

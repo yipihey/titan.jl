@@ -43,3 +43,18 @@ for(const sign of [-1,1]){
     else assert.equal(w.mechanical_drain_est[i],-(w.gravity_work_est[i]+w.kinetic_adv_est[i])/w.compression_est[i]);
   }
 }
+// The squared slope ratio is sign symmetric. For alternating slopes the
+// reconstruction falls back to the donor, leaving a half jump squared.
+for(const sign of [-1,1]){
+  const speed=[1,2,1,2,1,2].map(v=>v*sign);
+  const field={...f,u:speed,u_outer_est:speed,u_outer_width:r.map(()=>0),logrho:r.map(()=>0)};
+  const work=ctx.shellWork(field,{rho:0},true);
+  const i=2;
+  const lo=4*Math.PI*(r[i-1]*ctx.R_SUN_CM)**2*speed[i-1]*1e5;
+  const hi=4*Math.PI*(r[i]*ctx.R_SUN_CM)**2*speed[i]*1e5;
+  const expected=(Math.abs(lo+hi)/4+(lo-hi)/8)*1e10/3.828e33;
+  assert(Math.abs(work.limited_kinetic_est[i]/expected-1)<1e-12);
+  assert(Number.isNaN(work.limited_kinetic_est.at(-1)));
+  if(sign<0) assert.equal(work.limited_drain_est[i],
+    -(work.gravity_work_est[i]+work.limited_kinetic_est[i])/work.compression_est[i]);
+}

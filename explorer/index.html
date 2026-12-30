@@ -655,11 +655,12 @@ const PANELS = [
   { s: "struct", t: "Gravity-work deficit during infall (%)", face: true, cur: true, leg: true, ref: 0,
     c: [["gravity_deficit_est", "inflow estimate", false, false, "--run-a"],
         ["freefall_deficit", "smooth free fall", true, false, "--c3"]] },
-  { s: "struct", t: "Mechanical loss / compression", cur: true, ref: 1,
-    c: [["mechanical_drain_est", "net loss ratio"]] },
+  { s: "struct", t: "Mechanical loss / compression", cur: true, leg: true, ref: 1,
+    c: [["mechanical_drain_est", "van Leer"], ["limited_drain_est", "energy limiter", true, false, "--c3"]] },
   { s: "struct", t: "Estimated gas work by shell |L| (L☉)", log: true, abs: true, leg: true, cur: true,
     c: [["gravity_work_est", "gravity correction"], ["compression_est", "gas compression"],
-        ["kinetic_adv_est", "kinetic transport", false, false, "--c3"]] },
+        ["kinetic_adv_est", "kinetic · van Leer", false, false, "--c3"],
+        ["limited_kinetic_est", "kinetic · energy limiter", false, false, "--c4"]] },
   { s: "struct", t: "Temperature (K)", c: [["logT", "gas", false, true, "--run-a"], ["logTrad", "radiation (grey equivalent)", true, true, "--run-b"]], log: true, leg: true },
   { s: "struct", t: "Density (g cm⁻³)", c: [["logrho", "", false, true]], log: true, sec: true },
   { s: "struct", t: "Velocity (km s⁻¹)", c: [["u"]], ref: 0, cur: true },
@@ -1070,13 +1071,17 @@ function pressurePrecision(f) {
   return out;
 }
 const gasWorkNote = "Instantaneous estimate in L☉ on a fixed spherical grid. Positive heats gas. Dotted segments cool. Float32 logs and reconstructed speeds can obscure cancellation. Missing inputs or uncertain velocity signs leave gaps.";
+const drainNote = "Dimensionless loss from gravity correction and kinetic transport divided by gas compression. Above one, loss exceeds compressional heating. Negative values indicate heating. Only compressing shells on a fixed spherical grid are shown. Excludes viscosity, internal energy advection and radiation. Weak compression and Float32 cancellation can amplify errors.";
+const limiterNote = "Both curves evaluate the same snapshot with different momentum reconstructions. Run 110 uses van Leer. Check the solver revision for other runs. ";
 const gasWorkNotes = {
-  mechanical_drain_est: "−(gravity correction + kinetic transport) divided by gas compression. Above one, the combined loss exceeds compressional heating. Negative values indicate heating. Only compressing shells are shown. Excludes viscosity, internal energy advection and radiation. Weak compression and Float32 cancellation can amplify errors. " + gasWorkNote,
+  mechanical_drain_est: "Van Leer slope. " + limiterNote + drainNote,
+  limited_drain_est: "Energy limiter. " + limiterNote + drainNote,
   gravity_deficit_est: "At the zone’s outer face, percent of gravitational power missing from binding energy release during inflow. Positive removes heat when the full mismatch goes into gas energy. Uses graded van Leer mass transport and nodal Newtonian gravity inside the known halo core. Float32 estimates. Gaps include uncertain flow direction.",
   freefall_deficit: "Grid reference (%) at the zone’s outer face for smooth inward flow past a point mass, density ∝ r^(-3/2). Uses exact shell means with graded van Leer reconstruction. A positive value indicates numerical cooling. Omits the halo, pressure, gas gravity and boundary stencils.",
   gravity_work_est: "Gravity correction to gas energy from the difference between binding power and momentum work. Uses graded van Leer mass flux, with each face shared by shell mass. Requires both faces inside the known halo core. " + gasWorkNote,
   compression_est: "Gas pressure times inner minus outer volume flux. Uses P = 3ρcₛ²/5 with the saved Mach number and mean velocity. Excludes turbulent pressure and viscosity. " + gasWorkNote,
-  kinetic_adv_est: "Gas power from kinetic energy advection and redistribution between staggered faces. Excludes internal energy advection, time discretization and the outer boundary shell. " + gasWorkNote
+  kinetic_adv_est: "Kinetic advection and redistribution with van Leer velocity slopes. " + limiterNote + gasWorkNote,
+  limited_kinetic_est: "Kinetic advection and redistribution with the energy limiter. " + limiterNote + gasWorkNote
 };
 
 const transportNote = "Instantaneous estimate on fixed spherical shells. Uses graded van Leer density reconstruction and face speeds inferred from Float32 shell means. Cancellation can obscure small differences. Uncertain signs and the unknown exterior flux leave gaps.";
@@ -1154,22 +1159,37 @@ function shellWork(f,core,transport=false,reference) {
     const donor=flux[i]>=0 ? i : i+1;
     return flux[i]*(u[donor]-innerU(donor))**2/8;
   }
+  // Mirror ResidualAssembly._momentum_fraction and its kinetic-flux cap.
+  // Keep the solver smoothing constants so both reconstructions are
+  // comparable on the same frame even near a zero slope.
+  function fraction(left,right,capacity,divergence) {
+    const q=left*right>0 ? Math.min(Math.abs(left/right),Math.abs(right/left)) : 0;
+    const raw=2*q*q/(1+q*q)**2;
+    const positive=(divergence+Math.sqrt(divergence**2+1e-200))/2;
+    const psi=.5-(positive-.5e-100)/(capacity+1e-100);
+    const cap=(psi+Math.sqrt(psi**2+1e-16))/2;
+    return (raw+cap-Math.sqrt((raw-cap)**2+1e-16))/2;
+  }
+  const limited_kinetic_est=new Float64Array(n).fill(NaN);
   const kinetic_adv_est=mapZones(r,(b,i)=>{
     const rate=((i===0 ? 0 : flux[i-1])+flux[i])/2;
     if (!finite(rate)) return NaN;
-    // The momentum donor is a face. Reconstruct its velocity at the
-    // shell midpoint with the same limited slope as the solver.
+    const du=u[i]-innerU(i), divergence=excess(i)-excess(i-1);
+    // The donor is the upwind face of the shell.
     const outward=rate>=0, j=outward ? i-1 : i;
-    let carried=j<0 ? 0 : u[j];
+    let carried=j<0 ? 0 : u[j], limited=carried;
     if (j>=0) {
       const left=(u[j]-innerU(j))/(r[j]-inner(j));
       const right=(u[j+1]-u[j])/(r[j+1]-r[j]);
       if (!finite(left) || !finite(right)) return NaN;
       const slope=left*right>0 ? 2*left*right/(left+right) : 0;
       carried+=(outward ? 1 : -1)*slope*(b-inner(i))/2;
+      limited+=(outward ? 1 : -1)*du*fraction(left,right,Math.abs(rate)*du*du,divergence);
     }
-    const adv=rate*(u[i]-innerU(i))*((u[i]+innerU(i))/2-carried);
-    const power=(adv+excess(i-1)-excess(i))/solar;
+    const mean=(u[i]+innerU(i))/2;
+    const alt=(rate*du*(mean-limited)-divergence)/solar;
+    if (finite(alt)) limited_kinetic_est[i]=alt;
+    const power=(rate*du*(mean-carried)-divergence)/solar;
     return finite(power) ? power : NaN;
   });
   const compression_est=mapZones(r,(b,i)=>{
@@ -1204,12 +1224,14 @@ function shellWork(f,core,transport=false,reference) {
     carry=specific;
     return finite(power) ? power : NaN;
   });
-  const mechanical_drain_est=mapZones(compression_est,(heat,i)=>{
+  const drain=kinetic=>mapZones(compression_est,(heat,i)=>{
     if (!(heat>0)) return NaN;
-    const ratio=-(gravity_work_est[i]+kinetic_adv_est[i])/heat;
+    const ratio=-(gravity_work_est[i]+kinetic[i])/heat;
     return finite(ratio) ? ratio : NaN;
   });
-  const fields={gravity_work_est,compression_est,kinetic_adv_est,gravity_deficit_est,mechanical_drain_est,
+  const fields={gravity_work_est,compression_est,kinetic_adv_est,gravity_deficit_est,
+                limited_kinetic_est,mechanical_drain_est:drain(kinetic_adv_est),
+                limited_drain_est:drain(limited_kinetic_est),
                 freefall_deficit:reference ?? freefallDeficit(r)};
   if (transport) Object.assign(fields,shellTransport(r,rho,u,volume,flux));
   return fields;
