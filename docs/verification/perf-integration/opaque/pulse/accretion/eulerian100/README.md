@@ -2050,3 +2050,52 @@ negative but the mean through step 250 is positive. These tests locate
 a change in flow, without establishing whether it is physical or which
 upstream policy caused it. Exclude Run 112 steps 48 and 49 from wall
 comparisons due to the two EOS audit slots.
+
+## Replacement launch through 0.30 solar masses
+
+    python3 -B fresh_accretion.py "$FRESH100" "$RUN110" > fresh_accretion.csv
+
+This comparison checks the SHA256 of the header and first 461 steps
+before selecting the surface mass crossings defined above. The extended
+live_cost.csv uses the same launch for collapse. Step 450 records four
+chunks and dterr_rtol 0.02. Runs 108 and 110 use one and 0.0003125.
+In the 1e-8 to 1e-3 g/cm³ interval the mean physical step ratio is
+5.70 and the inverse wall cost ratio is 9.87. Their product gives
+56.2 times as many simulated seconds per wall second. The same ratios
+for 0.01 to 0.30 solar masses are 22.0, 19.5 and 429. This includes
+the effects of different versions and clouds. At the upper mass
+crossing central temperatures differ by over 35000 K. Reproducing
+speed alone would be insufficient evidence of convergence.
+
+## Fixed-face tests of pressure support
+
+Using the same profiles.csv and six checkpoints as core_support.py, run
+
+    for tool in core_stencil core_gradient; do
+        PYTHONPATH=scripts python3 -B "$d/$tool.py" "$OUT/profiles.csv" "$FRESH100" "$NZ100" "$RUN108" > "$OUT/$tool.csv"
+        cmp "$OUT/$tool.csv" "$d/$tool.csv"
+    done
+
+Group consecutive shells at fixed shared faces using volume means of
+density and total gas plus turbulent pressure. Preserve face mass and
+velocity. This tests the instantaneous stencil only. It does not remap
+energy or evolve a coarser model. The response columns give numerical
+over exact force for a uniform sphere with quadratic pressure and
+linear inflow. At Run 108 step 636 face 26, grouping four shells
+changes pressure support from 1.0207 to 0.9807 in units of self-gravity.
+The harmonic momentum subtotal including gravity shifts from −0.0230
+to −0.0673. The fresh step 175 face 18 gives +0.00847. This change
+of stencil alone moves the subtotal in the opposite direction from
+the observed difference. Accumulated grid effects remain possible.
+
+For the native pressure jump write P = k ρ T q Z. Here q is an ideal
+reference particle count per gram from nuclear and chemical abundances.
+Z absorbs all departures from that reference including EOS effects.
+Multiply each logarithmic jump by the logarithmic mean of P and split
+the log q jump using the same identity for q. Add turbulent support
+separately. The terms sum to the native pressure force. The 1e-10
+relative check allows roundoff from differencing close pressures in
+different orders. At these two faces density contributes 0.7759 versus
+0.7684 and temperature 0.2087 versus 0.2050. The explicit H2 particle
+term differs by less than 0.0002. This decomposition cannot separate
+the indirect effects of chemistry on temperature or density.
