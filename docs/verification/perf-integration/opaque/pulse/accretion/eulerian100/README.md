@@ -373,3 +373,21 @@ inside the existing 14% test limit. The temperature error warrants a
 separate resolution study. The tests do not establish shock accuracy
 in the accretion regime. Exclude screened steps 7221 and 7222 from
 timings because that worker yielded its core during testing.
+
+## Cost before the Run 110 fork
+
+    python3 -B collapse_cost.py "$NZ100" "$RUN108" > collapse_cost.csv
+
+Use the same inputs as collapse.csv. Count whole accepted steps between the
+first central density crossings, excluding the starting sample. Density is
+in g/cm³. These intervals precede the Run 108 checkpoint inherited by Run 110.
+See also the [independent gravity-work trial](interval/README.md).
+
+From 1e-15 to 1e-11, mean steps in physical seconds are comparable. The two
+first samples overshoot the lower density by different amounts and elapsed
+years differ by 36%. From 1e-8 to 1e-3, elapsed years agree within 1.3%.
+Here nz100 takes 5.62 times larger mean steps at 10.94 times lower mean
+wall cost, giving 61.5 times the throughput. The 209-zone solver rejects
+zero attempts in all three windows. Check accuracy of accepted steps and
+cost per iteration before changing retry logic. The logs do not isolate
+the effects of resolution, solver version, CPU use or error tolerances.

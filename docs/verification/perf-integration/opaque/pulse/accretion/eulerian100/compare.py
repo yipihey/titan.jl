@@ -40,10 +40,14 @@ def interval(track, low, high):
     if first == 0 or last <= first:
         raise ValueError("unresolved crossing")
     window = track[first+1:last+1]
+    return summarize(window, track[first]["mass"], track[last]["mass"])
+
+
+def summarize(window, start, end):
     dt = [r["dt"] for r in window]
     wall = [r["wall"] for r in window]
     return [window[0]["step"], window[-1]["step"], len(window),
-            track[first]["mass"], track[last]["mass"], track[last]["temp"],
+            start, end, window[-1]["temp"],
             sum(dt)/31557600, mean(dt), median(dt), mean(wall), median(wall),
             sum(wall), sum(dt)/sum(wall), mean(r["nit"] for r in window),
             sum(r["rejects"] for r in window)]
