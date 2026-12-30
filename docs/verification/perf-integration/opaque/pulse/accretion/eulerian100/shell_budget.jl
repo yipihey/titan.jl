@@ -59,7 +59,8 @@ function context(st,cfg)
     (;st.T,st.rho,st.Y_nuc,st.x_chem,st.E,st.r,H,He1,He2)
 end
 
-function report(root,lit,out,first,last)
+function report(root,lit,out,first,last,lo=131,hi=135)
+    @assert first<last && 1<lo<=hi
     @assert Threads.nthreads()==Experiment.BLAS.get_num_threads()==1
     (;cfg,bc)=Experiment.restore(root)
     @assert cfg.hydro.compatible_gravity_work && cfg.microphysics.include_neutrinos
@@ -80,11 +81,19 @@ function report(root,lit,out,first,last)
             L=Experiment.check_layout(st,cfg)
             s=snapshot(st,cfg,bc,L)
             current=context(st,cfg)
-            for k in 131:135
+            @assert hi<st.nz && cfg.mesh.mode===:eulerian && cfg.mesh.geometry===:spherical
+            for k in lo:hi
                 r=rates(s,cfg,L,k,net[k])
                 e=energy(current,cfg,k,st.T[k])
                 @assert e==s.old.e_int[k]
                 row=(;step,k,st.time,st.time_lo,T=st.T[k],rho=st.rho[k],xH2=st.x_chem[2,k],e,r...)
+                # Solver face fluxes use positive outward mass flow. Record them
+                # separately so internal interfaces can be cancelled exactly.
+                w=s.w
+                flux=(;step,k,dm=s.old.dm[k],inner=w.dmdt[k],outer=w.dmdt[k+1],
+                      e_inner=w.e_face[k],e_outer=w.e_face[k+1])
+                @assert all(isfinite,values(flux)) && flux.dm>0
+                Experiment.append_row(joinpath(out,"flux.csv"),flux)
                 @assert all(isfinite,values(row))
                 Experiment.append_row(joinpath(out,"rates.csv"),row)
                 if prev!==nothing
@@ -103,4 +112,5 @@ function report(root,lit,out,first,last)
         end
     end
 end
-report(ARGS[1:3]...,parse.(Int,ARGS[4:5])...)
+length(ARGS) in (5,7) || error("Expected ROOT LIT OUT FIRST LAST [INNER_SHELL OUTER_SHELL]")
+report(ARGS[1:3]...,parse.(Int,ARGS[4:end])...)

@@ -725,3 +725,44 @@ The analytical grid reference at face 145 is 23.22042% compared with
 23.22040% from the rounded Explorer radii. The separate after7274 IR
 experiment yielded its core during step 7273 for browser checks. Omit
 that step from wall comparisons.
+
+## Energy carried through the grid transition
+
+Use the screened 9dabf9be checkout with its only6046 archive, and a fresh
+output directory. Set D to this documentation directory.
+
+    OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 julia -t1 --project=. "$D/shell_budget.jl" "$ARCHIVE" "$LIT" "$OUT" 7000 7274 131 148
+    python3 -B "$D/control_volume.py" "$OUT" "$ARCHIVE" 7000 7274 > "$OUT/control_volume.csv"
+    python3 -B "$D/control_volume.py" "$OUT" "$ARCHIVE" 7000 7114 | tail -n +2 >> "$OUT/control_volume.csv"
+    python3 -B "$D/control_volume.py" "$OUT" "$ARCHIVE" 7114 7274 | tail -n +2 >> "$OUT/control_volume.csv"
+
+[Fixed shell budgets](control_volume.csv) use inward mass rates at both
+boundaries. The exit and entry energies are separate mass-flux weighted
+means. Their difference measures the contrast across the band over a
+time window. Material can accumulate or drain, so these means need not
+sample identical parcels. See the enclosed mass paths above.
+
+For the balance subtract the starting specific internal energy of the
+innermost selected shell from all cell and face energies. This reduces
+cancellation from binding energy. Divide the change in stored energy,
+integrated net incoming energy and integrated source terms by incoming
+mass (erg/g). The mass gap is the storage change minus net inflow divided
+by incoming mass. Check shared face values and the product rule for
+advected energy at every endpoint. The boundary term already includes
+advection. Use trapezoidal integration over actual accepted durations.
+The remainder includes quadrature and finite-step effects. It is not
+a discrete conservation test of the time integrator.
+
+Over steps 7000–7274, exit minus entry is −1.735e11 erg/g across shells
+144–145, versus −8.59e9 across 146–148 and −6.24e9 across shell 133.
+Across 144–145 the gravity-work correction contributes −2.194e11 erg/g,
+kinetic terms +3.082e10, compression +1.210e10, and H₂ and IR together
++6.49e8. Stored energy changes by −2.33e9 erg/g. The absolute remainder
+is 1.79e5 erg/g and the absolute mass gap is 2.29e−8. Sampling every
+other endpoint changes the exit contrast by 0.00066%. Splitting at
+7114 gives −1.717e11 and −1.776e11 erg/g. The transition is a persistent
+source of low internal energy in this replay. A matched grid study is
+still needed to isolate geometry from the coupled flow response.
+
+The separate after7274 experiment yielded its core during step 7274
+for this reconstruction. Exclude that step from wall timing as well.
