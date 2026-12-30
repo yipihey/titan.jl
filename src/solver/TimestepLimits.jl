@@ -116,34 +116,83 @@ end
 end
 
 """
-Convective entrainment Courant cap `1.2 Δr_j / w_adj` when an active boundary convective interface
-(`st_1.w[j] > 1e-9 c_s`, either newly activated from `st_0.w[j] <= 1e-9 c_s` or still boundary-throttled
-`st_1.w[j] < 0.25 w_adj`) straddles an unhomogenized nuclear composition jump
-(`max_i A_i |Y_i,j - Y_i,j-1| >= 5e-5`), resolving single-zone turbulent entrainment without Newton bisection.
+Convective front Courant pacing across active convective boundaries (`fb_eps == 0`, `min(ρ) >= 1e-10`):
+1. Nuclear entrainment cap `1.2 Δr_j / w_adj` when any newly-activated (`st_1.w[j] > 0` from `st_0.w[j] <= 1e-9 c_s`)
+   or boundary-throttled (`st_1.w[j] < 0.25 w_adj`) interface adjacent to an active core (`w_adj > 1e-9 c_s`)
+   straddles an unhomogenized nuclear jump (`max_i A_i |Y_i,j - Y_i,j-1| >= 5e-5`).
+2. Rate-balanced ionization-front mass-flux Courant cap when a vigorous convective boundary (`w_j > 1e-3 c_s`,
+   `min(w_{j-1}, w_{j+1}) < 0.10 w_j`) drives net thermal/ionization advancement across an O(1) partial-ionization
+   cliff (`dx_ion >= 0.35`), leaving stationary radiation-balanced convective photospheres uncapped.
 """
-@noinline function _convective_entrainment_dt_cap(st_0::SimState, st_1::SimState, cfg::TitanConfig)
-    (cfg.convection.enabled && cfg.convection.fb_eps == 0.0 &&
-     cfg.microphysics.include_nucnet && st_1.nnuc == NNUC_NS && st_0.nz == st_1.nz) || return Inf
+@noinline function _convective_entrainment_dt_cap(st_0::SimState, st_1::SimState, cfg::TitanConfig;
+                                                  dt::Float64 = 0.0)
+    (cfg.convection.enabled && cfg.convection.fb_eps == 0.0 && st_0.nz == st_1.nz) || return Inf
     nz = st_1.nz
+    has_nuc = cfg.microphysics.include_nucnet && st_1.nnuc == NNUC_NS
+    has_ion = st_1.nspecies >= 4 && st_0.nspecies == st_1.nspecies
+    (has_nuc || has_ion) || return Inf
+    sph = is_spherical(cfg.mesh)
     dt_e = Inf
     @inbounds for j in 2:nz
-        min(st_1.rho[j - 1], st_1.rho[j]) >= 1.0e-10 || continue
+        ρ_lo = st_1.rho[j - 1]
+        ρ_hi = st_1.rho[j]
+        min(ρ_lo, ρ_hi) >= 1.0e-10 || continue
         cs_j = sqrt(K_BOLTZ * max(st_1.T[j - 1], st_1.T[j], 1.0) / M_H)
-        st_1.w[j] > 1.0e-9 * cs_j || continue
-        w_nb = 0.0
-        j > 2  && (w_nb = max(w_nb, st_1.w[j - 1]))
-        j < nz && (w_nb = max(w_nb, st_1.w[j + 1]))
-        w_adj = max(st_1.w[j], w_nb)
-        if st_0.w[j] <= 1.0e-9 * cs_j || (w_nb > 0.0 && st_1.w[j] < 0.25 * w_nb)
-            dX_cur = 0.0
-            for i in 1:NNUC_NS
-                dXi = NUC_AA[i] * abs(st_1.Y_nuc[i, j] - st_1.Y_nuc[i, j - 1])
-                dXi > dX_cur && (dX_cur = dXi)
+        wj = st_1.w[j]
+        wj > 0.0 || continue
+        if has_nuc
+            w_nb = 0.0
+            j > 2  && (w_nb = max(w_nb, st_1.w[j - 1]))
+            j < nz && (w_nb = max(w_nb, st_1.w[j + 1]))
+            w_adj = max(wj, w_nb)
+            is_new_w = st_0.w[j] <= 1.0e-9 * cs_j
+            if w_adj > 1.0e-9 * cs_j && (is_new_w || (w_nb > 0.0 && wj < 0.25 * w_nb))
+                dX_cur = 0.0
+                for i in 1:NNUC_NS
+                    dX1 = abs(st_1.Y_nuc[i, j] - st_1.Y_nuc[i, j - 1])
+                    dX0 = is_new_w ? abs(st_0.Y_nuc[i, j] - st_0.Y_nuc[i, j - 1]) : 0.0
+                    dXi = NUC_AA[i] * max(dX1, dX0)
+                    dXi > dX_cur && (dX_cur = dXi)
+                end
+                if dX_cur >= 1.5e-5
+                    dr_j = max(0.5 * (st_1.r[j + 1] - st_1.r[j - 1]), 1.0e-30)
+                    dt_j = 1.20 * dr_j / max(w_adj, 1.0e-30)
+                    dt_j < dt_e && (dt_e = dt_j)
+                end
             end
-            if dX_cur >= 5.0e-5
-                dr_j = max(0.5 * (st_1.r[j + 1] - st_1.r[j - 1]), 1.0e-30)
-                dt_j = 1.20 * dr_j / max(w_adj, 1.0e-30)
-                dt_j < dt_e && (dt_e = dt_j)
+        end
+        if has_ion && wj > 1.0e-3 * cs_j
+            w_in  = st_1.w[j - 1]
+            w_out = st_1.w[j + 1]
+            if min(w_in, w_out) < 0.10 * wj
+                dx_ion = abs(st_1.x_chem[I_HP, j]   - st_1.x_chem[I_HP, j - 1]) +
+                         0.5 * abs(st_1.x_chem[I_HEP, j]  - st_1.x_chem[I_HEP, j - 1]) +
+                         abs(st_1.x_chem[I_HEPP, j] - st_1.x_chem[I_HEPP, j - 1])
+                if dx_ion >= 0.35
+                    Aj     = sph ? (4.0 * π * st_1.r[j]^2) : 1.0
+                    ρ_f    = 0.5 * (ρ_lo + ρ_hi)
+                    dm_lo  = ρ_lo * zone_volume(st_1.r[j - 1], st_1.r[j],     sph)
+                    dm_hi  = ρ_hi * zone_volume(st_1.r[j],     st_1.r[j + 1], sph)
+                    dm_mn  = min(dm_lo, dm_hi)
+                    dt_cfl = (0.30 / dx_ion) * dm_mn / max(Aj * ρ_f * wj, 1.0e-30)
+                    if dt > 0.0 && st_0.w[j] > 1.0e-4 * cs_j
+                        k_dn  = st_1.T[j] <= st_1.T[j - 1] ? j : (j - 1)
+                        Tk1   = max(st_1.T[k_dn], 1.0)
+                        Tk0   = max(st_0.T[k_dn], 1.0)
+                        dlnT  = max(log(Tk1 / Tk0), 0.0)
+                        dx_mv = abs(st_1.x_chem[I_HP, k_dn] - st_0.x_chem[I_HP, k_dn]) +
+                                0.5 * abs(st_1.x_chem[I_HEP, k_dn] - st_0.x_chem[I_HEP, k_dn])
+                        dprog = max(dx_mv, (3800.0 <= Tk1 <= 2.5e4) ? (2.5 * dlnT) : 0.0)
+                        if dprog > 0.02
+                            dt_obs  = max(0.08 * dt / dprog, dt_cfl)
+                            w_cliff = clamp((dprog - 0.04) / 0.12, 0.0, 1.0)
+                            dt_ion  = (1.0 - w_cliff) * dt_obs + w_cliff * dt_cfl
+                            dt_ion < dt_e && (dt_e = dt_ion)
+                        end
+                    elseif st_0.w[j] <= 1.0e-4 * cs_j
+                        dt_cfl < dt_e && (dt_e = dt_cfl)
+                    end
+                end
             end
         end
     end

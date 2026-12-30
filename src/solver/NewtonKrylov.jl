@@ -656,7 +656,8 @@ end
         idx_w = (j - 1) * L.neqn + L.iw
         fmask[idx_w] && continue
         dwj = sc.s_w[j] * gdir[idx_w]
-        if st.w[j] >= 0.05 * sc.s_w[j] && α_w * dwj < -0.80 * st.w[j]
+        if min(st.rho[j - 1], st.rho[j]) >= 1.0e-10 &&
+           st.w[j] >= 0.05 * sc.s_w[j] && α_w * dwj < -0.80 * st.w[j]
             α_w = min(α_w, 0.80 * st.w[j] / (-dwj))
         elseif allow_wake_cap && dwj > 0.0
             dw_cap = max(3.0 * max(st.w[j], 0.0), 0.25 * sc.s_w[j])
@@ -788,7 +789,7 @@ end
         theta_12 = (it >= 2 && isfinite(d_second) && d0 > 10.0 * tol) ?
                    clamp(d_second / d1, 0.0, 1.0) : 0.0
         s_d0     = clamp(d0 / 0.25, 0.0, 1.0)
-        theta_it = it > 8 ? clamp(0.23 * Float64(it - 6) / 6.0, 0.0, 0.85) : 0.0
+        theta_it = it > 6 ? clamp(0.23 * Float64(it - 5) / 6.0, 0.0, 0.85) : 0.0
         theta_al = α_min < 0.25 ? (0.32 * (1.0 - 4.0 * clamp(α_min, 0.0, 0.25))) : 0.0
         nk.last_stage_theta = max(s_d0 * max(theta_raw, 0.35 * theta_12),
                                   theta_it,

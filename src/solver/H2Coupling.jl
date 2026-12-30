@@ -539,9 +539,17 @@ end
                                  allow_cross_stage_reuse::Bool=false,
                                  line_seed=nothing,
                                  angular_response=nothing)
+    gm_start = nk.gmres_total
     result = newton_solve!(st,old,nk,cfg,bc,L,dt,θ;
                            u_grid_prescribed,trace_x_weight,underflow_guard,
                            allow_cross_stage_reuse,angular_response)
+    if result.converged
+        gm_stage  = nk.gmres_total - gm_start
+        gm_per_it = Float64(gm_stage) / max(Float64(result.niters), 1.0)
+        theta_gm  = (gm_stage > 140 && gm_per_it > 18.0) ?
+                    clamp(0.23 * (gm_per_it - 16.0) / 12.0, 0.0, 0.45) : 0.0
+        nk.last_stage_theta = max(nk.last_stage_theta, theta_gm)
+    end
     if result.converged && old.ir !== nothing
         sink = _line_snapshot(st,old,cfg,bc,L,dt,θ,u_grid_prescribed)
         return _finish_ir!(result,st,old,sink,L,dt,θ)
@@ -685,17 +693,22 @@ end
             tol_h2 = cfg.solver.h2_coupling_tol
             tol_n  = cfg.solver.newton_tol
             bal_1  = max(first_refresh.relative, first_refresh.thermal)
-            s_fp   = clamp((bal_1 - 5.0 * tol_h2) / max(45.0 * tol_h2, 1.0e-30), 0.0, 1.0)
-            theta_fp = (iteration >= 3 && s_fp > 0.0) ?
-                (s_fp * ((clamp(bal, 0.1 * tol_h2, max(bal_1, tol_h2)) / max(bal_1, 10.0 * tol_h2)) ^ (1.0 / (iteration - 1)))) :
+            s_fp   = clamp((bal_1 - 5.0 * tol_h2) / max(45.0 * tol_h2, 1.0e-30), 0.0, 1.0) *
+                     clamp(Float64(iteration - 3) / 2.0, 0.0, 1.0)
+            theta_fp = (iteration >= 4 && s_fp > 0.0) ?
+                (0.42 * s_fp * ((clamp(bal, 0.1 * tol_h2, max(bal_1, tol_h2)) / max(bal_1, 10.0 * tol_h2)) ^ (1.0 / (iteration - 1)))) :
                 0.0
-            m_eff = max(Float64(niters) - 1.5 * Float64(clamp(iteration - 1, 0, 2)), 1.0)
+            m_eff = max(Float64(niters) - 2.0 * Float64(max(iteration - 1, 0)), 1.0)
             d1_tot = max(d0_pde, tol_n)
             s_d0_tot = clamp(d0_pde / 0.25, 0.0, 1.0)
             theta_tot = (m_eff > 1.5 && d0_pde > tol_n) ?
                 (s_d0_tot * ((min(0.1 * tol_n, d1_tot) / d1_tot) ^ (1.0 / (m_eff - 1.0)))) : 0.0
-            theta_it_tot = m_eff > 8.5 ? clamp(0.23 * (m_eff - 6.5) / 6.0, 0.0, 0.85) : 0.0
-            nk.last_stage_theta = max(theta_pde, theta_fp, theta_tot, theta_it_tot)
+            theta_it_tot = m_eff > 7.0 ? clamp(0.23 * (m_eff - 5.5) / 6.0, 0.0, 0.85) : 0.0
+            gm_stage  = nk.gmres_total - gm_start
+            gm_per_it = Float64(gm_stage) / max(Float64(niters), 1.0)
+            theta_gm  = (gm_stage > 140 && gm_per_it > 18.0) ?
+                        clamp(0.23 * (gm_per_it - 16.0) / 12.0, 0.0, 0.45) : 0.0
+            nk.last_stage_theta = max(theta_pde, theta_fp, theta_tot, theta_it_tot, theta_gm)
             nk.last_stage_d0    = d0_pde
             if θ == 1
                 lines.endpoint = balance
