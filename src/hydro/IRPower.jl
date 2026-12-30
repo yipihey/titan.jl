@@ -40,20 +40,13 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
     trans = similar(change)
     mean = similar(change)
     valid = true
-    propagating = false
     # Only the frozen band preconditioner has dual w with real rays.
     project(x) = S === Float64 ? value(x) : x
     for k in 2:n
         wt = _face_tie(w,1,k,cfg.radiation)
         # The momentum row already blends moment and ray transport.
-        # Scaling its remaining flux mismatch a second time leaves a
-        # duration-dependent angular storage term in the receiving cell.
-        # At a fully tied face the residual enforces equal powers. Avoid
-        # feeding off-solution Newton flux errors back into transparent rays.
-        weight = isone(value(wt)) ? zero(S) : one(S)
-        # A transparent core needs no matching or propagated corrections.
-        propagating |= !iszero(value(weight))
-        propagating || continue
+        # Match its entire remaining discrepancy, including during Newton
+        # iterations. At a converged thin face this correction vanishes.
         # The previous shell changed the incident field by change[i].
         # Its contribution and the response to a unit fractional gain
         # are both needed for the right-hand pressure factor.
@@ -82,19 +75,17 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
         K = J*f[k]+oldK/V
         J += oldJ/V
         delta = zero(S)
-        if !iszero(value(weight))
-            if value(hemisphere) > 0
-                # Only pressure work feeds back through K/J, at order
-                # u/c. Eight sweeps reduce a 1% contraction to roundoff.
-                # Test the actual defect below, independent of that estimate.
-                for _ in 1:8
-                    fr = (K+delta*dK)/(J+delta*dJ)
-                    lab = project(_ir_face_power(w,k,fr,wt,edge))
-                    delta = weight*(lab-out.power_c[k])/hemisphere
-                end
-            else
-                valid = false
+        if value(hemisphere) > 0
+            # Only pressure work feeds back through K/J, at order
+            # u/c. Eight sweeps reduce a 1% contraction to roundoff.
+            # Test the actual defect below, independent of that estimate.
+            for _ in 1:8
+                fr = (K+delta*dK)/(J+delta*dJ)
+                lab = project(_ir_face_power(w,k,fr,wt,edge))
+                delta = (lab-out.power_c[k])/hemisphere
             end
+        else
+            valid = false
         end
         increments[k] = delta*hemisphere
         gains[k] += delta
@@ -113,12 +104,10 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
         end
         pressure = TimeRays.pressure_integral(g,out,geo.weight,k)/V
         f[k] = (bath/3+pressure)/(bath+out.energy[k])
-        if !iszero(value(weight))
-            # Measure the fractional gain error in the outgoing hemisphere.
-            lab = project(_ir_face_power(w,k,f[k],wt,edge))
-            defect = increments[k]-weight*(lab-out.power_c[k])
-            valid &= abs(value(defect)) <= cfg.solver.newton_tol*value(hemisphere)
-        end
+        # Measure the fractional gain error in the outgoing hemisphere.
+        lab = project(_ir_face_power(w,k,f[k],wt,edge))
+        defect = increments[k]-(lab-out.power_c[k])
+        valid &= abs(value(defect)) <= cfg.solver.newton_tol*value(hemisphere)
     end
     (;increments,gains,valid)
 end

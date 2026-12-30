@@ -22,7 +22,13 @@ function pulse(gain; core_depth=4., speed=0.)
     exits = similar(out.outward)
     Rays.advance!(out,old,grid,χ,zeros(n),h,0.;exits)
     F = zeros(S,1,n+1)
-    F[1,2] = gain*C_LIGHT/4
+    # Prescribe the transmitted flux at each thin face so its
+    # constraint is satisfied for a stationary medium.
+    power = π*gain
+    for j in 2:n+1
+        F[1,j] = power*C_LIGHT/(4π*r[j]^2)
+        j<=n && (power *= exp(-grid.length[j]/h))
+    end
     w = (;rθ=r,rcθ=r[2:end].-0.5,dθ=ones(n),chi_m=reshape(χ,1,n),
           Eθ=ones(1,n),f_edd=zeros(S,1,n),uθ=fill(speed,n+1),ur=fill(speed,n+1),
           Aθ=4π.*r.^2,dmθ=grid.volume,Fθ=F)
@@ -50,12 +56,19 @@ end
     lab[2] = π*x
     shift = Rays.split_streaming!(out,grid,χ,h,lab,1.,link.increments)
     @test shift[1] ≈ -π*x/grid.volume[1]/(χ[1]+1/h)
-    @test iszero(shift[2:end])
+    @test maximum(abs,shift[2:end]) <= eps()
     for k in 1:4
         @test abs(Rays.balance(grid,out,χ,zeros(4),h,k)) <= 16eps()*π*x*h
     end
     @test !pulse(-1.01).link.valid
-    @test all(isone,pulse(x;core_depth=0.).link.gains)
+    @test all(isone,pulse(0.;core_depth=0.).link.gains)
+    # The flux iterate may differ from the ray sweep even on a transparent
+    # face. Its value and derivative must not jump as the tie saturates.
+    for depth in (0.,0.2-1e-4,0.2,0.2+1e-4,2.0-1e-4,2.0,2.0+1e-4)
+        correction(gain) = pulse(gain;core_depth=depth).link.increments[2]
+        @test correction(x) ≈ π*x
+        @test ForwardDiff.derivative(correction,x) ≈ π
+    end
     # On a partial tie, follow the entire discrepancy of the actual
     # lab power. Nothing is left to store in the transparent receiver.
     for depth in (0.25,1.,1.75), gain in (-0.25,0.25)
