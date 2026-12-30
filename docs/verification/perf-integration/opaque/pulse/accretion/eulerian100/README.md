@@ -339,3 +339,37 @@ adjacent dq values, about −22 erg/g/s. The acceleration change at face
 Those changes warrant momentum, equilibrium and spatial refinement checks
 before considering production use. The offline calculation modifies no
 solver, input, or saved state.
+
+### Coupled experiment with the split enabled
+
+Commit 4efa5837 on science-work-split implements the alternative behind
+an opt-in flag. Use the split branch's docs/verification/gravity/split.md
+to generate SPLIT, keeping the original TRIAL controls from the previous
+section. From this science-perf-integration checkout run
+
+    python3 -B "$D/split_summary.py" "$TRIAL" "$SPLIT"
+
+The [paired comparison](precursor/split_summary.csv) checks the two-part
+clock of each step. It gives the largest absolute profile differences
+with their signs and one-based indices. Temperature and density are
+relative to the listed control, face velocity differences are in cm/s,
+energy imbalances are signed sums in erg, and E131 is in erg/cm³.
+The [split runs](precursor/split_steps.csv) used 2.522250354 seconds in
+total. Shell 133 warmed by 0.003923354 K in both partitions. With two
+half steps the imbalance was 7.64e34 erg versus 7.61e34 for the thermal
+correction and 1.04e37 without correction. The largest velocity change
+relative to thermal-only was +0.733 cm/s at face 129. The split changed
+shell 131 IR energy by less than 1.3e−10 erg/cm³ relative to thermal-only.
+The pulse persists. This short test establishes neither a long-term
+temperature recovery nor a timestep improvement.
+
+The isolated branch passed 28 potential derivative and 313 gravity work
+assertions. The pressure-balance benchmark at 24, 48 and 96 cells gave
+mass-weighted RMS velocities of 189.982, 48.575 and 12.210 cm/s at 100 s.
+A discrete stationary star remained within 7.20e−10 cm/s of rest after
+20 steps with and without the split. Both versions passed the 100-zone
+Noh test but the median downstream temperature was 12.96% high for both,
+inside the existing 14% test limit. The temperature error warrants a
+separate resolution study. The tests do not establish shock accuracy
+in the accretion regime. Exclude screened steps 7221 and 7222 from
+timings because that worker yielded its core during testing.
