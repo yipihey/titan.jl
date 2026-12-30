@@ -1554,3 +1554,63 @@ jump gives −0.04784 and −0.04969, versus −0.03320 and −0.03494 on the
 equal-count ramp. Refining the ramp by 16 reduces the magnitudes to
 0.000130 and 0.000145. This is a spatial operator test. The coupled
 mesh experiments must still measure changes in the actual inflow.
+
+## Exact binding of a constant-density shell
+
+    PYTHONPATH=scripts python3 -B "$d/shell_binding.py" "$RUN110" 6046 7114 7190 > check_binding.csv
+    cmp check_binding.csv "$d/shell_binding.csv"
+
+This [offline comparison](shell_binding.csv) changes only how the
+fixed-grid binding functional weights mass within each gas shell.
+For inner and outer radii a,b, define x = a/b, s = 1+x+x², interior
+mass m and shell mass d. Integrating −G M(r) dM/r with uniform shell
+density gives
+
+    U = −G d (A m + B d)
+    A = 3(1+x)/(2 b s)
+    B = 3(2 + 4x + 6x² + 3x³)/(10 b s²).
+
+These forms avoid subtraction of nearly equal radii. For a face with
+enclosed mass M, adjacent shell masses l and h and outward flux F, the
+rate of change of enclosed mass is −F. Differentiating the two affected
+shells gives the following contribution to the binding energy rate.
+
+    F G [(A_left − A_right) M + (2 B_left − A_left) l
+           + (A_right − 2 B_right) h]
+
+Checks include the uniform sphere energy −3GM²/(5R), differences of
+volume-averaged potential including the innermost shell, and simultaneous
+mass transfers of both signs. A centred difference is exact in real
+arithmetic because this functional is quadratic in the enclosed masses.
+No finite-step ledger or production gravity operator is changed.
+
+There is a tradeoff even in the analytic point-mass limit. On a uniform
+log grid of width w the exterior shell coefficient is A evaluated at
+(r,r exp(w)) and the interior coefficient is exp(w) times larger.
+Dividing their difference by the nodal jump sinh(w)/r gives
+
+    shell release / nodal release = 3 / (1 + 2 cosh(w)).
+
+This ratio is below unity for every positive w, independently of the
+common mass flux. The nodal rule already underestimates release in
+smooth free fall. Exact shell integration therefore increases the
+deficit in that region.
+
+Peak columns give the largest absolute fractional deficit at sampled
+inner faces. Combined columns sum spatial gravity, van Leer kinetic and
+viscous heating times the shell transit time, including both bounding
+faces of each shell. Tracer rows use the exact transit time and GM₀/R
+units from the smooth pressureless reference. Run 110 rows use shell
+mass over absolute mean mass flux and erg/g. These are frozen profiles,
+excluding the external halo, pressure work, internal energy advection,
+radiation and changes in the flow during transit.
+
+At the original jump the tracer peak falls from 23.22% to 13.85%,
+but the combined loss falls only 3.5%. On the uniform coarse grid
+the loss rises from 0.03212 to 0.04805. At Run 110 step 7190 the loss
+across shells 144–145 falls from 1.909e11 to 1.217e11 erg/g while
+the loss across shells 146–148 rises from 0.793e11 to 1.227e11.
+Shell 133 alone worsens from 7.90e9 to 8.70e9. Across shells 133–148
+the reduction is only 6.6%. Keep the original binding for the coupled
+mesh comparison. Changing only the binding quadrature cannot resolve
+the smooth-flow inconsistency on both grid regions.
