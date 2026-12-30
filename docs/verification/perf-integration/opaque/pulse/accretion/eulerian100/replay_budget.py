@@ -8,7 +8,8 @@ from cloud_prefix import file_digest, valid_advance
 from compare import rows
 from compare_cloud_states import checkpoint_config, read
 from graded_interval import stamp
-from profiles import RSUN
+from profiles import MSUN, RSUN, shell
+from core_contraction import radius
 from refinement_cost import remaining
 
 
@@ -66,6 +67,18 @@ def structure(state,reference):
     return dict(rho_c=state["rho"][0],T_c=state["T"][0],xH2_c=state["x_chem_2"][0],**diff)
 
 
+def core(state):
+    """Track fixed mass coordinates even if the density crossing moves past the target."""
+    m, r, temp = state["m"], state["r"], state["T"]
+    if (len(m)!=len(r) or len(m)!=len(temp)+1 or m[0]!=0 or r[0]!=0 or
+            any(not (0<=a<b and math.isfinite(b)) for v in (m,r) for a,b in zip(v,v[1:])) or
+            any(not (t>0 and math.isfinite(t)) for t in temp)):
+        raise ValueError("invalid core profile")
+    lo, hi = 1e-4*MSUN, 1e-3*MSUN
+    mean, cells = shell(m, temp, lo, hi)
+    return dict(R_1em3_Rsun=radius(m,r,hi)/RSUN, T_1em4_1em3_K=mean, band_cells=cells)
+
+
 def compare(parent,root,first,last,target,labels):
     inputs = [(i,file_digest(parent/"ck"/f"ck_{i:09d}.h5")) for i in (first,last)]
     cfg,start,initial = read(parent/"ck"/f"ck_{first:09d}.h5",precise=True,include_h2=False)
@@ -92,12 +105,13 @@ def compare(parent,root,first,last,target,labels):
         if (config!=canonical or any(config[section][k]!=v for section,fields in expected.items()
                 for k,v in fields.items()) or t!=(target,0.) or initial["r"]!=state["r"]):
             raise ValueError("changed configuration, endpoint or grid")
-        yield dict(label=label,rtol=base*factor,**work,**structure(state,ref),sha256=file_digest(output))
+        yield dict(label=label,rtol=base*factor,**work,**structure(state,ref),**core(state),sha256=file_digest(output))
 
 
 if __name__=="__main__":
     mode,parent,root = sys.argv[1:]
     case = {"accretion":(5200,5500,136594571930000.,[("opaque",1),("loose",4)]),
+            "contraction":(590,673,136594465318626.,[("native",1),("tight",0.25),("sixtyfour",64)]),
             "depletion":(555,590,136594465184960.,[("native",1),("four",4),("sixteen",16),("sixtyfour",64)])}
     records = list(compare(Path(parent),Path(root),*case[mode]))
     writer = csv.DictWriter(sys.stdout,fieldnames=records[0],lineterminator="\n")

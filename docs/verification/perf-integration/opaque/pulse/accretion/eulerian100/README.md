@@ -2251,3 +2251,33 @@ time zero (9293 versus 4832–4912 K). The contrast extends beyond the
 first cell. The coarse inner band overlaps only four cells. Resolving
 this requires controlled spatial and temporal refinement starting before
 the initial profile difference, with identical physics and cloud inputs.
+
+### Isolating timestep sensitivity during contraction
+
+Run the controlled replay protocol with the same solver, environment and
+verified tables as for depletion. Supply a new empty output location
+(the directory must not yet exist). The contraction phase starts from
+the archived step 590, independently of any depletion trial.
+
+    julia --startup-file=no --gcthreads=1 --project="$SOLVER" --compiled-modules=existing \
+        "$d/molecular_replay.jl" "$LIT" "$RUN108" "$OUT" contraction
+    PYTHONPATH=scripts python3 -B "$d/replay_budget.py" contraction "$RUN108" "$OUT" > contraction_budget.csv
+
+Use the last whole second before the step 673 reference crossing,
+136594465318626 s. This advances 133665.61 s from step 590. The reference
+central density rises from 0.00105729 to 0.05073766 g/cm³. Compare
+native 0.0003125 with 0.000078125 for refinement and 0.02 to test the
+other driver's tolerance at fixed resolution. The tight trial tests
+whether the native result is stable under a further factor of four.
+The loose setting is 64 times the native one. The warmup ends about
+40 s after the parent checkpoint and is excluded. Any failed step,
+backward Euler substitution or restart discrepancy stops this comparison.
+Do not assume that the trials reach the same density at the target time.
+
+The core columns measure radius at 0.001 solar masses and the mean
+temperature and overlapping cell count between 0.0001 and 0.001 solar
+masses using the same volume and mass conventions as core_contraction.
+At the original step 673 those values are 0.368335 solar radii, 33149.5 K
+and 15 cells. The separate late accretion pair above gives a temperature
+difference of 0.0452 K near 101591 K and a radius difference of
+4.13e-8 solar radii. Those late endpoints cannot bound the early error.

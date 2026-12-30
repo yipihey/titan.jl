@@ -41,3 +41,16 @@ class ReplayBudget(unittest.TestCase):
         self.assertEqual(d["T_radius_Rsun"],d["u_radius_Rsun"])
         self.assertEqual(d["F_2_rel_sup"],"")
         self.assertEqual(d["T_rel_sup"],.2)
+
+    def test_core_mass_band(self):
+        from replay_budget import core, MSUN, RSUN
+        # Equal shell densities, with the upper cut halfway through shell two.
+        state = dict(m=[0, .0004*MSUN, .0016*MSUN],
+                     r=[0, RSUN, 4**(1/3)*RSUN], T=[100., 400.])
+        band = core(state)
+        self.assertAlmostEqual(band["T_1em4_1em3_K"], 300.)
+        self.assertEqual(band["band_cells"], 2)
+        self.assertAlmostEqual(band["R_1em3_Rsun"], 2.5**(1/3))
+        for bad in (dict(m=[0,1,2]), dict(r=[0,2,1]), dict(T=[1,float("nan")])):
+            with self.assertRaises(ValueError):
+                core(dict(state,**bad))
