@@ -2316,3 +2316,41 @@ per step. Garbage collection takes below 0.24% of wall time in this
 window. Peak RSS ranges from 7.33 to 7.36 GB. Simultaneous jobs and
 machine load affect timings. Agreement at this early epoch provides
 no evidence of convergence during protostar formation.
+
+## Replaying the fixed-face velocity diagnostic
+
+The two Run 112 checkpoints used here were created before the new fields.
+Use a disposable checkout of df80c158876a93648dc8861e3cf27f1845631fbe
+with its Julia environment. Its src tree matches the recorded 07e74215
+source. The patch below adds only the velocity diagnostics from feaccd54.
+Use absolute paths for SOLVER, RUN112, LIT and OUT. Run these commands
+from the integration checkout with d set to this directory.
+
+    git -C "$SOLVER" apply - < "$d/velocity_export.patch"
+    JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 \
+      julia --startup-file=no --gcthreads=1 --project="$SOLVER" --compiled-modules=existing -O1 \
+      "$SOLVER/scripts/export_checkpoints.jl" "$RUN112" "$OUT/export" --h2-tables "$LIT" --steps 189,205
+    PYTHONPATH=scripts python3 -B "$d/velocity_export.py" "$RUN112" "$OUT" > "$OUT/check.csv"
+    cmp "$d/velocity_export.csv" "$OUT/check.csv"
+    node test/explorer_velocity.cjs "$OUT/export" "$OUT/check.csv"
+
+OUT must exist and export must be new. The browser check needs Playwright
+and Chromium. The earlier attempt using feaccd54 itself at -O1 rejected
+both frames on exact H₂ population comparison. The original solver with
+the diagnostic patch at -O1 reproduced both population arrays exactly.
+This does not identify the individual source change behind the mismatch.
+Preserve the original solver for older checkpoints.
+
+All 133 original Float32 fields match in both frames. Reconstruct the
+dual mass correction independently from saved radii, velocities and
+densities using the recorded inflow boundary. Of the 416 interior samples,
+all agree at Float32 precision. Momentum divided by mass and velocity
+rate have opposite signs at zone 56 of step 189 and zones 27, 40, 44 and
+49 of step 205. These small instantaneous rates do not establish a
+resolved flow reversal. The mobile browser check at 375 by 812 pixels
+probes a sign difference in each frame, compares every interior CSV
+sample, checks the surface gap and switches to a legacy layout.
+
+Run 112 used the CPU slot for these checks while resuming after step
+205. Exclude step 206 of both Run 112 and Run 114 from steady timing
+comparisons because both workers also compiled on restart.

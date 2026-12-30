@@ -1,0 +1,31 @@
+--- a/src/hydro/ResidualAssembly.jl
++++ b/src/hydro/ResidualAssembly.jl
+@@ -1004,5 +1004,5 @@
+     forces = diag_out === nothing ? nothing : (
+         gravity=fill(NaN,nz), pressure=fill(NaN,nz), radiation=fill(NaN,nz),
+-        viscosity=fill(NaN,nz), advection=fill(NaN,nz), net=fill(NaN,nz))
++        viscosity=fill(NaN,nz), advection=fill(NaN,nz), net=fill(NaN,nz), mass_term=fill(NaN,nz))
+     @inbounds begin
+         if bc.inner_kind == :wall || cfg.mesh.regular_centre
+@@ -1058,4 +1058,9 @@
+                 forces.viscosity[j-1] = -value(av_frc / Mj_θ)
+                 forces.advection[j-1] = value((dm_z[j-1]*u_z[j-1] - dm_z[j]*u_z[j]) / Mj_θ)
++                # At a fixed face the dual mass changes by the difference
++                # of the two adjacent zone-centred mass fluxes.
++                if cfg.mesh.mode == :eulerian
++                    forces.mass_term[j-1] = value(-uθ[j] * (dm_z[j-1]-dm_z[j]) / Mj_θ)
++                end
+             end
+             # At the diagnostic state (zero increment) the time term is zero.
+--- a/src/diagnostics/ExplorerFrame.jl
++++ b/src/diagnostics/ExplorerFrame.jl
+@@ -260,4 +260,9 @@
+     end
+     ltdc && _add_parcel_fields!(add!, st.w, cfg.convection.alpha_mlt, sink)
++    if cfg.mesh.mode == :eulerian && !cfg.hydro.hydrostatic
++        mom = sink[:momentum]
++        add!("mom_mass_term", "Mass correction −(u/M) dM/dt at the fixed outer face [cm s^-2]. M is half the sum of adjacent shell masses.", mom.mass_term)
++        add!("mom_du_dt", "Instantaneous velocity rate at the fixed outer face [cm s^-2], outward positive. Momentum rate per mass plus mass correction before Float32 rounding.", mom.net .+ mom.mass_term)
++    end
+     return ExplorerFrameData(F, sn, sv)
+ end
