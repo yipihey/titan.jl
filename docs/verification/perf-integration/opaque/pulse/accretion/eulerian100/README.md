@@ -766,3 +766,36 @@ still needed to isolate geometry from the coupled flow response.
 
 The separate after7274 experiment yielded its core during step 7274
 for this reconstruction. Exclude that step from wall timing as well.
+
+## HD heating in the cold shell
+
+Use 513e1db7 with its after7274 archive. Run the second command from
+the integration checkout. OUT must be a fresh path.
+
+    OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 julia -t1 --project=. "$D/shell_budget.jl" "$ARCHIVE" "$LIT" "$OUT" 7255 7274 133 133
+    PYTHONPATH=scripts python3 -B "$D/ir_balance.py" "$OUT" "$ARCHIVE" 133 7255 7274 > "$OUT/ir_balance.csv"
+
+[Shell 133](ir_balance.csv) has T in K, IR energy density E in erg/cm³,
+energy mean opacity in cm²/g and powers in erg/g/s. Positive line power
+heats the gas. Continuum absorption minus emissivity plus line power
+gives the IR term. The explicit H₂ source is separate. The line column
+includes HD and atomic bound-bound exchange. The HD estimate uses
+Float32 Explorer abundances except for checkpoint xH2, because the
+neutral fraction is a small residual. At primordial D/H the smooth
+ratio correction in _doh_from_yp_yd rounds to unity. In this cold MG6
+case the first band extends to 0.7551 eV and contains the full thermal
+Planck energy to machine precision.
+
+Between 4.9685 and 3.6262 K the continuum absorption falls from 1.919
+to 0.431 erg/g/s. The line term rises from 2598 to 9161 while E changes
+by only 0.054%. Reconstructing HD alone matches the entire line term
+within 0.6 parts per million across 20 endpoints. The net specific
+internal energy derivative rises from −5910 to −374 erg/g/s. The HD
+response slows cooling in a shell already cold from mechanical losses.
+
+Both hd_lte and hd_low evaluate at 10 K for all these states. At fixed
+composition and density this freezes HD emissivity j while the inferred
+absorption scales as j E/(a T⁴). This extrapolation is a property of the
+implementation. It cannot establish a physical low-temperature equilibrium.
+No rate or temperature floor was changed. Exclude step 7275 from timing
+because the IR worker yielded its core twice for these diagnostics.

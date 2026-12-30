@@ -94,6 +94,14 @@ function report(root,lit,out,first,last,lo=131,hi=135)
                       e_inner=w.e_face[k],e_outer=w.e_face[k+1])
                 @assert all(isfinite,values(flux)) && flux.dm>0
                 Experiment.append_row(joinpath(out,"flux.csv"),flux)
+                # The Planck mean in Explorer can differ from the energy mean
+                # in the incident IR field. Keep line exchange separate.
+                continuum=Res._group_exchange(w,s.old,1,k,1.,cfg.radiation.compensated_exchange)
+                line=-w.Λ_line[1,k]/w.dθ[k]
+                ir=(;step,k,E=w.Eθ[1,k],kap_E=w.kap_E[1,k],emiss=w.emiss[1,k],
+                    continuum,line)
+                @assert all(isfinite,values(ir)) && continuum+line==r.ir
+                Experiment.append_row(joinpath(out,"lines.csv"),ir)
                 @assert all(isfinite,values(row))
                 Experiment.append_row(joinpath(out,"rates.csv"),row)
                 if prev!==nothing
