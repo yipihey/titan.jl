@@ -198,15 +198,27 @@ class Supervisor(unittest.TestCase):
             with patch.object(sys,"argv",args+flags), self.assertRaisesRegex(ValueError,"refine-"):
                 cli.main()
         self.assertFalse(out.exists())
-        argv = args + ["--refine-band","5","6","2","--refine-log","4","2"]
+        argv = args + ["--refine-band","5","6","2","--refine-log","3","2","--grade-log","2"]
         meta = {"files": {}, "git": "test", "args": argv[1:]}
         def worker(*cmd):
             self.assertIn("--refine-band=5,6,2", cmd)
-            self.assertIn("--refine-log=4,2", cmd)
+            self.assertIn("--refine-log=3,2", cmd)
+            self.assertIn("--grade-log=2", cmd)
             (out / "status.toml").write_text('step=1\nstate="target"\n')
         with (patch.object(sys,"argv",argv), patch.object(cli,"provenance",return_value=(meta,b"")),
               patch.object(cli,"julia",worker), patch.object(sys,"stdout",io.StringIO())):
             cli.main()
+
+    def test_grade_requires_both_sides_of_prefix(self):
+        out = self.root / "unused"
+        args = ["titan","run","z19","--out",str(out),"--nz","12"]
+        for flags in (["--grade-log","1"],["--bisect-log","3","--grade-log","0"],
+                      ["--refine-log","2","4","--grade-log","4"],
+                      ["--bisect-log","1","--grade-log","3"],
+                      ["--refine-log","4","2","--refine-band","5","6","2","--grade-log","2"]):
+            with patch.object(sys,"argv",args+flags), self.assertRaisesRegex(ValueError,"grade-log"):
+                cli.main()
+        self.assertFalse(out.exists())
 
     def test_log_bisection_requires_space_and_a_log_grid(self):
         out = self.root / "unused"

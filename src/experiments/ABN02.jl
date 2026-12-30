@@ -105,6 +105,8 @@ grid, `core_cells` of the `nz` shells divide the radius from zero to the
 inner edge of the logarithmic grid into equal widths. `refine_log=(N,P)`
 divides each of the first N logarithmic shells into P equal log widths.
 `bisect_log=N` is the original spelling for `refine_log=(N,2)`.
+With `grade_log=N`, vary log width linearly across the last N refined
+and first N unrefined shells before the optional band subdivision.
 An optional `refine_band=(first,last,subparts)` subdivides a contiguous
 range of one-based shells after the prefix subdivision, excluding core cells.
 The extra shells count toward `nz`. With `spacing=:sinh`
@@ -129,6 +131,7 @@ function build_abn02_state(;
     core_cells::Int = 1,
     bisect_log::Int = 0,
     refine_log::Union{Nothing,Tuple{Int,Int}} = nothing,
+    grade_log::Int = 0,
     refine_band::Union{Nothing,NTuple{3,Int}} = nothing,
     spacing::Symbol = :log,
     support_msun::Union{Nothing,Real} = nothing,
@@ -169,6 +172,8 @@ function build_abn02_state(;
     minimum_count = isnothing(refine_log) ? 0 : 1
     parts>=2 && minimum_count <= count <= (parent_nz-core_cells)÷parts ||
         throw(ArgumentError("Log subdivision must fit the available shells"))
+    0 <= grade_log <= min(count*parts,parent_nz-core_cells-count*parts) ||
+        throw(ArgumentError("Grading needs enough shells on each side of the log subdivision"))
     count > 0 && (spacing !== :log || inner_radius === nothing) &&
         throw(ArgumentError("Logarithmic subdivision needs a logarithmic grid"))
     spacing === :sinh && (inner_radius === nothing || core_cells != 1) &&
@@ -312,6 +317,17 @@ function build_abn02_state(;
             end
         end
         st.r[parent_nz+1] = R_out
+        if grade_log > 0
+            # Integrate a linear log-width ramp from 1 to parts. The integral
+            # is N*(1+parts), so the two bounding faces remain unchanged.
+            N = grade_log
+            left = core_cells + 1 + count*parts - N
+            span = log(st.r[left+2N]/st.r[left])
+            for q in 1:(2N-1)
+                fraction = (q + (parts-1)*q^2/(4N))/(N*(1+parts))
+                st.r[left+q] = st.r[left]*exp(span*fraction)
+            end
+        end
         if refine_band !== nothing
             # Populate backwards so original faces are copied bit for bit.
             lo,hi,n = refine_band
@@ -468,7 +484,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, bisect_log=0, refine_log=nothing, refine_band=nothing, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, matched_ir=false, reconstruct_ir=false, ir_rings=1, h2_tables=nothing, h2_spectrum=nothing, include_convection::Bool=true, support_msun=nothing)
+                    core_cells=1, bisect_log=0, refine_log=nothing, refine_band=nothing, grade_log=0, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, matched_ir=false, reconstruct_ir=false, ir_rings=1, h2_tables=nothing, h2_spectrum=nothing, include_convection::Bool=true, support_msun=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -481,7 +497,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, matched_ir, reconstruct_ir, ir_rings, mesh_mode, solver, h2_tables, h2_spectrum, core_cells, bisect_log, refine_log, refine_band, spacing, support_msun, include_dm=true, include_convection,
+    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, matched_ir, reconstruct_ir, ir_rings, mesh_mode, solver, h2_tables, h2_spectrum, core_cells, bisect_log, refine_log, refine_band, grade_log, spacing, support_msun, include_dm=true, include_convection,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

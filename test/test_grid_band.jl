@@ -26,3 +26,29 @@ using Test, Titan
     @test_throws ArgumentError Titan.ABN02.production(:z19;spacing=:sinh,refine_band=(2,5,2))
     @test_throws ArgumentError Titan.ABN02.production(:abn02;refine_band=(2,5,2))
 end
+
+@testset "Smooth logarithmic prefix transition" begin
+    opts = (;core_cells=4,refine_log=(35,4),inner_rsun=0.02316917068133499,
+            cloud_msun=20000.,support_msun=72.48364088190752)
+    a = Titan.ABN02.production(:z19; nz=209,opts...).st
+    for n in (1,4,8)
+        b = Titan.ABN02.production(:z19; nz=209,opts...,grade_log=n).st
+        l,h = 145-n,145+n
+        @test a.r[1:l] == b.r[1:l]
+        @test a.r[h:end] == b.r[h:end]
+        @test a.m[end] == b.m[end]
+        @test b.m[1] == b.u[1] == b.r[1] == 0.
+        @test all(>(0.),diff(b.m))
+        w = log.(b.r[l+1:h]./b.r[l:h-1])
+        @test all(>(0.),diff(w))
+        unit = log(a.r[h]/a.r[l])/(5n)
+        @test w ≈ unit .* (1 .+ 3 .* ((1:2n) .- .5) ./ (2n)) rtol=1e-13
+        c = Titan.ABN02.production(:z19;nz=233,opts...,grade_log=n,refine_band=(117,140,2)).st
+        @test c.r[[1:116;117:2:165;166:234]] == b.r
+    end
+    for n in (-1,1,5)
+        @test_throws ArgumentError Titan.ABN02.production(:z19;nz=10,grade_log=n)
+    end
+    @test_throws ArgumentError Titan.ABN02.production(:z19;nz=12,refine_log=(2,4),grade_log=4)
+    @test_throws ArgumentError Titan.ABN02.production(:z19;nz=12,bisect_log=1,grade_log=3)
+end
