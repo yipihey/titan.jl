@@ -537,3 +537,50 @@ result is specific to the fixed mesh and trajectory tested here.
 The separate after7274 continuation yielded its core for this audit for
 117 seconds during step 7260. Exclude that step from wall comparisons.
 Run 110 continued uninterrupted.
+
+## Spatial sensitivity of the gravity correction
+
+    python3 -B "$D/face_refinement.py" "$ARCHIVE" 7200 7255 > face_refinement.csv
+    python3 -B "$D/face_refinement.py" "$RUN110" 7115
+    python3 -B "$D/face_refinement.py" "$S" 7109 7110
+
+Use through7274 as ARCHIVE and the original screened only6046 as S.
+This is a local truncation study of the self-gravity operator at a single
+face at a time. It does not evolve a finer mesh. Indexing starts at one.
+With M the average adjacent cell mass, g the magnitude of gravitational
+acceleration, A the face area and J the discrete jump in binding energy
+per unit mass, gravitational transport balances kinetic work when the
+mass flux uses density ρ* = M g / (A J). This is a diagnostic reference,
+not a proposed flux. In particular ρ* need not be a consistent upwind
+reconstruction near shocks.
+
+Preserve the face radius, velocity and enclosed mass. For inflow, fit
+the three shell averages used by graded_face with two independent local
+profiles. The power fit is a monotone constant plus a power of radius,
+using the geometric progression of successive density differences on a
+log grid. The quadratic is in volume coordinate and can turn around in
+the farthest shell. Treat it as a sensitivity check. Both integrate
+analytically over the original and subdivided shells. Each native result
+must reproduce the independent binding derivative in gravity.py.
+Refinement divides the local log spacing by the tabulated factor.
+Different faces use different fits and cannot be assembled into a
+single refined solution.
+
+The two dimensionless columns split ρ_flux/ρ* − 1 at the fitted face
+density. Reconstruction is (ρ_flux − ρ_fit)/ρ*. Geometry is ρ_fit/ρ* − 1
+and includes the mass averaging and potential quadrature. Multiply their
+sum by −u g to obtain the signed specific heating rate in erg/g/s at
+the face. Each neighboring cell receives half this rate.
+
+At step 7255, face 133 contributes −187,937 erg/g/s before partition.
+At half spacing the power fit gives −48,269 and the quadratic −29,191.
+At quarter spacing these fall to −12,152 and −5,985. The power fit
+attributes 42% of the native deficit to reconstruction and the quadratic
+82%. Both imply substantial sensitivity to spatial resolution. Neither
+identifies a unique subcell density. Check the whole coupled shock on a
+finer grid before drawing conclusions about the temperature trajectory.
+
+The effect predates the IR experiment. At Run 110 step 7115 the same
+face gives −185,219 erg/g/s. The screened steps bracketing its clock
+give −185,203 and −185,208. Shell 133 is still 61.16 K in Run 110
+at that step (cold.py), well before the experimental 4.97 K endpoint.
