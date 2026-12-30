@@ -1225,3 +1225,71 @@ finite-volume mass conservation residual. The lowest sampled central
 density is 94.287% of the starting density. At the endpoint it is
 111.864%. These early checks do not cover the subsequent chemistry
 front or the accretion shock.
+
+## Force resolution during the central reversals
+
+From the integration checkout, use the Run 108 and 113 directories
+with checkpoints and every Explorer frame through accepted step 77.
+This includes the actual endpoint just beyond 0.5 initial free-fall
+times, whereas central_wave.csv ends at the interpolated half time.
+
+    d=docs/verification/perf-integration/opaque/pulse/accretion/eulerian100
+    PYTHONPATH=scripts python3 -B "$d/wave_forces.py" "$RUN108" "$Z233" > forces.csv
+    node "$d/wave_check.cjs" forces.csv "$RUN108" "$Z233" > wave_check.csv
+
+The [comparison](wave_check.csv) covers the first 190 parent outer
+faces. Each parent boundary inside the refined band maps to the
+second daughter's outer face. The suffix flips records the first
+sample on the new side of zero, counting a positive versus nonpositive
+transition. The [examples](wave_examples.csv) show parent shells
+1, 140, 176 and 186 at steps 41, 53, 63 and 69. Rate is face u/r
+times that run's initial central free-fall time. Pressure, radiation,
+viscosity, advection and net are signed momentum rates per dual mass
+divided by the magnitude of inward gravity. Net includes advection.
+A velocity derivative also depends on the changing dual mass.
+
+**Two different precision measures.** With dual mass M, face area A
+and gravitational acceleration g, the pressure difference required to
+balance gravity alone is |g|M/A. Divide by the smaller adjacent Float64
+pressure spacing for gravity_units. Divide the measured pressure
+acceleration times M/A by the same spacing for pressure_units. In
+the Explorer the precision ratio instead divides 2⁻⁵² times the
+larger pressure by |g|M/A. Large Explorer values warn of poor
+resolution. The two quantities need not be exact reciprocals.
+
+The diagnostic uses checkpoint radii, densities, temperatures and
+face velocities with Explorer Mach numbers, turbulent pressure ratios
+and instantaneous forces. It checks that the state rounds to the
+published profile and verifies the signed force sum within Float32
+rounding. For these primordial runs the residual defines cₛ² = 5P/(3ρ).
+Infer P from that identity and multiply by 1 + P_turb/P. The inferred
+pressures determine the spacing only. Differences come from the
+stored pressure acceleration. Reject a spacing if the inferred pressure
+could straddle a power of two under the Float32 rounding allowance.
+The browser calculation uses the Float32 profile geometry and velocities.
+Its largest relative difference from the checkpoint-based precision
+ratio was 5.14e−6. All 29,640 comparisons agree on whether the ratio
+is at least one. This checks the display calculation, not the absolute
+accuracy of the pressure gradient.
+
+On both grids the gravity-balancing difference stays below one
+spacing on outer faces 1–55, straddles one on face 56, and remains
+above one from face 57 through 190. One spacing is still too little
+for a precise force. At step 41, Run 113's first face needs about
+0.00157 spacings but the pressure term corresponds to −2 spacings.
+The first-face net momentum rate changes sign 39 times in Run 108
+and 31 in Run 113. Interpreting these as physical accelerations
+would overstate central oscillations.
+
+At the outer edge of parent shell 140 the required difference is
+over 36,000 spacings on both grids. In Run 113 at the four velocity
+reversals the pressure term is respectively 1.512, 0.069, 2.198
+and 0.406 times inward gravity. Net is +0.512, −0.932, +1.193 and
+−0.594. Pressure support varies enough to account for the direction
+changes there. All common faces through parent 179 share the same
+velocity reversal steps. The net momentum rate switches outward at
+step 34 on parent 186, 35 on 184, 36 on 182 and 39 on 140. However,
+parent 140 already had a shorter outward episode on steps 33–35,
+and the later switches have different orderings. The data do not
+establish a unique source or propagation speed. No force term was
+smoothed or removed.

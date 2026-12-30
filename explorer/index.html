@@ -2936,6 +2936,8 @@ async function loadRun(e, retry=true) {
       ]) {
         if (!f[term] || !f.mom_gravity) continue;
         desc[key] = label + " at the outer face / |gravity|, outward positive. Derived from Float32 forces. Zero gravity is undefined.";
+        if (precision && key==="pressure_support")
+          desc[key] += " Check Pressure precision / |gravity| below. Near or above one, rounding of adjacent pressures can obscure the sign and size of support.";
         f[key] = mapZones(f[term],(a,j)=>{
           const g = f.mom_gravity[j];
           return finite(a) && finite(g) && g !== 0 ? a/Math.abs(g) : NaN;
