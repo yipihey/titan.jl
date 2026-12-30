@@ -1,0 +1,13 @@
+--- a/src/hydro/IRPower.jl
++++ b/src/hydro/IRPower.jl
+@@ -45,7 +45,9 @@
+     project(x) = S === Float64 ? value(x) : x
+     for k in 2:n
+         wt = _face_tie(w,1,k,cfg.radiation)
+-        weight = project(1-wt)
++        # Diagnostic with prescribed moments. Pass the entire discrepancy
++        # downstream wherever the face power is independently prescribed.
++        weight = isone(value(wt)) ? zero(S) : one(S)
+         # A transparent core needs no matching or propagated corrections.
+         propagating |= !iszero(value(weight))
+         propagating || continue

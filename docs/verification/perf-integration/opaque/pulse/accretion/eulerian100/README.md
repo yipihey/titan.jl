@@ -464,3 +464,5 @@ the short-step pulse is physical. Check the angular sweep response
 to timestep with stationary material and identical initial radiation
 before considering changes to the controller. Exclude screened step
 7245 from wall comparisons because its worker yielded to these replays.
+
+The [fixed-gas diagnostic](frozen/README.md) isolates the repeated IR pulse at a partially matched face and tests an offline alternative.
