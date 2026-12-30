@@ -305,3 +305,63 @@ environment for exact restarts.
 to the timestep error by four while retaining the gas and chemistry
 weights. It tests the short pulse starting at step 5300. The longer
 accretion interval above has only been tested with global changes.
+
+## Sampling and optical transit across the first decline
+
+The [optical energy comparison](optical_energy.csv) uses all 217.84 days
+of curves.csv with the unscheduled screened control (opaque). L125 is
+the group 2 luminosity crossing the outer face of shell 125. At 0.00125,
+the L125 signed integral changes by −0.0445%. Integrating the absolute
+difference instead gives 0.128% of control energy. The latter splits
+linear segments at zero crossings to avoid cancellation. Both use
+piecewise linear endpoint histories, not solver-stage energy ledgers.
+At 0.02 the L169 integral changes by +0.0500%, comprising +0.370% from
+resampling the control on the trial clocks and −0.320% from changing
+values at those clocks. The unsigned difference reaches 0.979%.
+Total energy alone is an insensitive test of pulse fidelity.
+
+The [transit comparison](optical_transit.csv) tests how the first pulse
+falls between shells 162 and 169. Each trial supplies its own input
+L162 and accepted steps. All use the verified step 5200 group 2 energy
+profile. The [vacuum calculation](../../../../graded-transfer/options/cloud209/branch/front/streaming/pulse/README.md#independent-vacuum-propagation-check)
+isolates a radial beam, without exchange, gas motion or angular spread.
+The analytic light travel time is 67.47 hours. Compare each descending
+crossing using a linear time estimate and the extrema obtained by
+subtracting the two step brackets. The 150, 200 and 250 solar luminosity
+levels sample the interior of the decline and cross once in each record.
+
+| Control path | Lag at 250 (h) | Lag at 200 (h) | Lag at 150 (h) |
+|---|---:|---:|---:|
+| Recorded group 2 | 45.91 | 51.36 | 58.02 |
+| Thin outer-area vacuum limit | 45.87 | 51.29 | 57.93 |
+| Same, 16 time subdivisions | 45.86 | 51.29 | 57.93 |
+| Also split each shell into 4 | 60.24 | 63.05 | 66.20 |
+| Also split each shell into 16 | 65.40 | 66.42 | 67.50 |
+| Mean area, original steps and shells | 57.10 | 64.65 | 73.83 |
+
+The observed 200-level bracket is 50.42–53.41 hours. The coarse
+vacuum replay differs from the measured outlet by at most 0.326 solar
+luminosities at accepted times after one light crossing. The solver's
+thin radial limit pairs shell-mean energy density with outer face area.
+Its reduced residence time explains much of this early decline in
+the benchmark. Shorter timesteps alone leave that spatial error.
+Mean area improves the central timing but leaves substantial smearing.
+A level crossing in an evolving medium does not measure signal speed.
+No production transport change follows from this vacuum test alone.
+
+outer4 and outer16 refine only time. The split models also use 16 time
+subdivisions and conserve each initial shell energy by distributing it
+uniformly in radial length. All models use the same linear input between
+accepted times. The delayed model evaluates the exact translation
+on the output clocks, so interpolated lags can differ slightly from
+the analytic delay. Peak and absolute area differences use the recorded
+outlet after one light travel time as reference. Times in the file are
+seconds and luminosities are solar.
+
+    v=docs/verification/perf-integration/opaque/pulse/accretion
+    p=docs/verification/graded-transfer/options/cloud209/branch/front/streaming/pulse
+    export PYTHONPATH=scripts:"$p"
+    python3 -B "$v/optical_transit.py" "$B" transit > "$v/optical_transit.csv"
+    python3 -B "$v/optical_transit.py" "$B" energy > "$v/optical_energy.csv"
+    python3 -B -m unittest discover -s "$v" -p 'test_*.py'
+    python3 -B -m unittest discover -s "$p" -p 'test_*.py'
