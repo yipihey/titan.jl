@@ -584,3 +584,99 @@ The effect predates the IR experiment. At Run 110 step 7115 the same
 face gives −185,219 erg/g/s. The screened steps bracketing its clock
 give −185,203 and −185,208. Shell 133 is still 61.16 K in Run 110
 at that step (cold.py), well before the experimental 4.97 K endpoint.
+
+## Upstream spacing change at 196 solar radii
+
+Use Run 110 as RUN110 and only6046 as S. These checks read saved
+checkpoints. The smooth-flow calculation runs entirely offline.
+
+    export PYTHONPATH="$PWD/scripts"
+    python3 -B "$D/spacing.py" "$RUN110" 6046 6603 6881 7114 7126 > transition.csv
+    python3 -B "$D/spacing.py" "$S" 6602 6603 6879 6880 7108 7109 7120 7121 > screened_transition.csv
+    python3 -B "$D/spacing.py" > spacing.csv
+    python3 -B "$D/spacing.py" --bands > band_jumps.csv
+    python3 -B "$D/mass_path.py" "$RUN110" "$S" > mass_path.csv
+    python3 -B -m unittest discover -s "$D" -p 'test_*.py'
+
+Face 145 is the inner edge of shell 145. The log spacing increases by
+four there. The [measured deficit](transition.csv) is the signed sum
+of gravitational force power and binding-energy derivative divided by
+force power for transport through that face. Positive values require
+internal energy removal under the current compatible-work rule.
+Gravity, kinetic and viscosity are specific heating rates in erg/g/s for
+the shell exterior to that face, including both of its faces. Transit
+time is shell mass divided by absolute mean face mass flux. These terms
+use gas self-gravity and omit the external halo. Temperatures are kelvin.
+
+At Run 110 step 7114, face 145 is infalling at 99.01% of the local
+point-mass free-fall speed. The deficit is 23.908% there versus 0.683%
+at 144 and 4.563% at 146. The screened checkpoints 7108 and 7109
+bracketing this time both give about 23.91%. The large deficit already
+exists at step 6046 when shell 145 is still at 1597 K.
+
+### Smooth pressureless reference
+
+Set GM₀ = 1 and the transition radius R = 1. Use inward speed sqrt(2/r)
+and density proportional to r^(-3/2), giving constant mass flow. Use exact
+shell means and enclosed gas masses with ρ(R)R³/M₀ = 1e−12, also checking
+1e−14 against the analytic tracer limit. This isolates spatial work in a
+smooth prescribed field. There is no temperature or shock in this test.
+
+For adjacent faces l < r < h, the ratio of binding transport to the
+magnitude of force work at r, using the exact density at r, is
+
+    C = (3/2) (r/l − r/h) / [(h/r)^(3/2) − (l/r)^(3/2)].
+
+This follows by dividing area times face density times the centred
+potential difference by the nodal mass times acceleration. Column
+geometry is 1 − C. Reconstruction adds C times one minus the ratio
+of reconstructed to exact face density. With log widths a and b on the
+inside and outside, 1 − C = 5(b − a)/4 plus second-order terms. A fixed
+width ratio across refinement therefore leaves a first-order face error.
+
+[Results](spacing.csv) cover a common log span of 20 inner widths
+(0.06459370915909526 each). The native jump produces 23.22% deficit,
+21.94 percentage points from geometry alone. The maximum is taken over
+the inner faces of the sampled shells. Gravity and kinetic are signed
+specific energy increments normalized by GM₀/R. They use the exact
+flow transit time of each shell with frozen spatial terms, including
+both boundary contributions. They are not a coupled gas budget.
+
+At equal count (eight shells), delaying the jump by four fine widths
+gives 23.22% peak deficit and −0.04784 combined increment. Increasing
+the log widths linearly instead gives 7.20% and −0.03320. On repeated
+refinement peak deficit approaches first order at the jump and second
+order on the ramp. Integrated increments approach second order in both
+cases. A short ramp still leaves appreciable cooling.
+
+The [nested pilot grids](band_jumps.csv) all retain face 145. In smooth
+infall the 233-zone band also introduces −3.99% and +4.16% deficits
+at parent faces 117 and 141. These are reference-flow estimates only.
+The nested test can probe sensitivity near the shock, but cannot settle
+the upstream error. Compare a mesh with continuous grading over the full
+infall region before relying on cold gas temperatures.
+
+### Inward mass paths
+
+[Mass paths](mass_path.csv) sample the same enclosed gas mass as it
+passes successive shell mass midpoints. Use the midpoint of shell 133
+at Run 110 step 7114 for the first comparison, then the midpoint at
+screened step 7274 for the later path. Explorer frames locate candidate
+crossings. Float64 checkpoints must bracket each one. Interpolate
+linearly in the midpoint enclosed mass between the two listed steps.
+Seconds start at the midpoint of shell 148 on each path. Columns T_left
+and T_right are the two bracketing temperatures. These are Eulerian
+samples at fixed mass, subject to mixing, advection error and temporal
+resolution. They do not represent a separately evolved parcel.
+
+| Mass (solar) and history | T146 | T145 | T144 | T133 |
+|---|---:|---:|---:|---:|
+| 0.443433 Run 110 | 1732 | 845 | 201 | 61.14 |
+| 0.443433 screened | 1732 | 846 | 202 | 61.34 |
+| 0.447501 screened | 1730 | 804 | 134 | 4.94 |
+
+The later path takes 1.945e6 seconds from 144 to 133. Most of its
+temperature drop precedes the near-shock shell. The association with
+spacing and the smooth-flow deficit motivate a controlled change of
+mesh. Neither measures how much of the drop is caused by gravity work
+once advection, pressure, radiation and chemistry respond.
