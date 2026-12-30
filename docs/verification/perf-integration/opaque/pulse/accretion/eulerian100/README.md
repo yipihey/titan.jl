@@ -1888,12 +1888,12 @@ during validation affected these steps.
 
     python3 -B dissociation_modes.py "$FRESH100" "$NZ100" "$RUN108" > dissociation_modes.csv
 
-FRESH100 here is the new launch through step 175. SHA256 of the header
-and first 175 data lines of steps_eulerian.csv is
-fca231f1f054daa41f0df544c88f302e67a7e2f2b6cb0b04da5b897613efebe5.
+FRESH100 here is the new launch through step 232. SHA256 of the header
+and first 232 data lines of steps_eulerian.csv is
+39afefaf27b417546ad439ff2ec59976ce9e329aefb9673d469ad7948268d06d.
 NZ100 denotes the archived 4294-step trajectory. Run 108 is the parent
 of Run 110. Its H₂ and H⁺ profiles agree after Float32 conversion with
-the original checkpoints on both sides of all five upper crossings.
+the original checkpoints on both sides of all seven upper crossings.
 
 Use the first observed upward crossing of each central gas density
 in g/cm³. Compare temperatures and chemical fractions by linear
@@ -2209,3 +2209,45 @@ Total H₂ escape differs by only 3.19e-7 fractionally, while the optical
 flux at 50.487 solar radii falls from 8.667e9 to 8.301e9 erg cm⁻² s⁻¹
 at the same endpoint. See the [local pulse analysis](../README.md#local-gas-response-during-the-pulse)
 for the time history. This interval alone cannot select a global tolerance.
+
+## Contraction at fixed enclosed gas mass
+
+    h5diff "$FRESH100/ck/ck_0000000.h5" "$NZ100/ck/ck_0000000.h5"
+    python3 -B core_contraction.py "$FRESH100" "$RUN108" "$RUN110" > core_contraction.csv
+
+Use the same launch as fresh_accretion.py with checkpoints 175, 200 and
+225. The archived and fresh 100-zone initial checkpoints compare equal
+with h5diff. File hashes differ. The first printed timestep difference
+is step 8. Equal initial data alone do not establish identical solvers.
+
+The additional 0.015 to 0.05 g/cm³ row in dissociation_modes.csv spans
+two preceding rows. Exclude it when summing disjoint intervals. Across
+that interval the fresh and archived 100-zone histories take 729458.7
+and 676082.8 simulated seconds by interpolation, versus 30690.0 for
+Run 108. Even the shortest sampled 100-zone bracket exceeds the longest
+209-zone bracket by a factor of 20. Within that interval the time spent
+below 0.02 on first passage changes from 53341 s in the archive to
+323485 s in the fresh run. Refinement should measure both passages.
+The archive has no backward Euler steps here.
+
+Set the local clock to zero at the first crossing of the fresh step 175
+central density (0.0150568 g/cm³), interpolating in log density. The
+age rows retain both neighboring checkpoints at equal elapsed time.
+Density rows instead bracket the first crossing of each anchor density.
+The duplicate first brackets are intentional. At the verified step 681
+fork follow Run 110. Use uniform density and temperature per cell to
+invert enclosed mass and mass-average temperature in each band.
+Boundary cells can contribute to adjacent bands. The cells column counts overlaps.
+These are snapshots of enclosed gas mass, independent of surface labels.
+
+At 0.001 solar masses the fresh radius falls from 0.586 to 0.554 solar
+radii over 183757 s. The 209-zone radius falls from 0.559–0.569 to
+0.282–0.283. At that time the band from 0.0001 to 0.001 solar masses
+averages 25963 K versus 45413–45535 K. At matched central density
+instead, the 209-zone radius is still 0.533–0.541 and the band averages
+23254–23591 K. The temperature ordering reverses. At the outer band
+from 0.002 to 0.004 solar masses the temperatures already differ at
+time zero (9293 versus 4832–4912 K). The contrast extends beyond the
+first cell. The coarse inner band overlaps only four cells. Resolving
+this requires controlled spatial and temporal refinement starting before
+the initial profile difference, with identical physics and cloud inputs.

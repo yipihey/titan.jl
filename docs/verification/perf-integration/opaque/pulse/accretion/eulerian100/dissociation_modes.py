@@ -10,7 +10,7 @@ from collapse import MH
 from compare import rows
 from profiles import checkpoint
 
-LIMITS = (1e-12, 1e-11, 1e-8, 1e-3, 0.01, 0.015)
+LIMITS = (1e-12, 1e-11, 1e-8, 1e-3, 0.01, 0.015, 0.02, 0.05)
 
 
 def samples(root, nz):
@@ -90,7 +90,9 @@ if __name__=="__main__":
             track.append(row)
             if row[4]>=LIMITS[-1]:
                 break
-        for record in intervals(track):
+        # Bracket the full plateau directly so the intermediate crossing
+        # uncertainty is not counted twice.
+        for record in (*intervals(track), *intervals(track, (0.015, 0.05))):
             if n==209:
                 # Cross-check both endpoints against the solver checkpoint.
                 for step in (record[3]-1, record[3]):
