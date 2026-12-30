@@ -195,3 +195,60 @@ corrects gravity work. The 100-zone snapshots have TOV 1PN enabled and
 compatible gravity work disabled. Titan currently restricts that correction
 to Newtonian gravity. Isolate the correction with otherwise identical
 Newtonian simulations before considering a change to the 1PN treatment.
+
+## Controlled upstream replay at 100 zones
+
+Run the following from the science branch root with Julia 1.12.6,
+h5dump, the NZ100 directory and verified H2 and CIA data under LIT.
+OUT must be a new path. The replay expects the specific step 375 input
+identified by SHA-256. It uses no later states from that calculation.
+
+    D="$PWD/docs/verification/perf-integration/opaque/pulse/accretion/eulerian100"
+    mkdir -p "$OUT/src" "$OUT/input"
+    git archive 82ab073677c743d33ebe257f56a8bd20f839e64e | tar -x -C "$OUT/src"
+    cp docs/verification/abn02-manifest.toml "$OUT/src/Manifest.toml"
+    patch "$OUT/src/Manifest.toml" < "$D/replay/manifest.patch"
+    cp "$NZ100/ck/ck_0000375.h5" "$OUT/input/"
+    export JULIA_NUM_THREADS=1 JULIA_NUM_PRECOMPILE_TASKS=1
+    export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
+    julia --startup-file=no --gcthreads=1 --project="$OUT/src" --compiled-modules=existing \
+        "$D/replay.jl" "$OUT/input/ck_0000375.h5" "$LIT" "$OUT/pair1"
+    python3 -B "$D/replay_summary.py" "$OUT/pair1"
+
+Both branches replace TOV 1PN with Newtonian gravity and set nchunks
+to one. The ABN02 production constructor supplies the original driver's
+sinh-grid boundary, including the halo. The grid must match exactly.
+Each branch starts with a fresh H2 coupling workspace and the same
+checkpoint state. Only compatible_gravity_work differs between paired
+solves. Require TR-BDF2 to take every prescribed duration, land on the
+same two-part clock and round-trip each final checkpoint exactly.
+These local perturbations are separate from the continuous calculation.
+
+| Steps over 16,384 s | Uncorrected imbalance (erg) | Corrected imbalance (erg) | Zone 37 temperature change (%) |
+|---:|---:|---:|---:|
+| 1 | 2.961392e41 | 8.585e33 | −1.13939 |
+| 2 | 2.961384e41 | 2.268e34 | −1.13946 |
+| 4 | 2.961381e41 | 3.387e34 | −1.13947 |
+
+Imbalance is the signed sum of dE + boundary work − net sources from
+the TR-BDF2 ledger, including line losses. The stored-energy normalization
+alone hides this defect. The uncorrected four-step imbalance exceeds
+the net flux term (3.935e40 erg) by a factor of 7.5. Dividing by elapsed
+time gives 1.8075e37 erg/s, within 0.2% of the instantaneous all-interior-face
+Newtonian estimate of 1.8108e37 erg/s. The remaining corrected imbalance
+does not decrease with refinement. Its origin is unresolved.
+
+Zone 37 spans 13.81–18.32 solar radii. It starts at 8527.81 K and ends
+at 8590.29 K without the correction and 8492.40 K with it on four steps.
+The central temperatures differ by only 0.054 K. The correction changes
+local heating. Its long-term effect on the radius and the physical
+accuracy of the heat distribution remain open. This comparison does
+not validate TOV energy accounting.
+
+See replay/steps.csv and replay/summary.csv for raw timings and extrema.
+The first advance included compilation (275 s). Subsequent advances
+averaged 5.49 s and 667 MB of cumulative allocations per step. A warm
+process sample showed 14.4 GiB resident. No performance inference
+between branches is warranted. During this test the separate screened
+worker was suspended for 534.74 s after step 7214. Exclude its step
+7215 from throughput measurements. Run 110 was uninterrupted.

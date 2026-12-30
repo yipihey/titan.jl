@@ -1,0 +1,34 @@
+--- Manifest.toml
++++ Manifest.toml
+@@ -5 +5 @@
+-project_hash = "46e6ca67cd1949eb36c2a923adf5b5673325268c"
++project_hash = "f7af067d6cd30ade63f8f50691cd8a8519ca79f4"
+@@ -371 +371 @@
+-deps = ["ForwardDiff", "HDF5", "LinearAlgebra", "PrecompileTools", "Printf", "SpecialFunctions", "StaticArrays", "TOML"]
++deps = ["ForwardDiff", "HDF5", "LinearAlgebra", "PrecompileTools", "Printf", "SpecialFunctions", "StaticArrays", "TOML", "TitanBase", "TitanHydro", "TitanMicrophysics", "TitanSolver"]
+@@ -374,0 +375,12 @@
++
++[[deps.TitanBase]]
++deps = ["ForwardDiff", "HDF5", "LinearAlgebra", "PrecompileTools", "TOML"]
++path = "subpackages/TitanBase"
++uuid = "7a1d8b41-9e3c-4f2b-a812-3c9f5e6d1024"
++version = "2.0.0"
++
++[[deps.TitanHydro]]
++deps = ["ForwardDiff", "LinearAlgebra", "PrecompileTools", "TitanBase", "TitanMicrophysics"]
++path = "subpackages/TitanHydro"
++uuid = "7a1d8b44-9e3c-4f2b-a812-3c9f5e6d1024"
++version = "2.0.0"
+@@ -375,0 +388,12 @@
++[[deps.TitanMicrophysics]]
++deps = ["ForwardDiff", "HDF5", "LinearAlgebra", "PrecompileTools", "TitanBase"]
++path = "subpackages/TitanMicrophysics"
++uuid = "7a1d8b42-9e3c-4f2b-a812-3c9f5e6d1024"
++version = "2.0.0"
++
++[[deps.TitanSolver]]
++deps = ["ForwardDiff", "LinearAlgebra", "PrecompileTools", "Printf", "TitanBase", "TitanHydro", "TitanMicrophysics"]
++path = "subpackages/TitanSolver"
++uuid = "7a1d8b43-9e3c-4f2b-a812-3c9f5e6d1024"
++version = "2.0.0"
++
