@@ -64,3 +64,46 @@ populated digests. Both record TOV 1PN gravity and compatible_gravity_work
 off. Run 110 uses Newtonian gravity with compatible_gravity_work on.
 A controlled test should vary timestep tolerance on the same grid first,
 then vary grid spacing with fixed physics, initial profile and solver.
+
+## Density history and time refinement
+
+    python3 -B collapse.py "$NZ100" "$RUN108" "$NZ300" "$RUN110" > collapse.csv
+    python3 -B refinement.py "$RUN111" "$RUN110" "$TIGHT" > refinement.csv
+
+Use quarter404/cloud209 for RUN108, branch675/cloud209 for RUN110,
+long746/cloud209 for RUN111 and refine750/cloud209 for TIGHT. NZ100
+and NZ300 are the two external directories in the profile comparison.
+
+The 209-zone history follows Run 108 to step 681, whose checkpoint
+matches the archived Run 110 parent byte for byte. Use mass density
+because logn_c in these diagnostics uses rho / m_H whereas the other
+driver's nH_c includes the primordial hydrogen mass fraction. Check
+each bracketing 209-zone density and temperature against HDF5 and read
+the second chemistry component, the fraction of hydrogen nuclei in H2.
+Other runs use their corresponding CSV fields. Interpolate linearly in
+log density at the first upward crossing. Both endpoint samples are
+retained. These estimates can miss features within a step and later
+recrossings. Surface mass can jump when the selected face changes.
+
+The clouds start at different densities. At 1e-17 g/cm³ the 100-zone
+center is 344 K versus 129 K in Run 108. Across the sampled densities
+from 1e-13 to 0.15 g/cm³, 100-zone temperatures differ from the 209-zone
+values by under 1.8%. At 0.15 g/cm³ they are 71,489 and 70,470 K, but
+the identified surface masses are 0.0551 and 0.00768 solar masses.
+Even the bracketing mass intervals are disjoint. The density history
+is nonmonotonic, so this comparison does not measure an accretion rate.
+Check the radial mass distribution and surface diagnostic independently
+before attributing the mass difference to stellar structure.
+
+The older 300-zone track is a poor control for this comparison. At
+1e-10 g/cm³ it gives 875 K versus about 1660 K in both other tracks.
+Its step 200 checkpoint lacks the H2 population dataset present in
+the 100-zone checkpoint. Agreement later at matched surface mass
+does not establish spatial convergence.
+
+The three [time refinements](../../../../../graded-transfer/options/cloud209/branch/front/passage/continuation/equal-clock/tight/README.md)
+start at step 954 and end 72,462.864 s later at exactly 136594465467000 s.
+With a factor 16 between extreme tolerances, all four mass-weighted
+temperatures differ by less than 0.04% at the endpoint. This short
+interval does not test accumulated collapse error, the 0.02 setting,
+or convergence of the velocity or radiation fields.
