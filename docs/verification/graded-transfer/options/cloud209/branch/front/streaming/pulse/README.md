@@ -585,3 +585,62 @@ or nearly isotropic matter.
 
     PYTHONPATH=scripts:"$p" python3 -B "$p/absorption_check.py" "$B" > "$p/absorption_check.csv"
     PYTHONPATH=scripts:"$p" python3 -B -m unittest discover -s "$p" -p 'test_*.py'
+
+## Experimental reconstruction of outward optical flux
+
+[The patch](optical_geometry.patch) applies to an isolated copy of
+8792e3ffbda5e6fee802ea669cdfc374eef1cb47. It modifies both interior VEF
+assembly paths for the 0.7551–11.2 eV optical group on a sphere. The
+group and exact edges identify the benchmark band. This scope excludes
+IR history, LW response and ionizing groups. Inward rays, planar
+geometry, M1, the surface boundary and production code remain unchanged.
+
+Take q = inner radius / outer radius of the upwind shell. A steady
+radial beam has a volume-mean energy density 3/(1+q+q²) times its
+outer face energy density. A uniform isotropic component has equal
+face and volume-mean density. For this mixture the angular moment
+ratio h = H/J at the face equals the beam fraction of total face
+energy. Therefore the outward constraint uses
+
+    F/c = h E_shell / (1 + h (1−q)(2+q)/(1+q+q²)).
+
+There is no division by h or subtraction of a background. The correction
+vanishes continuously with h. It changes the target of the existing
+flux equation. The same unknown flux still enters the two adjacent
+radiation-energy rows with opposite signs.
+
+[Finite disk tests](optical_disk.csv) use the analytic solid angle
+of a uniform sphere in vacuum. With outer radius one, source radius d
+at most q, the face intensity mean is (1−√(1−d²))/2, the flux moment
+is d²/4 and the volume mean follows by integrating the mean against
+r² dr. At q=0.77 and d/q=0.01, the flux error falls from 27.0% to
+0.00076%. At d/q=1 the remaining error is 18.1%. This limits the
+interpretation for broad angular distributions and near the shock.
+The beam plus bath identity alone cannot justify a global switch.
+
+[Endpoint ratios](optical_ratio.csv) for the seven recorded outer shells
+span 0.99735 to 0.99915 in F/(c E_shell). Using those as proxies for
+h gives factors 0.78973–0.79003 relative to the old fixed-state flux
+target. The radial limit is 0.78959. These are diagnostics on the
+archived states. They do not recover implicit stage angular ratios or
+predict the change after the radiation field adjusts. An evolving
+coupled replay and surface treatment remain to be checked.
+
+The isolated Julia run passed 470 new checks and 45 existing checks.
+It injects an interior flux at zero velocity, verifies both adjacent
+energy rows and every other shell, and compares serial and chunked
+assembly. The test forces two chunks on one Julia thread in a disposable
+process. It does not test thread scheduling. Exclude Run 112 steps
+148, 149 and 152 from wall timing because that worker yielded its slot.
+
+From the integration checkout, set tmp to a fresh empty directory and
+B to Run 110. Include the local Julia subpackages and matching Manifest.
+
+    p=docs/verification/graded-transfer/options/cloud209/branch/front/streaming/pulse
+    cp -R Project.toml Manifest.toml src subpackages scripts data test "$tmp/"
+    cp "$p"/{test_optical_geometry.jl,optical_geometry.patch} "$tmp/"
+    (cd "$tmp" && git apply optical_geometry.patch && \
+        JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 \
+        julia -O0 --startup-file=no --gcthreads=1 --project=. --compiled-modules=existing \
+        -e 'module BathRegression; include("test/test_thin_flux.jl"); end; include("test_optical_geometry.jl")')
+    PYTHONPATH=scripts:"$p" python3 -B "$p/optical_ratio.py" "$B" > "$p/optical_ratio.csv"

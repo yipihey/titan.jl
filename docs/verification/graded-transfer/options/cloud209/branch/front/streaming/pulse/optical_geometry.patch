@@ -1,0 +1,40 @@
+--- a/src/hydro/ResidualAssembly.jl
++++ b/src/hydro/ResidualAssembly.jl
+@@ -245,6 +245,19 @@
+ # interface transports no energy even if its cell energies differ.
+ @inline _thin_flux_over_c(h, left, right) = h * (value(h) >= 0 ? left : right)
+
++# Experimental optical VEF interior reconstruction. For an outward
++# radial component plus locally constant isotropic intensity, h=H/J
++# at the face is the radial fraction there. Only that fraction is
++# diluted across the shell. Reconstruct total energy, including the bath.
++@inline function _optical_flux_over_c(h,left,right,r,j,g,sph,edges)
++    if sph && g==2 && length(edges)>=2 && edges[1]==0.7551 && edges[2]==11.2 && value(h)>0
++        q = r[j-1]/r[j]
++        dilution = (1-q)*(2+q)/(1+q+q*q)
++        return h*left/(1+h*dilution)
++    end
++    return _thin_flux_over_c(h,left,right)
++end
++
+ # Energy is already reconstructed at the face. Interpolate the angular
+ # factor there. Applying the sphericality factor a second time to a
+ # streaming field would shift an inverse-square profile by half a cell.
+@@ -1112,7 +1125,7 @@
+                             end
+                             Aθ[j] * ((Fθ[g, j] + uθ[j] * bath_dipole[g]) / C_LIGHT - target)
+                         else
+-                            target = _thin_flux_over_c(h_edd[g, j], Eθ[g, j - 1], Eθ[g, j])
++                            target = _optical_flux_over_c(h_edd[g,j],Eθ[g,j-1],Eθ[g,j],rθ,j,g,sph,cfg.radiation.edges_ev)
+                             Aθ[j] * ((Fθ[g, j] + uθ[j] * bath_dipole[g]) / C_LIGHT - target)
+                         end
+                         R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
+@@ -2294,7 +2307,7 @@
+                         end
+                         Aθ[j] * ((Fθ[g, j] + uθ[j] * bath_dipole[g]) / C_LIGHT - target)
+                     else
+-                        target = _thin_flux_over_c(h_edd[g,j], Eθ[g,j-1], Eθ[g,j])
++                        target = _optical_flux_over_c(h_edd[g,j],Eθ[g,j-1],Eθ[g,j],rθ,j,g,sph,cfg.radiation.edges_ev)
+                         Aθ[j] * ((Fθ[g,j] + uθ[j]*bath_dipole[g]) / C_LIGHT - target)
+                     end
+                     R[off + iF] = (1.0 - wt) * R_mom_rad + wt * R_tie
