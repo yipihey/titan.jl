@@ -236,3 +236,65 @@ This interval precedes the later cold anomaly and cannot validate it.
 
 Exclude Run 113 step 50 from timing because the checkpoint comparison
 borrowed its worker core.
+
+## Competing material errors inside the radiation pulse
+
+Run three **independent** single steps using the Run 110 checkout
+f441d875 as QT. Use a new PROBES directory, the original Run 110
+directory B and the original molecular data LIT. Set Julia, BLAS and
+Accelerate thread counts to one. Run from the integration checkout.
+
+    v=docs/verification/perf-integration/opaque/pulse/accretion
+    julia --startup-file=no --gcthreads=1 --project="$QT" --compiled-modules=existing "$v/competing.jl" "$B" "$LIT" "$PROBES"
+    PYTHONPATH=scripts python3 -B "$v/competing.py" "$B" "$PROBES" > compared.csv
+
+The driver checks checkpoint and boundary digests, reconstructs the H₂
+populations exactly and saves the actual TR stage and endpoint. The
+stage is for diagnostics only. After the solve, the archived estimator
+is called again on disposable copies with earlier radiation energies
+equal to the endpoint. In f441d875 these earlier energies enter only
+the E curvature term. This sets its numerator to zero while leaving
+the endpoint EOS and all material terms unchanged. This measures the
+same quantity as the newer material diagnostic without changing the
+original integrator. No copied state is used to advance a step.
+
+The [analysis](competing.py) verifies both HDF5 state and controller
+groups with h5diff, the complete clock, and the archived peak. It
+independently reconstructs the logged material curvature from three
+stage values at unit weight. All three endpoint comparisons passed.
+See [steps](competing/steps.csv), [peaks](competing/checks.csv) and
+[stage values and hashes](competing/compared.csv).
+
+| Step | Leading term | Curvature | Largest material term | Curvature | Peak if E divided by four |
+|---|---|---:|---|---:|---:|
+| 5310 | Optical 160 | 0.769 | H⁺ 122 | 0.070 | 0.192 |
+| 5320 | IR 159 | 0.811 | Temperature 122 | 0.151 | 0.203 |
+| 5326 | Optical 160 | 0.727 | Temperature 122 | 0.105 | 0.182 |
+
+All three would remain radiation led even with a fourfold reduction
+in the weight on all E curvatures at these stages. The factors two and
+four in the CSV are sensitivity probes. They neither predict accepted
+timestep growth nor establish a safe weighting. Any coupled comparison
+must check the flux history and phase as well as gas errors. The first
+wall measurement includes substantial compilation. Exclude Run 113
+steps 61 and 63 from wall comparisons as its worker lent a core here.
+
+### Cross-version restart check
+
+The first replay attempt with integration solver 1fad1f7d stopped
+before advancing because the endpoint H₂ populations at step 5309
+did not match the f441d875 checkpoint exactly. The original solver
+passed the exact check on all three starts. For a read-only comparison
+use 1fad1f7d as the active project and a fresh output filename.
+
+    julia --startup-file=no --gcthreads=1 --project=. --compiled-modules=existing "$v/population_probe.jl" "$B" "$LIT" populations.csv
+
+[Recomputed populations](competing/populations.csv) differ in 346,
+862 and 856 of 13,167 entries per snapshot. The largest absolute
+difference is 6.62e−24 in the fractional population of level index 11
+at shell 183 in step 5309. The largest sum of absolute differences
+over levels in any shell is 6.63e−24. The differences are consistent
+with changes in floating point arithmetic. Their precise source and
+impact on heating or long trajectories remain unverified. The probe
+never copies populations into the saved state. Keep the archived
+environment for exact restarts.
