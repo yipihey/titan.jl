@@ -39,6 +39,18 @@ const [url,csv,html]=process.argv.slice(2);
     }
     assert(Number.isNaN(rows[208].gravity_deficit_est));
     assert(Number.isNaN(rows[0].freefall_deficit));
+    const drain=read(require("node:path").join(require("node:path").dirname(csv),"drain.csv")).filter(r=>r.step===7114);
+    assert.equal(drain.length,6);
+    for(const r of drain){
+      const ratio=rows[r.zone-1].mechanical_drain_est;
+      console.log("drain",r.zone,ratio,r.drain);
+      assert(Math.abs(ratio/r.drain-1)<.001);
+    }
+    await page.goto(url+"?run=run110&view=mechanical-drain&step=7114&zone=145");
+    await page.waitForFunction(()=>window.__ready,null,{timeout:90000});
+    assert.equal(await page.inputValue("#field"),"mechanical_drain_est");
+    assert.equal(await page.inputValue("#zone"),"145");
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     assert.deepEqual(errors,[]);
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

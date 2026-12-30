@@ -650,6 +650,8 @@ const PANELS = [
   { s: "struct", t: "Gravity-work deficit during infall (%)", face: true, cur: true, leg: true, ref: 0,
     c: [["gravity_deficit_est", "inflow estimate", false, false, "--run-a"],
         ["freefall_deficit", "smooth free fall", true, false, "--c3"]] },
+  { s: "struct", t: "Mechanical loss / compression", cur: true, ref: 1,
+    c: [["mechanical_drain_est", "net loss ratio"]] },
   { s: "struct", t: "Estimated gas work by shell |L| (L☉)", log: true, abs: true, leg: true, cur: true,
     c: [["gravity_work_est", "gravity correction"], ["compression_est", "gas compression"],
         ["kinetic_adv_est", "kinetic transport", false, false, "--c3"]] },
@@ -1064,6 +1066,7 @@ function pressurePrecision(f) {
 }
 const gasWorkNote = "Instantaneous estimate in L☉ on a fixed spherical grid. Positive heats gas. Dotted segments cool. Float32 logs and reconstructed speeds can obscure cancellation. Missing inputs or uncertain velocity signs leave gaps.";
 const gasWorkNotes = {
+  mechanical_drain_est: "−(gravity correction + kinetic transport) divided by gas compression. Above one, the combined loss exceeds compressional heating. Negative values indicate heating. Only compressing shells are shown. Excludes viscosity, internal energy advection and radiation. Weak compression and Float32 cancellation can amplify errors. " + gasWorkNote,
   gravity_deficit_est: "At the zone’s outer face, percent of gravitational power missing from binding energy release during inflow. Positive removes heat when the full mismatch goes into gas energy. Uses graded van Leer mass transport and nodal Newtonian gravity inside the known halo core. Float32 estimates. Gaps include uncertain flow direction.",
   freefall_deficit: "Grid reference (%) at the zone’s outer face for smooth inward flow past a point mass, density ∝ r^(-3/2). Uses exact shell means with graded van Leer reconstruction. A positive value indicates numerical cooling. Omits the halo, pressure, gas gravity and boundary stencils.",
   gravity_work_est: "Gravity correction to gas energy from the difference between binding power and momentum work. Uses graded van Leer mass flux, with each face shared by shell mass. Requires both faces inside the known halo core. " + gasWorkNote,
@@ -1196,7 +1199,12 @@ function shellWork(f,core,transport=false,reference) {
     carry=specific;
     return finite(power) ? power : NaN;
   });
-  const fields={gravity_work_est,compression_est,kinetic_adv_est,gravity_deficit_est,
+  const mechanical_drain_est=mapZones(compression_est,(heat,i)=>{
+    if (!(heat>0)) return NaN;
+    const ratio=-(gravity_work_est[i]+kinetic_adv_est[i])/heat;
+    return finite(ratio) ? ratio : NaN;
+  });
+  const fields={gravity_work_est,compression_est,kinetic_adv_est,gravity_deficit_est,mechanical_drain_est,
                 freefall_deficit:reference ?? freefallDeficit(r)};
   if (transport) Object.assign(fields,shellTransport(r,rho,u,volume,flux));
   return fields;
@@ -6959,6 +6967,7 @@ function openLinkedView(requested) {
   if (requested===ST.run && QS.get("view")==="forces") openProfile("struct","pressure_support",true);
   if (requested===ST.run && QS.get("view")==="contrasts") openProfile("struct","face_dlnrhoT",true);
   if (requested===ST.run && QS.get("view")==="gravity-deficit") openProfile("struct","gravity_deficit_est",true);
+  if (requested===ST.run && QS.get("view")==="mechanical-drain") openProfile("struct","mechanical_drain_est",false);
   if (requested===ST.run && QS.get("view")==="gas-work") openProfile("struct","gravity_work_est",false);
   if (requested===ST.run && QS.get("view")==="draining") openProfile("struct","density_rate_est",false);
   if (QS.get("view")==="spectrum" || QS.get("tab")==="spec") setTab("spec");

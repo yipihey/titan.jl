@@ -35,3 +35,11 @@ for(const n of [1,2,4]){
   const expected=[null,23.2204223341,11.8755678907,null,5.9984691889][n];
   assert(Math.abs(ctx.freefallDeficit(mesh)[2]-expected)<1e-8);
 }
+for(const sign of [-1,1]){
+  const v=r.map(()=>sign);
+  const w=ctx.shellWork({...f,u:v,u_outer_est:v,u_outer_width:r.map(()=>0)},{rho:0});
+  for(let i=1;i<4;i++){
+    if(sign>0) assert(Number.isNaN(w.mechanical_drain_est[i]));
+    else assert.equal(w.mechanical_drain_est[i],-(w.gravity_work_est[i]+w.kinetic_adv_est[i])/w.compression_est[i]);
+  }
+}

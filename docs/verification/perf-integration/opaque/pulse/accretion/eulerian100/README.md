@@ -870,3 +870,34 @@ These limits give a bounded comparison through collapse if the trajectories
 remain similar. They do not cover the later cold precursor near 0.44 solar
 masses. Inspect density, shock development and the energy history before
 extending through accretion. Keep these grid tests separate from Run 110.
+
+## Mechanical loss relative to compression
+
+    PYTHONPATH=scripts python3 -B "$D/drain.py" "$RUN110" 750 2000 3000 4000 5000 6000 7114 > drain.csv
+
+The [reference profiles](drain.csv) use checkpoint masses, densities and
+velocities for the self-gravity and kinetic powers. Infer the pressure
+from the saved Mach number and the mean of both face velocities using
+the coupled solver's cₛ² = 5P/(3ρ). This sound speed is the one used by
+the residual. Do not replace its coefficient with the convection model's
+Γ₁. Divide the negative sum of the two specific powers by −P div(u)/ρ,
+only for positive compression. Powers are in erg/g/s. Exclude viscosity
+(listed separately), advection of internal energy, radiation and changes
+within the timestep. This ratio is sensitive to weak compression.
+
+At shell 145 the sampled ratio rises from 0.197 at step 750 to 0.658
+at 3000 and 1.788 at 4000. A value above one means that even compression
+cannot offset the combined gravity adjustment and kinetic transport.
+Other energy terms can still reverse the net temperature trend. The
+step 750 pilot can expose an early difference between grids. It cannot
+establish the late accretion outcome.
+
+For an independent check, evaluate drain.py on the screened archive at
+7000, 7114 and 7274. Compare with −(gravity + kin)/pressure in rates.csv
+from the fixed shell budget. Maximum relative difference over shells
+142–147 was 6.46e−8 or less. The Explorer uses rounded profiles, inferred
+face velocities and the known halo core. The mobile browser test above
+also checks this ratio and its mechanical-drain link in Run 110. The
+largest relative discrepancy against the six step 7114 samples was
+0.0038% or less. The 233-zone pilot temporarily yielded its core during
+step 3 for browser testing. Exclude that startup step from timings.
