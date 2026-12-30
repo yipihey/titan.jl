@@ -35,6 +35,7 @@ function sample(n,sign)
     end
     zero_row,_ = evaluate(0.)
     gas,adv = evaluate(1.)
+    frame = Titan.ExplorerFrame.explorer_frame(st,cfg;bc)
     twice,_ = evaluate(2.)
     # Cancel constant storage and linear enthalpy flux. The kinetic
     # energy residual is cubic under positive velocity rescaling.
@@ -44,6 +45,10 @@ function sample(n,sign)
     F = 4π .* r.^2 .* u
     dM = (F[1:end-2]-F[3:end])./2
     v = u[2:end-1]
+    fields = Dict(k=>f for (k,_,f) in frame.fields)
+    @test fields["mom_mass_term"][1:end-1] ≈ -v .* dM ./ M
+    @test fields["mom_du_dt"][1:end-1] ≈ fields["mom_net"][1:end-1] .- v .* dM ./ M
+    @test all(isnan(fields[k][end]) for k in ("mom_mass_term","mom_du_dt"))
     work = v .* M .* adv .- 0.5 .* v.^2 .* dM
     B = (adv .- v .* dM ./ M) ./ (-v.^2 ./ r[2:end-1])
     return (;B,kinetic,work,central_scale=abs(F[2])*v[1]^2)

@@ -730,6 +730,15 @@ to exercise loopback serving, replay checks and live updates.
   has no sample. Pressure includes turbulent pressure. Advection contributes
   to momentum change, so the net term need not equal material acceleration.
   The net comes from the assembled row before Float32 component rounding.
+  Fresh dynamical Eulerian exports include the instantaneous velocity
+  rate at fixed radius. At each interior face the dual mass M is the
+  mean of its adjacent shell masses. The difference of the left and
+  right zone-centred outward mass fluxes gives dM/dt. Titan exports
+  mom_mass_term = −u (dM/dt) / M and computes mom_du_dt = mom_net +
+  mom_mass_term before rounding to Float32. Both use cm s⁻² with outward
+  positive. The velocity panel requires these fields. Resuming older
+  binary histories preserves their original columns. To obtain these
+  diagnostics for saved states, replay into a separate export directory.
   The browser computes relative_momentum = |mom_net / mom_gravity| from
   those stored samples. Zero gravity is undefined. The probe and CSV
   distinguish an exact zero from a missing value on the logarithmic plot.

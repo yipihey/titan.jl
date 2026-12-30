@@ -1991,7 +1991,7 @@ end
     # last face missing since it has a separate boundary equation.
     forces = diag_out === nothing ? nothing : (
         gravity=fill(NaN,nz), pressure=fill(NaN,nz), radiation=fill(NaN,nz),
-        viscosity=fill(NaN,nz), advection=fill(NaN,nz), net=fill(NaN,nz))
+        viscosity=fill(NaN,nz), advection=fill(NaN,nz), net=fill(NaN,nz), mass_term=fill(NaN,nz))
     @inbounds R[L.iu] = un[1] - inner_velocity(cfg, bc)
     @inbounds for j in 2:nz
         off  = (j - 1) * neqn
@@ -2039,6 +2039,11 @@ end
             if !cfg.hydro.hydrostatic
                 forces.viscosity[j-1] = -value(av_frc / Mj_θ)
                 forces.advection[j-1] = value((dm_z[j-1]*u_z[j-1] - dm_z[j]*u_z[j]) / Mj_θ)
+                # At a fixed face the dual mass changes by the difference
+                # of the two adjacent zone-centred mass fluxes.
+                if cfg.mesh.mode == :eulerian
+                    forces.mass_term[j-1] = value(-uθ[j] * (dm_z[j-1]-dm_z[j]) / Mj_θ)
+                end
             end
             # At the diagnostic state (zero increment) the time term is zero.
             # Retain the assembled sum before rounding components to Float32.

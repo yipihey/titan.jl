@@ -261,6 +261,11 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     ltdc && _add_parcel_fields!(add!, st.w, cfg.convection.alpha_mlt, sink)
     hasY && add!("baryon_error", "Signed nuclear mass fraction sum minus one (Σ AᵢYᵢ − 1). All network species summed in Float64 before export. Positive means excess. Includes any initial offset.",
                  [_baryon_error(st.Y_nuc,k) for k in 1:n])
+    if cfg.mesh.mode == :eulerian && !cfg.hydro.hydrostatic
+        mom = sink[:momentum]
+        add!("mom_mass_term", "Mass correction −(u/M) dM/dt at the fixed outer face [cm s^-2]. M is half the sum of adjacent shell masses.", mom.mass_term)
+        add!("mom_du_dt", "Instantaneous velocity rate at the fixed outer face [cm s^-2], outward positive. Momentum rate per mass plus mass correction before Float32 rounding.", mom.net .+ mom.mass_term)
+    end
     return ExplorerFrameData(F, sn, sv)
 end
 
@@ -474,11 +479,15 @@ end
 """Append one frame (schema fixed by the first frame) and rewrite the index atomically."""
 function record_frame!(rec::ExplorerRecorder, st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqLayout = EqLayout(cfg), frame=nothing)
     fd = frame === nothing ? explorer_frame(st, cfg; bc, L, sink = rec.sink) : frame
-    # Resumed exports keep the original binary stride. Only the new
-    # trailing column can be omitted. Validate the entire prefix below.
+    # Legacy files can lack whole trailing diagnostics. Keep their stride
+    # and require an exact match of every original field and label below.
     fields = fd.fields
-    if !isempty(rec.frames) && length(fields)==length(rec.keys)+1 && last(fields)[1]=="baryon_error"
-        fields = fields[1:end-1]
+    if !isempty(rec.frames) && length(fields)>length(rec.keys)
+        suffix = [f[1] for f in fields[length(rec.keys)+1:end]]
+        if suffix in (["baryon_error"], ["mom_mass_term","mom_du_dt"],
+                      ["baryon_error","mom_mass_term","mom_du_dt"])
+            fields = fields[1:length(rec.keys)]
+        end
     end
     keys = [f[1] for f in fields]
     if !isempty(rec.frames)
