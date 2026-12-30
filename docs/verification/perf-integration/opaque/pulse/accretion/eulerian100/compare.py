@@ -10,7 +10,7 @@ def rows(path):
         yield from csv.DictReader(f)
 
 
-def history(path):
+def history(path, last_step=None):
     other = (path / "steps_eulerian.csv").exists()
     if other:
         stream = rows(path / "steps_eulerian.csv")
@@ -23,6 +23,8 @@ def history(path):
     track = []
     for r in stream:
         step = int(r["step"])
+        if last_step is not None and step > last_step:
+            break
         if track and step != track[-1]["step"] + 1:
             raise ValueError(f"noncontiguous history at {step}")
         d = r if other else diag[step]

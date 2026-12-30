@@ -32,3 +32,35 @@ These timings mix solver versions, resolution, controller settings,
 parallelism and machine load. The central temperatures already differ
 near 0.1 solar masses (75,000 versus 107,500 K). Test convergence in
 temperature, radius, entropy and shock structure before adopting settings.
+
+## Where the profiles differ
+
+Use h5dump on PATH and the older independent 300-zone calculation as the
+third input here. This is a different third input from the timing analysis.
+
+    python3 -B profiles.py /path/to/eulerian_abn02_death_nz100 /path/to/cloud209 /path/to/eulerian_abn02_clean_nz300 > profiles.csv
+
+For each 100-zone checkpoint from steps 250 through 500 at stride 25,
+select the closest available surface mass in the early 209- and 300-zone
+histories (strides 1 and 10). The CSV records the exact checkpoint hashes.
+Check central temperature and surface mass against the histories, and
+check enclosed mass differences against density times shell volume.
+Average cell temperatures by mass within fractional surface mass bands,
+splitting boundary cells with piecewise constant temperature. Counts
+include each zone with positive overlap, so adjacent bands can share a zone.
+
+Across 11 samples from 0.004 to 0.332 solar masses, 100-zone mass matches
+are within 0.18% of Run 110. In the 10–50% band, 100-zone temperatures
+are 27–34% lower with only 4–8 overlapping cells versus 13–28. Even the
+outer half by mass averages 20–33% cooler. The discrepancy already spans
+the protostar in the first sample. Its onset could be earlier.
+
+The 300-zone matches differ by up to 5.6% in mass. Their 10–50% band is
+3–6% cooler than Run 110 despite using the same nominal 0.02 timestep
+tolerance as the 100-zone run. This is suggestive only. Step 920 of the
+300-zone calculation records Picard coupling and empty H2 and CIA table
+digests, while step 500 of the 100-zone run records midpoint secant and
+populated digests. Both record TOV 1PN gravity and compatible_gravity_work
+off. Run 110 uses Newtonian gravity with compatible_gravity_work on.
+A controlled test should vary timestep tolerance on the same grid first,
+then vary grid spacing with fixed physics, initial profile and solver.
