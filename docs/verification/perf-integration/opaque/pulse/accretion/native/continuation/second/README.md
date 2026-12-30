@@ -69,3 +69,5 @@ Omit the hold directory to select the second interval.
     mkdir -p "$OUT"
     PYTHONPATH=scripts python3 -B "$m/audit.py" "$REF" "$SCREEN" "$OUT"
     PYTHONPATH=scripts python3 -B "$m/second/phase.py" "$OUT" "$REF" "$SCREEN"
+
+[The equal-duration replay](fixed/README.md) isolates screening on the archived time grid through the pulse decline.
