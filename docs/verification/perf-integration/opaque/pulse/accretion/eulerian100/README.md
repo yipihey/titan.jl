@@ -1170,3 +1170,12 @@ over the full interval. Its median normalized errors in the first two
 windows are 0.049 and 0.130 versus 0.696 and 0.692. They are measured
 against different tolerances. Neither the identity of its largest term
 nor the effect of adopting its settings follows from those medians.
+
+## Competing timestep errors
+
+The [experiment ledger](../../../../../../RUNS.md) now records the
+largest non-radiation term with the maximum curvature. Existing Run 110
+and grid-worker files lack this measurement. Their endpoint snapshots
+do not contain the TR gas stage. Use fresh replays for that comparison.
+Exclude Run 113 steps 56 and 57 from wall timing because the experimental
+worker yielded its core during the controller and restart tests.

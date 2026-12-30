@@ -202,6 +202,13 @@ def join_estimates(meta,path,modes):
                                  **{k:int(r[k]) for k in ("check","k","component")},
                                  **{k:float(r[k]) for k in ("dt_s","rtol","limit","value","weight",
                                                            "scale","before","mid","after")}) for r in rows]
+            for check,row in zip(checks[step],rows):
+                if "material_value" in row:
+                    if int(row["material_k"])>frame["n"]:
+                        raise ValueError("Invalid material peak location")
+                    check.update(material_family=row["material_family"],material_k=int(row["material_k"]),
+                                 material_component=int(row["material_component"]),
+                                 material_value=float(row["material_value"]))
     if checks:
         meta["step_errors"] = checks
 

@@ -312,6 +312,10 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
             i === nothing || (status[key] = last[i])
         end
     end
+    # Resumed histories keep their original column count.
+    error_path = joinpath(dir,"step_errors.csv")
+    log_material_peak = !isfile(error_path) || filesize(error_path)==0 ||
+                        endswith(readline(error_path),",material_value")
     prev,stage = copy(st),copy(st)
     target = Float64(min(until,cfg.solver.t_stop))
     stop = st.step + steps
@@ -329,14 +333,14 @@ function run(dir, prob, steps, wall, every, snap, until; dt_cap=Inf, stage_obser
         end
         midpoint_log = NamedTuple[]
         error_log = NamedTuple[]
-        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap,target,st_g_out=stage,midpoint_log,error_log)
+        timing = @timed advance_step!(st,nk,cfg,bc,L;lines,dt_cap,target,st_g_out=stage,midpoint_log,error_log,log_material_peak)
         res = timing.value
         for (i,check) in enumerate(midpoint_log)
             append_row(joinpath(dir,"radiation_midpoints.csv"),(;step=prev.step+1,check=i,check...))
         end
         status["rejected_radiation"] = count(c->c.retry,midpoint_log)
         for (i,check) in enumerate(error_log)
-            append_row(joinpath(dir,"step_errors.csv"),(;step=prev.step+1,check=i,check...))
+            append_row(error_path,(;step=prev.step+1,check=i,check...))
         end
         elapsed = timing.time
         status["step_allocated_bytes"] = timing.bytes

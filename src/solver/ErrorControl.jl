@@ -1,8 +1,15 @@
 # Keep the first maximum in traversal order. isless also propagates a
 # nonfinite NaN as max did, so a failed evaluation cannot pass unnoticed.
 @inline function _peak(old, family, k, component, value, weight, scale, before, mid, after)
-    isless(old.value, value) || return old
-    (;family,k,component,value,weight,scale,before,mid,after)
+    overall, material = old
+    candidate = (;family,k,component,value,weight,scale,before,mid,after)
+    if isless(overall.value, value)
+        overall = candidate
+    end
+    if family !== :E && isless(material.value, value)
+        material = candidate
+    end
+    return overall, material
 end
 
 """Normalized TR-BDF2 curvature and its controlling term.
@@ -11,14 +18,19 @@ Indices are one based. u and w use a face and a speed scale. All
 other terms use a shell and an additive offset in the logarithm.
 The component is zero for scalar fields.
 """
-function error_peak(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanConfig; dt::Float64 = 0.0)
+error_peak(st_n,st_g,st_1,cfg;dt=0.0) = first(_error_peaks(st_n,st_g,st_1,cfg;dt))
+
+# Track the strongest competing material term in the same traversal.
+# Only the overall maximum enters the controller.
+function _error_peaks(st_n::SimState, st_g::SimState, st_1::SimState, cfg::TitanConfig; dt::Float64 = 0.0)
     rtol = cfg.solver.dterr_rtol
     nz   = st_n.nz
     ng   = st_n.ngroups
     ns   = st_n.nspecies
     ny   = st_n.nnuc
     has_nuc = ny == NNUC_NS
-    peak = (;family=:none,k=0,component=0,value=-Inf,weight=0.,scale=0.,before=0.,mid=0.,after=0.)
+    empty_peak = (;family=:none,k=0,component=0,value=-Inf,weight=0.,scale=0.,before=0.,mid=0.,after=0.)
+    peak = (empty_peak, empty_peak)
     inv_g  = 1.0 / GAMMA
     inv_1g = 1.0 / (1.0 - GAMMA)
     fac    = (1.0 - GAMMA) / 3.0

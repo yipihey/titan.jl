@@ -117,11 +117,19 @@ end
         write(checks,"step,check\n1,1\n1,2\n2,1\n")
         errors = joinpath(split_dir,"step_errors.csv")
         @test isfile(errors)
+        @test endswith(readline(errors),",material_family,material_k,material_component,material_value")
+        expected = readlines(joinpath(cont,"step_errors.csv"))
+        if balanced
+            # Simulate a history written before the material columns existed.
+            legacy(rows) = [join(split(row,',')[1:end-4],',') for row in rows]
+            write(errors,join(legacy(readlines(errors)),"\n")*"\n")
+            expected = legacy(expected)
+        end
         open(errors,"a") do io
             println(io,"2,1,stale")
         end
         Experiment.main(["resume",split_dir,"-","100","-1","default","0.03","1","1e6","1","1","1e15"])
-        @test read(errors)==read(joinpath(cont,"step_errors.csv"))
+        @test readlines(errors)==expected
         @test readlines(checks) == ["step,check","1,1","1,2"]
         first_row = split(readlines(joinpath(split_dir,"conservation.csv"))[2],',')
         @test abs(parse(Float64, last(first_row))) < 1e-11
@@ -192,6 +200,13 @@ using Titan.NewtonKrylov: NKWorkspace
             @test adjusted == peak
         end
     end
+    mixed = copy(st)
+    mixed.x_chem[2,5] += 1e-5
+    chemistry = locate(mixed)
+    mixed.E[2,3] += sum(st.E[:,3])
+    overall,material = Titan.Trbdf2._error_peaks(st,mixed,st,cfg)
+    @test overall == locate(mixed) && overall.family === :E
+    @test material == chemistry && material.family === :x && material.k == 5
     broken = copy(st)
     broken.T[3] = NaN
     @test isnan(locate(broken).value)
@@ -251,10 +266,11 @@ end
     strict = Titan.Config.config_from_dict(d)
     error_log = NamedTuple[]
     stage_log = NamedTuple[]
-    r = advance_step!(st,nk,strict,bc,L;error_log,stage_log)
+    r = advance_step!(st,nk,strict,bc,L;error_log,stage_log,log_material_peak=true)
     @test [e.stage for e in stage_log] == [:tr, :bdf]
     @test all(e -> e.status == :converged && e.attempt == 1, stage_log)
     @test !r.ok && r.mode == :error_floor
+    @test only(error_log).material_value <= only(error_log).value
     @test !only(error_log).accepted && only(error_log).value==r.err_est
     @test isfinite(r.err_est) && r.err_est > TRBDF2_ACCEPT_LIMIT
     initial.ctrl.n_reject_err += 1

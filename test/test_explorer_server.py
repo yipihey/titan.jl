@@ -99,6 +99,22 @@ class Explorer(unittest.TestCase):
             viewer["join_estimates"](meta,estimates,{2:"trbdf2"})
             return meta.get("step_errors",{}).get(2)
         self.assertIsNone(parse(table[:-1]))
+        extended = "".join(line+","+extra+"\n" for line,extra in zip(table.splitlines(),
+            ("material_family,material_k,material_component,material_value",f"u,2,0,{4*value}",f"u,2,0,{value}")))
+        self.assertEqual(parse(extended)[1]["material_value"],value)
+        # With log(E+1) changing by one, the energy peak matches the velocity
+        # example above. Its competing material peak is smaller.
+        header,first,_ = extended.splitlines()
+        radiation = f"2,2,3,1,1.2,true,E,3,2,{value},1,1,0,{math.expm1(1)},0,x,2,2,0.1"
+        mixed = "\n".join((header,first,radiation,""))
+        self.assertEqual(parse(mixed)[1]["material_family"],"x")
+        for invalid in ("E,2,2,0.1","x,4,2,0.1","x,2,2,nan","x,2,2,2"):
+            with self.assertRaises(ValueError):
+                parse(mixed.replace("x,2,2,0.1",invalid))
+        with self.assertRaises(ValueError):
+            parse(extended.replace(",u,2,0,",",x,2,0,",1))
+        with self.assertRaises(ValueError):
+            parse(extended.rsplit(",",1)[0]+",100\n")
         rows = parse(table+"3,1,6")
         self.assertEqual([r["accepted"] for r in rows],[0,1])
         self.assertEqual([r["mid"] for r in rows],[4,1])

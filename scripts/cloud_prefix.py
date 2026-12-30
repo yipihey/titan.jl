@@ -183,6 +183,18 @@ def check_estimates(rows,solver):
     previous = math.inf
     for i,row in enumerate(rows,1):
         curvature(row)
+        if any(key.startswith("material_") for key in row):
+            try:
+                name = row["material_family"]
+                k,component = int(row["material_k"]),int(row["material_component"])
+                value = float(row["material_value"])
+            except (TypeError,KeyError) as exc:
+                raise ValueError("Incomplete material peak") from exc
+            if not (name in ("rho","T","u","w","x","y") and k>=1+(name in ("u","w"))
+                    and component>=0 and (component>0)==(name in ("x","y"))
+                    and 0<=value<=float(row["value"]) and (row["family"]=="E" or
+                    (name,k,component,value)==(row["family"],int(row["k"]),int(row["component"]),float(row["value"])))):
+                raise ValueError("Inconsistent material peak")
         dt,limit = float(row["dt_s"]),float(row["limit"])
         passed = float(row["value"])<=limit
         face = row["family"] in ("u","w")

@@ -1935,6 +1935,22 @@ the committed checkpoint. `dt_s` is the proposal in seconds. `accepted`
 records whether `value` met the controller's `limit` in units of
 `rtol`. The first maximum in solver traversal order wins a tie.
 
+New histories also record `material_family`, `material_k`,
+`material_component` and `material_value`. These identify the maximum
+over all terms except radiation energy `E`, with the same weights and
+stages. When radiation leads, the Explorer shows this competing term
+in the curvature readout. The Curvature CSV includes both accepted
+and rejected checks. Resuming an older ledger preserves its width.
+Missing material fields mean the competing peak was not recorded.
+An endpoint checkpoint lacks the intermediate values needed to
+reconstruct that peak.
+
+For an individual check led by `E`, dividing every radiation error by
+a factor f ≥ 1 would give `max(material_value, value/f)` on those
+same stages. This diagnostic does not change acceptance or predict
+how the stages would evolve at a larger timestep. Use a coupled replay
+and compare observables at matching physical times before changing policy.
+
 On a new run or branch, experimental `--chemistry-rtol-factor 4`
 allows four times the global curvature tolerance for all six
 `x_chem` abundances. The reported `x` weight includes division by

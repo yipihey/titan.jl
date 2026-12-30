@@ -261,6 +261,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                        st_g_out::Union{Nothing,SimState} = nothing,
                        midpoint_log = nothing,
                        error_log = nothing,
+                       log_material_peak::Bool = false,
                        stage_log = nothing,
                        lines::Union{Nothing,H2Coupling} = nothing)
     evolve_composition || throw(ArgumentError("Composition is evolved implicitly according to the configured network"))
@@ -365,11 +366,17 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         end
 
                         if res2.converged
-                            peak = error_peak(st_n,st_g,st,cfg;dt)
+                            peak, material = _error_peaks(st_n,st_g,st,cfg;dt)
                             err = peak.value
                             if error_log !== nothing
-                                push!(error_log,(;dt_s=dt,rtol=cfg.solver.dterr_rtol,
-                                      limit=TRBDF2_ACCEPT_LIMIT,accepted=err<=TRBDF2_ACCEPT_LIMIT,peak...))
+                                check = (;dt_s=dt,rtol=cfg.solver.dterr_rtol,
+                                      limit=TRBDF2_ACCEPT_LIMIT,accepted=err<=TRBDF2_ACCEPT_LIMIT,peak...)
+                                if log_material_peak
+                                    check = (;check...,material_family=material.family,
+                                             material_k=material.k,material_component=material.component,
+                                             material_value=material.value)
+                                end
+                                push!(error_log,check)
                             end
                             if err <= TRBDF2_ACCEPT_LIMIT
                                 st_g_out !== nothing && copyto!(st_g_out, st_g)
