@@ -107,3 +107,40 @@ With a factor 16 between extreme tolerances, all four mass-weighted
 temperatures differ by less than 0.04% at the endpoint. This short
 interval does not test accumulated collapse error, the 0.02 setting,
 or convergence of the velocity or radiation fields.
+
+## Contraction and infall independent of surface classification
+
+    python3 -B contraction.py "$NZ100" "$RUN108" "$RUN110" > contraction.csv
+    python3 -B contraction.py "$NZ100" "$RUN108" "$RUN110" --sensitivity > origins.csv
+
+For each 100-zone checkpoint (anchor), keep both 209-zone checkpoints
+bracketing its first central density crossing and both bracketing its
+elapsed time. Age here starts at the first upward crossing of 0.01 g/cm³,
+the central density used in the surface fallback. Interpolate that origin
+in log density within the step and sum accepted dt thereafter. This local
+clock compares accretion histories from different initial clouds. It does
+not date protostar formation or compare absolute collapse times.
+
+Radii and masses are in solar units, density in g/cm³ and temperature in K.
+The peak is the most negative face velocity. The drop is the shell with
+the largest outward decrease in velocity per log radius inward of that peak,
+excluding the origin. Both are kinematic landmarks, neither establishes
+a physical shock jump. Fixed-radius masses use constant density in each
+shell, checked against differences in enclosed mass throughout the grid.
+
+For example, anchor 375 has its recorded density at a local age of
+about 12.16 million seconds versus 0.605–0.608 million seconds for the
+209-zone bracket. At those densities the masses inside 10 solar radii
+differ by almost fivefold. At equal elapsed time the masses inside peak
+infall are 0.0508 versus 0.0521–0.0522 solar masses. The strongest
+velocity drop spans 18.3–24.3 versus 11.4–12.2 solar radii.
+
+Origins.csv gives extrema of 100/209 ratios over both bracketing states
+per anchor for four choices of density origin. It includes all samples
+and a later subset starting at step 300, once both calculations have
+passed the earliest surface transitions. Across that subset and all
+origins the mass inside peak infall agrees within 6%, yet its radius is
+2.03–2.67 times larger on the coarse grid and mass inside one solar
+radius is 32–36% lower. The discrepancy in compactness persists
+independently of the surface finder. These samples cannot isolate
+spatial diffusion, shock energetics, or differences in initial conditions.

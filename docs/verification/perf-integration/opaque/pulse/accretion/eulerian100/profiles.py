@@ -12,17 +12,22 @@ from compare import history
 MSUN, RSUN = 1.98847e33, 6.957e10
 
 
-def profile(root, row, nz):
+def checkpoint(root, step, nz, fields):
     digits = 9 if nz == 209 else 7
-    path = root / "ck" / f"ck_{row['step']:0{digits}d}.h5"
+    path = root / "ck" / f"ck_{step:0{digits}d}.h5"
     args = ["h5dump", "-y", "-m", "%.17g"]
-    for key in ("m", "r", "T", "rho"):
+    for key in fields:
         args.extend(["-d", "/state/" + key])
     raw = subprocess.check_output([*args, path], text=True)
-    m, r, temp, rho = [
+    arrays = [
         list(map(float, block.replace(",", " ").split()))
         for block in re.findall(r"DATA \{([^}]+)\}", raw)
     ]
+    return path, arrays
+
+
+def profile(root, row, nz):
+    path, (m, r, temp, rho) = checkpoint(root, row["step"], nz, ("m", "r", "T", "rho"))
     if not (len(m) == len(r) == nz+1 and len(temp) == len(rho) == nz
             and m[0] == r[0] == 0 and math.isclose(temp[0], row["temp"], rel_tol=1e-6)):
         raise ValueError(f"checkpoint or history mismatch at {path}")
