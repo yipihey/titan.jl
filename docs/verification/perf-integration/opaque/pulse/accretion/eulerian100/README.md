@@ -799,3 +799,38 @@ absorption scales as j E/(a T⁴). This extrapolation is a property of the
 implementation. It cannot establish a physical low-temperature equilibrium.
 No rate or temperature floor was changed. Exclude step 7275 from timing
 because the IR worker yielded its core twice for these diagnostics.
+
+## Frozen inflow on the graded grid
+
+Use the screened only6046 archive at 9dabf9be and the step-zero
+209-zone graded pilot at 4f5d6d60. Run from the integration checkout.
+
+    PYTHONPATH=scripts python3 -B "$D/frozen_ramp.py" "$ARCHIVE" "$PILOT" 6047 7000 7114 7274 > "$OUT/frozen_ramp.csv"
+
+[Results](frozen_ramp.csv) compare the same instantaneous inflow profile
+on grids with 209 zones. Grade N varies the log width over 2N shells
+centred on parent face 145. The N=4 radii come directly from the pilot
+and must match the analytic construction. Other N use that construction.
+Interpolate log inward speed in log radius. Integrate a power law inside
+each parent shell, normalized to its mass, preserving enclosed mass at
+unchanged faces. The infall model uses slope −1.5 and the local model
+estimates it from adjacent shell averages at log midpoints.
+
+Use the same shells 134–155 for every width to include the adjacent
+stencils. The peak is over their inner faces. Sum instantaneous
+self-gravity adjustment, kinetic and viscosity powers over the shells
+and divide by the common incoming mass rate at face 156 (erg/g).
+These are spatial operator comparisons. The flow varies with radius,
+so this normalization does not give the energy lost by a parcel.
+Pressure, transport of internal energy and microphysics are excluded.
+
+At 7274 the native peak is 23.93%. N=4 reduces this to 6.95% and N=8
+to 5.27% with the infall model. The summed mechanical contribution
+changes from −5.063e11 to −3.877e11 and −3.226e11 erg/g, respectively.
+This reduces the magnitude by 23.4% and 36.3%. Restricting the N=4
+comparison to shells 138–150 gives 26.2% because less unchanged flow
+is included. At 6047 the wider interval already gives similar reductions
+(23.4% and 36.2%). Both projections agree within 0.2% on the summed
+contribution for the tested widths and snapshots. The wider ramp moves
+faces closer to the shock and could change its resolution. Test the
+coupled response before changing production settings.
