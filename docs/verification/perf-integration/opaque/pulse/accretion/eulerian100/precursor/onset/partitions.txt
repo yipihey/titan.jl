@@ -1,0 +1,2 @@
+Fixed partition unavailable (n = 2, i = 1, dt = 2591.074587723795, ok = true, dt_used = 2.5459058362253826)
+Fixed partition unavailable (n = 4, i = 1, dt = 1295.5372938618975, ok = true, dt_used = 2.5266825866284663)

@@ -32,3 +32,19 @@ class AngularTests(unittest.TestCase):
             self.assertAlmostEqual(float(r["angular"])/energy,1.,places=10)
             gap = float(r["dE"])-float(r["inward"])-float(r["outward"])
             self.assertAlmostEqual(gap/energy,0.,places=12)
+
+    def test_onset_estimator(self):
+        data = list(rows(Path(__file__).parent/"precursor/onset/errors.csv"))
+        gamma = 2-math.sqrt(2)
+        for row in data:
+            self.assertEqual((row["family"],row["component"]),("E","1"))
+            a,b,c = [math.log(float(row[k])+float(row["scale"]))
+                     for k in ("before","mid","after")]
+            curvature = abs(b-((1-gamma)*a+gamma*c))
+            score = curvature*float(row["weight"])/(3*gamma*float(row["rtol"]))
+            self.assertAlmostEqual(score,float(row["value"]),places=9)
+            self.assertEqual(score<=float(row["limit"]),row["accepted"]=="true")
+        half = [r for r in data if r["n"]=="2"]
+        self.assertEqual([r["accepted"] for r in half],["false"]*6+["true"])
+        self.assertEqual(float(half[0]["dt_s"])*2,float(data[0]["dt_s"]))
+        self.assertEqual(half[0]["before"],data[0]["before"])

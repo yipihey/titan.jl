@@ -432,3 +432,35 @@ tests convergence of that starting field. Refine the preceding step
 before attributing the pulse to physical emission or changing error
 weights. Exclude step 7224 from performance measurements because the
 screened worker yielded its core during the long split-work experiment.
+
+## Nonmonotonic IR error before the pulse
+
+The [pre-pulse replay](onset.jl) starts from screened step 7213 with
+unchanged physics, controller history and tolerances. Using the same
+Julia checkout, environment and input paths as precursor.jl, set OUT
+and OTHER to new directories.
+
+    julia --startup-file=no --gcthreads=1 --project="$SRC" --compiled-modules=existing "$D/onset.jl" "$S" "$LIT" "$OUT" 1 2
+    h5diff -q "$S/ck/ck_000007214.h5" "$OUT/n1-1.h5" /state /state
+    h5diff -q "$S/ck/ck_000007215.h5" "$OUT/n1-2.h5" /state /state
+    julia --startup-file=no --gcthreads=1 --project="$SRC" --compiled-modules=existing "$D/onset.jl" "$S" "$LIT" "$OTHER" 2 4
+
+The original 5182.149 s step and following 2.52225 s probe both
+reproduced /state exactly, including angular histories. The probe was
+capped at the accepted duration, skipping its original retries.
+[Recorded checks](precursor/onset/errors.csv) use n subdivisions,
+substep i and check j. At identical starting state, the full step had
+peak normalized curvature 0.604 against a limit of 1.2. Halving the
+proposal raised it to 1.983. Six rejected accuracy checks all came from
+IR energy, first in 133 and then 131. The error reached 22.10 at
+37.64 s before falling to 0.658 at 2.546 s. The [initial partition
+attempts](precursor/onset/partitions.txt) without detailed logging also
+gave 2.546 s with the half cap and 2.527 s with the quarter cap.
+
+Neither partition reached a common endpoint. This demonstrates a
+nonmonotonic error estimate over trial duration at fixed state. It
+cannot establish that the large step resolved the transient or that
+the short-step pulse is physical. Check the angular sweep response
+to timestep with stationary material and identical initial radiation
+before considering changes to the controller. Exclude screened step
+7245 from wall comparisons because its worker yielded to these replays.
