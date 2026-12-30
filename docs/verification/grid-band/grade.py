@@ -38,8 +38,10 @@ def project(data, faces):
         vol = [shell_volume(r[j],r[j+1]) for j in range(l,h)]
         mass = [v*d for v,d in zip(vol,data["rho"][l:h],strict=True)]
         total = math.fsum(mass)
-        if min(mass)<=0 or not math.isclose(total,data["m"][h]-data["m"][l],rel_tol=1e-9):
-            raise ValueError("enclosed mass mismatch")
+        for j,dm in enumerate(mass,l):
+            expected = data["m"][j+1]-data["m"][j]
+            if dm<=0 or not math.isclose(dm,expected,rel_tol=1e-9):
+                raise ValueError(f"enclosed mass mismatch at shell {j+1}")
         for key in ("m","u"):
             result[key].append(data[key][h])
         result["rho"].append(total/math.fsum(vol))

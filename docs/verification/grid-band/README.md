@@ -100,3 +100,5 @@ This is a comparison clock, not a physical stopping criterion. Resume
 each pilot in a separate process when a core becomes available.
 
     bin/titan resume "$OUT" --existing-cache --every 1 --snap 1 --wall 21600 --steps 400 --until 134938237027785.12 --h2-tables "$LIT"
+
+See the [equal-count graded control](grade.md) for the independent spacing test.
