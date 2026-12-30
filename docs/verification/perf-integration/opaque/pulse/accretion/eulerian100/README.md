@@ -1790,3 +1790,27 @@ after launching the adaptive test. Its input clock has been validated,
 but no prescribed result is claimed here. Run 113 yielded its CPU
 after step 166 and resumed after the timeout. Exclude step 167 from
 timing comparisons.
+
+## Fresh nz100 launch on December 30
+
+    python3 -B live_cost.py "$FRESH100" "$RUN108" "$RUN113" > live_cost.csv
+
+The directory eulerian_abn02_death_nz100 was reused. For this sample step
+90 has central density 1.048160e-12 and wall time 5.8994 s. The earlier
+4,294-step history supplies age_cost.csv only in this comparison. Rerunning
+on a longer history adds completed windows. Use completed CSV rows and the
+initial HDF5 checkpoint. Run 108 supplies the pre-fork history of Run 110.
+Run 113 is the 233-zone grid trial. The first short window excludes its
+paused step 167. Whole steps after each lower crossing through the first
+upper crossing include retries and exclude first-step compilation. Each
+end time is divided by that cloud's own initial central gas free-fall time.
+Different starting profiles preclude measuring a common collapse delay.
+
+For the 1e-13 to 1e-12 g/cm³ window the endpoints agree in density to
+0.051%, but starting densities differ by 11%. At the upper crossing the
+fresh step 90 and Run 108 checkpoint 342 have central molecular fractions
+0.8618933 and 0.8613676. Their mean accepted durations differ by a factor
+1.28, mean wall costs by 22.2 and simulated seconds per wall second by
+28.4. Neither rejected attempts. The fresh checkpoint 75 has dterr_rtol
+0.02 and four chunks versus 0.0003125 and one chunk in Run 108. The logs
+cannot separate resolution, solver version, parallelism and machine load.
