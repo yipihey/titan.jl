@@ -12,7 +12,7 @@ from retarded import RadialHistory
 from vacuum import C, LSUN
 
 
-def measure(parent):
+def inputs(parent):
     here = Path(__file__).parent
     curves = [r for r in ledger(here/"curves.csv") if r["label"]=="reference"]
     data = group(here/"exchange/interval.csv")
@@ -24,11 +24,10 @@ def measure(parent):
     _,start,state = read(ck,precise=True,include_h2=False)
     radii = state["r"][162:170]
     grid = [r/C for r in radii]
-    travel = grid[-1]-grid[0]
     volumes = [4*pi/3*(b**3-a**3) for a,b in zip(radii,radii[1:])]
     initial = [v*e/LSUN for v,e in zip(volumes,state["E_2"][162:169],strict=True)]
-    inlet = []
-    for i,row in enumerate(curves):
+    samples = []
+    for row in curves:
         step = int(row["step"])
         shells = list(data[step].values())
         t = float(row["seconds"])
@@ -41,6 +40,15 @@ def measure(parent):
                 isclose(shells[-1]["outer"],float(row["L169"]),rel_tol=1e-14)):
             raise ValueError("inconsistent face powers")
         power = float(row["L162"])
+        samples.append((step,t,power,shells))
+    return grid,initial,samples
+
+
+def measure(parent):
+    grid,initial,samples = inputs(parent)
+    travel = grid[-1]-grid[0]
+    inlet = []
+    for i,(step,t,power,shells) in enumerate(samples):
         inlet.append(dict(seconds=t,L162=power))
         sources = [fsum([r["continuum"],r["lines"],-r["transport"]]) for r in shells]
         p = [power,*sources]

@@ -522,3 +522,66 @@ angular closure, moving matter and coupled stage consistency remain open.
     p=docs/verification/graded-transfer/options/cloud209/branch/front/streaming/pulse
     PYTHONPATH=scripts:"$p" python3 -B "$p/retarded_pulse.py" "$B" > "$p/retarded_pulse.csv"
     PYTHONPATH=scripts:"$p" python3 -B -m unittest discover -s "$p" -p 'test_*.py'
+
+## Optical absorption and photon residence time
+
+[Absorption by shell](absorption_check.csv) tests the same steps 3629–3687
+using the energy absorption opacity kap_E. Extinction includes scattering
+and would overstate heating. The script checks the archived instantaneous
+power against c ρ κ_E times stored group energy at each of 413 samples.
+Here max_tau_abs is the maximum sampled c ρ κ_E multiplied by the shell
+light travel time. All seven values are below 9e-8.
+
+| Calculation | Absorbed energy across shells 163–169 (erg) |
+|---|---:|
+| Archived endpoint trapezoids | 1.94125e34 |
+| Source-free replay, outer area | 1.93541e34 |
+| Source-free replay, mean area | 2.41096e34 |
+| Direct attenuated beam | 2.41738e34 |
+| Implicit beam, half steps | 2.41736e34 |
+| Implicit with recorded emission and transport | 2.41992e34 |
+
+The two source-free rows measure absorption on the computed field
+without removing the absorbed energy. Only the area changes between
+them. For inner and outer radii a and b, replacing outer area by
+volume divided by width lengthens the steady radial residence time
+by area_factor = 3 / (1 + a/b + (a/b)²). This increases integrated
+absorption by 24.57% on these time-dependent inputs. The mean-area
+result differs from the direct beam by −0.266% in total and by up to
+1.37% in individual shells. Good integrated deposition can coexist
+with a smeared pulse.
+
+[Direct tracing](beam_absorption.py) integrates a radial ray's absorption
+rate over the part of its path in each shell. Rate and boundary luminosity
+are piecewise linear in time. The incident and initially stored light
+have the same distribution as the history calculation. Each ray deposits
+a fraction −expm1(−τ) of incoming energy before proceeding. Integration
+over launch times splits wherever a face coincides with a clock sample.
+quadrature_change compares one and two three-point Gauss panels per
+smooth piece. beam_balance gives the larger absolute total mismatch
+divided by initial plus incident energy. A steady slab test also checks
+the exponential attenuation independently at optical depths up to three.
+
+The [implicit check](absorption_check.py) instead uses a uniform
+volumetric sink per shell. Solve from inside out. With endpoint sink
+omitted in that shell, let U_free be its predicted energy and R the
+stored response to one unit of endpoint source power ramped from zero.
+The self-consistent endpoint is U_free / (1 + R c ρ κ_E). The stored
+net powers include the sink. Half-step comparisons interpolate the
+same coefficients and driving powers. max_balance reports the largest
+absolute local energy mismatch across four trials normalized to that
+shell's initial energy. Halving the step gives a maximum shell error
+of 0.0088% against direct beam deposition without emission.
+
+With recorded emission, grouped lines and transport, the integrated
+absorption is 24.66% above the archived value. Evaluating the sink on
+the previously prescribed net-source field (passive_erg) changes this
+updated absorption by less than 7e-8 fractionally per shell. The increase
+in absorbed energy is only 0.0030% of the recorded 1.61121e38 erg
+continuum emission. These thin-shell tests constrain radial transport
+and absorption with frozen gas. They cannot establish a coupled gas
+temperature response or justify applying a radial closure in opaque
+or nearly isotropic matter.
+
+    PYTHONPATH=scripts:"$p" python3 -B "$p/absorption_check.py" "$B" > "$p/absorption_check.csv"
+    PYTHONPATH=scripts:"$p" python3 -B -m unittest discover -s "$p" -p 'test_*.py'

@@ -36,7 +36,9 @@ class RadialHistory:
     """Initial energy is uniform per radial length within each shell.
 
     Records expire once their last possible contribution exits the grid.
-    Input powers are [boundary luminosity, source shell 1, ..., source shell n].
+    Initial powers are [boundary luminosity, net shell 1, ..., net shell n].
+    With absorption= on advance, supply unsunk endpoint powers and one
+    nonnegative inverse time per shell. The stored history retains net powers.
     """
     def __init__(self,grid,stored,powers):
         if (not stored or len(grid)!=len(stored)+1 or grid[0]<0 or
@@ -67,10 +69,28 @@ class RadialHistory:
                         yield emitted(a,b,p[j],q[j],r,s,lo,hi)
         return fsum(contributions())
 
-    def advance(self,t,powers,*,faces=False):
+    def advance(self,t,powers,*,faces=False,absorption=None):
         powers = self.validate(powers)
         if not isfinite(t) or t<=self.t:
             raise ValueError("require increasing local time")
+        if absorption is not None:
+            if len(absorption)!=len(self.initial) or not all(isfinite(v) and v>=0 for v in absorption):
+                raise ValueError("invalid absorption rates")
+            # Outward flow makes the endpoint response lower triangular.
+            # The trial source in each shell still lacks its own sink.
+            trial = list(powers)
+            self.records.append((self.t,t,self.powers,trial))
+            try:
+                for j,(r,s,k) in enumerate(zip(self.grid[:-1],self.grid[1:],absorption,strict=True),1):
+                    free = self.energy(t-s,t-r,j)
+                    response = emitted(self.t,t,0.,1.,r,s,t-s,t-r)
+                    stored = free/(1+k*response)
+                    if not isfinite(stored) or stored<0:
+                        raise ValueError("invalid implicit radiation energy")
+                    trial[j] -= k*stored
+                powers = self.validate(trial)
+            finally:
+                self.records.pop()
         self.records.append((self.t,t,self.powers,powers))
         edge = self.grid[-1]
         # A photon emitted downstream of a face can share the same
