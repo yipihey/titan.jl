@@ -187,3 +187,52 @@ screened control. The larger tolerance trials are compared by their
 declining L125 light curves and independently by T123.
 
 [The native comparison](native/README.md) isolates screening from the ray implementation and tests the restart paths.
+
+## Local gas response during the pulse
+
+Use the screened opaque path (0.0003125) as control here. Both trials
+share its transfer method and omit the intermediate scheduled stop.
+The [shell comparison](local_pulse.csv) uses 508 checkpoint records
+including three copies of the shared initial state. It verifies hashes
+against curves.csv and checks the two-word times, common grid and
+initial profiles. The interval spans 18,821,410 s or 5.23e−7 initial
+central free-fall times.
+
+    PYTHONPATH=scripts python3 -B "$v/local_pulse.py" "$B" "$OUT" > "$v/local_pulse.csv"
+    PYTHONPATH=scripts python3 -B -m unittest discover -s "$v" -p 'test_local_pulse.py'
+
+For each field and shell compare piecewise linear histories at the
+union of accepted times. Report peak absolute differences and peak
+absolute differences divided by the larger local magnitude (zero for
+two zeros). With nonnegative data each ratio is monotone or has a
+minimum at a crossing between consecutive knots. The recorded peaks
+therefore cover the interpolants. Neither reconstruction resolves a
+missed excursion between samples. The bracket gap is the distance
+between the two ranges of bracketing values at the reported peak.
+Zero indicates overlap. Spans and elapsed times are in seconds.
+E_1 and E_2 are IR and optical energy densities in erg/cm³.
+
+| Peak difference | 0.00125 | 0.02 |
+|---|---:|---:|
+| Temperature in shells 117–140 | 1.05% | 9.76% |
+| Absolute H₂ fraction in 117–140 | 0.000519 | 0.00367 |
+| Temperature in 141–149 | 0.000337% | 0.00337% |
+| Temperature in 150–180 | 0.00000550% | 0.0000398% |
+| Absolute H₂ fraction in 150–180 | 1.31e−8 | 4.86e−8 |
+| Optical energy density in 150–180 | 4.05% | 38.5% |
+| IR energy density in 150–180 | 5.62% | 48.1% |
+
+The first band covers the moving shock, the middle includes the
+grid transition and the last covers the outer optical peaks seen in
+the [step logs](eulerian100/limiter_cost.csv). Both outer radiation
+maxima occur in shell 150 at the common final clock, without interpolation.
+At that clock shell 123 is 5155.68 K in the control, 5210.51 K at
+0.00125 and 5713.47 K at 0.02. Local gas agreement far outside
+the shock does not establish accurate radiation timing or chemistry
+at the shock. The trials changed all timestep tolerances together
+through dterr_rtol. An isolated radiation weighting test would need
+to retain the gas error checks and measure pulse timing separately.
+This interval precedes the later cold anomaly and cannot validate it.
+
+Exclude Run 113 step 50 from timing because the checkpoint comparison
+borrowed its worker core.
