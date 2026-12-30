@@ -1,0 +1,37 @@
+// Exercise the same formulas that run on replay and on live frames.
+const assert=require("node:assert/strict");
+const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
+const html=fs.readFileSync(process.argv[2] || path.join(__dirname,"../explorer/index.html"),"utf8");
+const ctx={finite:Number.isFinite,G_CGS:6.67430e-8,R_SUN_CM:6.957e10};
+for(const name of ["mapZones","positiveRatio","gasSoundSpeed","gradedDensity","freefallDeficit",
+                   "shellTransport","shellWork","centralWork"]){
+  const a=html.indexOf("function "+name+"("),b=html.indexOf("\n}",a);
+  assert(a>=0 && b>a,name);
+  vm.runInNewContext(html.slice(a,b+2),ctx);
+}
+const r=[1,2,3,4,8,12], rho=[2,3,5,8,10,14];
+for(const speed of [1,-1]){
+  const linear=r.map((x,i)=>1+(x+(r[i-1]||0))/2);
+  assert.equal(ctx.gradedDensity(r,linear,3,speed),5);
+}
+assert.equal(ctx.gradedDensity(r,rho,0,1),2);
+assert.equal(ctx.gradedDensity(r,rho,4,-1),14);
+assert.equal(ctx.gradedDensity(r,[2,1,3,5,6,7],0,-1),1);
+const f={logr_o:r.map(Math.log10),logrho:rho.map(Math.log10),u:r.map(()=>-1),
+         u_outer_est:[-2,-1,1,-1,-1,-1],u_outer_width:[0,1,0,0,0,0],cv_mach:r.map(()=>1)};
+for (const core of [{rho:0},{rho:2,r:10*ctx.R_SUN_CM}]){
+  const w=ctx.shellWork(f,core,true);
+  const ratio=ctx.centralWork(f,core).centre_gravity_release;
+  assert(Math.abs(100*(1-ratio)-w.gravity_deficit_est[0])<1e-12);
+  for(const i of [1,2,5]) assert(Number.isNaN(w.gravity_deficit_est[i]));
+  assert(Number.isFinite(w.gravity_deficit_est[3]));
+  assert.equal(Number.isNaN(w.gravity_deficit_est[4]),core.rho>0);
+  for(let i=1;i<r.length;i++) assert.equal(w.inflow_outer_est[i-1],w.inflow_inner_est[i]);
+  for(const i of [0,4,5]) assert(Number.isNaN(w.freefall_deficit[i]));
+}
+const h=.06459370915909526;
+for(const n of [1,2,4]){
+  const mesh=[-2,-1,0,4,8].map(i=>Math.exp(h*i/n));
+  const expected=[null,23.2204223341,11.8755678907,null,5.9984691889][n];
+  assert(Math.abs(ctx.freefallDeficit(mesh)[2]-expected)<1e-8);
+}

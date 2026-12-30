@@ -647,6 +647,9 @@ const PANELS = [
     none: "Needs consecutive fixed-grid frames with matching clocks and nonzero gravity." },
   { s: "struct", t: "Static force imbalance / |gravity|", face: true, cur: true, ref: 0,
     c: [["static_imbalance", "outward positive"]] },
+  { s: "struct", t: "Gravity-work deficit during infall (%)", face: true, cur: true, leg: true, ref: 0,
+    c: [["gravity_deficit_est", "inflow estimate", false, false, "--run-a"],
+        ["freefall_deficit", "smooth free fall", true, false, "--c3"]] },
   { s: "struct", t: "Estimated gas work by shell |L| (L☉)", log: true, abs: true, leg: true, cur: true,
     c: [["gravity_work_est", "gravity correction"], ["compression_est", "gas compression"],
         ["kinetic_adv_est", "kinetic transport", false, false, "--c3"]] },
@@ -1061,7 +1064,9 @@ function pressurePrecision(f) {
 }
 const gasWorkNote = "Instantaneous estimate in L☉ on a fixed spherical grid. Positive heats gas. Dotted segments cool. Float32 logs and reconstructed speeds can obscure cancellation. Missing inputs or uncertain velocity signs leave gaps.";
 const gasWorkNotes = {
-  gravity_work_est: "Gravity correction to gas energy from the difference between binding power and momentum work. Uses van Leer mass flux, with each face shared by shell mass. Requires both faces inside the known halo core. " + gasWorkNote,
+  gravity_deficit_est: "At the zone’s outer face, percent of gravitational power missing from binding energy release during inflow. Positive removes heat when the full mismatch goes into gas energy. Uses graded van Leer mass transport and nodal Newtonian gravity inside the known halo core. Float32 estimates. Gaps include uncertain flow direction.",
+  freefall_deficit: "Grid reference (%) at the zone’s outer face for smooth inward flow past a point mass, density ∝ r^(-3/2). Uses exact shell means with graded van Leer reconstruction. A positive value indicates numerical cooling. Omits the halo, pressure, gas gravity and boundary stencils.",
+  gravity_work_est: "Gravity correction to gas energy from the difference between binding power and momentum work. Uses graded van Leer mass flux, with each face shared by shell mass. Requires both faces inside the known halo core. " + gasWorkNote,
   compression_est: "Gas pressure times inner minus outer volume flux. Uses P = 3ρcₛ²/5 with the saved Mach number and mean velocity. Excludes turbulent pressure and viscosity. " + gasWorkNote,
   kinetic_adv_est: "Gas power from kinetic energy advection and redistribution between staggered faces. Excludes internal energy advection, time discretization and the outer boundary shell. " + gasWorkNote
 };
@@ -1075,25 +1080,40 @@ const transportNotes = {
   advection_rate_est:"Fractional density change [s⁻¹] left after subtracting compression. Includes numerical reconstruction effects. "+transportNote
 };
 
-function shellTransport(r,rho,u,volume) {
-  const n=r.length, inner=i=>i===0 ? 0 : r[i-1];
-  const centre=i=>(inner(i)+r[i])/2;
-  const inflow_outer_est=mapZones(r,(x,i)=>{
-    if (i===n-1 || !(volume[i]>0 && volume[i+1]>0) || !finite(u[i])) return NaN;
-    const dir=u[i]>=0 ? 1 : -1, k=dir===1 ? i : i+1;
-    let d=rho[k];
-    if (k>0 && k<n-1) {
-      const a=k-dir, b=k+dir;
-      const up=(d-rho[a])/(centre(k)-centre(a));
-      const down=(rho[b]-d)/(centre(b)-centre(k));
-      if (!finite(up) || !finite(down)) return NaN;
-      if ((up>0 && down>0) || (up<0 && down<0)) {
-        const l=(x-centre(k))*up, h=(centre(b)-x)*down;
-        d+=(rho[b]-d)*(l/(l+h));
-      }
-    }
-    return d>0 ? -4*Math.PI*x*x*u[i]*d : NaN;
+// MeshMotion.graded_face on a fixed spherical grid. Index i is the shell
+// inside the face. Evaluate from the nearer endpoint for steep contrasts.
+function gradedDensity(r,rho,i,speed) {
+  if (!finite(speed)) return NaN;
+  const dir=speed>=0 ? 1 : -1, k=dir===1 ? i : i+1;
+  const centre=j=>((j ? r[j-1] : 0)+r[j])/2;
+  if (k===0 || k===r.length-1) return rho[k];
+  const a=k-dir, b=k+dir, c=centre(k);
+  const up=(rho[k]-rho[a])/(c-centre(a)), down=(rho[b]-rho[k])/(centre(b)-c);
+  if (!finite(up) || !finite(down)) return NaN;
+  if (!((up>0 && down>0) || (up<0 && down<0))) return rho[k];
+  let x=r[i]-c, y=centre(b)-r[i];
+  if (Math.abs(up)<=Math.abs(down)) x*=up/down;
+  else y*=down/up;
+  const delta=rho[b]-rho[k];
+  return Math.abs(x)<=Math.abs(y) ? rho[k]+delta*(x/(x+y)) : rho[b]-delta*(y/(x+y));
+}
+
+// Point mass, rho proportional to r^(-3/2). Only the shape matters.
+// Divide the binding gradient times mass flux by the nodal force power.
+function freefallDeficit(r) {
+  const density=mapZones(r,(x,i)=>2/(x**1.5+(i ? r[i-1]**1.5 : 0)));
+  return mapZones(r,(x,i)=>{
+    const a=r[i-1], b=r[i+1];
+    if (!(a>0 && x>a && b>x && r[i+2]>b)) return NaN;
+    const ratio=1.5*(x/a-x/b)/((b/x)**1.5-(a/x)**1.5);
+    const value=100*(1-ratio*gradedDensity(r,density,i,-1)*x**1.5);
+    return finite(value) ? value : NaN;
   });
+}
+
+function shellTransport(r,rho,u,volume,flux) {
+  const inner=i=>i===0 ? 0 : r[i-1];
+  const inflow_outer_est=mapZones(flux,x=>-x);
   const inflow_inner_est=mapZones(r,(_,i)=>i ? inflow_outer_est[i-1] : 0);
   const density_rate_est=mapZones(r,(_,i)=>volume[i]>0 && rho[i]>0 ?
     (inflow_outer_est[i]-inflow_inner_est[i])/(volume[i]*rho[i]) : NaN);
@@ -1103,7 +1123,7 @@ function shellTransport(r,rho,u,volume) {
   return {inflow_inner_est,inflow_outer_est,density_rate_est,compression_rate_est,advection_rate_est};
 }
 
-function shellWork(f,core,transport=false) {
+function shellWork(f,core,transport=false,reference) {
   const n=f.logrho.length, solar=3.828e33;
   const r=mapZones(f.logr_o,x=>R_SUN_CM*10**x);
   const rho=mapZones(f.logrho,x=>10**x);
@@ -1113,21 +1133,11 @@ function shellWork(f,core,transport=false) {
     const a=inner(i);
     return b>a ? 4*Math.PI/3*(b-a)*(b*b+a*b+a*a) : NaN;
   });
-  // Match the solver's midpoint spacing, including the boundary donors.
-  function faceDensity(i) {
-    const k=u[i]<0 ? i+1 : i;
-    if (k===0 || k===n-1) return rho[k];
-    const l=(rho[k]-rho[k-1])/(r[k]-inner(k-1));
-    const h=(rho[k+1]-rho[k])/(r[k+1]-inner(k));
-    if (!finite(l) || !finite(h)) return NaN;
-    const slope=l*h>0 ? 2*l*h/(l+h) : 0;
-    return rho[k]+slope*(k===i ? 1 : -1)*(r[k]-inner(k));
-  }
   // Store one outward mass rate per shared face. The inner boundary
   // has zero mass flux and speed. The imposed outer flux is unavailable.
   const flux=mapZones(r,(x,i)=>{
     if (i===n-1 || !(volume[i]>0 && volume[i+1]>0)) return NaN;
-    const d=faceDensity(i);
+    const d=gradedDensity(r,rho,i,u[i]);
     return d>0 ? 4*Math.PI*x*x*u[i]*d : NaN;
   });
   const innerU=i=>i===0 ? 0 : u[i-1];
@@ -1164,6 +1174,7 @@ function shellWork(f,core,transport=false) {
   // shell plus both shell masses. Factor reciprocal differences to
   // avoid subtracting large nearly equal potentials on narrow grids.
   let mass=0, carry=0;
+  const gravity_deficit_est = new Float64Array(n).fill(NaN);
   const gravity_work_est=mapZones(r,(x,i)=>{
     const a=inner(i), b=r[i+1], left=rho[i]*volume[i], right=rho[i+1]*volume[i+1];
     const dual=(left+right)/2;
@@ -1176,13 +1187,18 @@ function shellWork(f,core,transport=false) {
     const g=G_CGS*(mass/(x*x)+4*Math.PI/3*core.rho*x);
     const jump=G_CGS*((a===0 ? 0 : before*(b-a)/(2*a*b))+
       dual*(b-x)/(x*b)+Math.PI/3*core.rho*(b-a)*(b+a));
-    const specific=0.5*(u[i]*g-flux[i]*jump/dual);
+    const mismatch=u[i]*g-flux[i]*jump/dual;
+    const deficit=mismatch/(u[i]*g);
+    if (u[i]<0 && g>0 && finite(deficit)) gravity_deficit_est[i]=100*deficit;
+    // Each adjacent shell receives half the specific power of the dual mass.
+    const specific=0.5*mismatch;
     const power=left*(specific+carry)/solar;
     carry=specific;
     return finite(power) ? power : NaN;
   });
-  const fields={gravity_work_est,compression_est,kinetic_adv_est};
-  if (transport) Object.assign(fields,shellTransport(r,rho,u,volume));
+  const fields={gravity_work_est,compression_est,kinetic_adv_est,gravity_deficit_est,
+                freefall_deficit:reference ?? freefallDeficit(r)};
+  if (transport) Object.assign(fields,shellTransport(r,rho,u,volume,flux));
   return fields;
 }
 // Estimate instantaneous first-face work on a fixed grid. Use ratios of
@@ -1194,9 +1210,7 @@ function centralWork(f,core) {
   const rho = 10**f.logrho[0], y = 10**(f.logrho[1]-f.logrho[0]), z = 10**(f.logrho[2]-f.logrho[0]);
   if (![cs,r,q,b,rho,y,z].every(v=>finite(v) && v>0) || !(1<q && q<b) ||
       (core.rho>0 && !(finite(core.r) && q*r<=core.r))) return;
-  // Inflow uses the second shell, with the van Leer slope at its midpoint.
-  const l = (y-1)/q, h = (z-y)/(b-1);
-  const face = y - (l*h>0 ? 2*l*h/(l+h)*(q-1) : 0);
+  const face = gradedDensity([1,q,b],[1,y,z],0,-1);
   const gas = 3*(1-1/q)*face, halo = 1.5*q*q*face/(1+(q**3-1)*y);
   // The endpoint sound speed satisfies c_s² = (5/3) P_gas / rho.
   const drain = 10*Math.PI*G_CGS*r*r/(27*cs*cs)*(rho*(1-gas)+core.rho*(1-halo));
@@ -1534,7 +1548,7 @@ couplingNotes.centre_step_accel = "First interior face. " + stepAccelNotes.step_
 Object.assign(couplingTracks,lineBudgetLabels);
 for (const key of Object.keys(lineBudgetLabels)) couplingNotes[key] = lineBudgetNote + " " + shellPowerNote;
 const ffNote = "The reference time √(3π / 32Gρ) uses the central gas density at the end of the step. It omits dark matter and pressure.";
-const workNote = " Estimated at the first interior face during infall from three Float32 shell profiles, van Leer mass transport, nodal gravity and the central sound speed. Gaps include stationary or outward flow, missing Mach data and faces beyond the constant-density halo core.";
+const workNote = " Estimated at the first interior face during infall from three Float32 shell profiles, graded van Leer mass transport, nodal gravity and the central sound speed. Gaps include stationary or outward flow, missing Mach data and faces beyond the constant-density halo core.";
 couplingNotes.centre_gravity_drain = "Positive means the gravity correction cools shell 1. Above one it removes more energy than gas compression supplies. This tests spatial resolution even when total energy balances." + workNote;
 couplingNotes.centre_gravity_release = "Rate of binding energy release from mass transport divided by gravitational power in the momentum equation. Below one, the correction draws the difference from internal energy in shells 1 and 2." + workNote;
 couplingNotes.centre_dt_over_ff = "Accepted step duration divided by the central free-fall time. Large ratios warrant a time refinement check. "+ffNote;
@@ -2875,7 +2889,10 @@ async function loadRun(e, retry=true) {
       if (deriveRatio) f.binding_over_lines = mapZones(f.h2_rate_neutral,(rate,j)=>bindingRatio(rate,f.h2_line_net[j]));
       const cooling = deriveCooling ? lineCooling(f,lineBudget ? s : null) : NaN;
       if (work) Object.assign(s,centralWork(f,e.central_work));
-      if (gasWork) Object.assign(f,shellWork(f,e.central_work,transport));
+      if (gasWork) {
+        const reference=consecutiveGrid(prevFrame,s,f) ? prevFrame.f.freefall_deficit : undefined;
+        Object.assign(f,shellWork(f,e.central_work,transport,reference));
+      }
       if (precision) {
         f.pressure_precision = pressurePrecision(f);
         s.centre_pressure_precision = f.pressure_precision[0];
@@ -6941,6 +6958,7 @@ function openLinkedView(requested) {
   }
   if (requested===ST.run && QS.get("view")==="forces") openProfile("struct","pressure_support",true);
   if (requested===ST.run && QS.get("view")==="contrasts") openProfile("struct","face_dlnrhoT",true);
+  if (requested===ST.run && QS.get("view")==="gravity-deficit") openProfile("struct","gravity_deficit_est",true);
   if (requested===ST.run && QS.get("view")==="gas-work") openProfile("struct","gravity_work_est",false);
   if (requested===ST.run && QS.get("view")==="draining") openProfile("struct","density_rate_est",false);
   if (QS.get("view")==="spectrum" || QS.get("tab")==="spec") setTab("spec");

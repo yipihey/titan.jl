@@ -680,3 +680,48 @@ temperature drop precedes the near-shock shell. The association with
 spacing and the smooth-flow deficit motivate a controlled change of
 mesh. Neither measures how much of the drop is caused by gravity work
 once advection, pressure, radiation and chemistry respond.
+
+## Explorer gravity-work comparison
+
+Open the Run 110 viewer with the query
+`?run=run110&view=gravity-deficit&step=7114&zone=144`.
+The Explorer labels faces by the shell on their inside. Zone 144 thus
+selects face 145, the inner edge of shell 145. Both plotted quantities
+are percentages. Positive deficit means binding transport provides
+less power than the gravitational force supplies to infall. With the
+full thermal correction the difference is taken out of the gas.
+
+The estimate reconstructs nodal speeds from the Float32 mean velocities,
+using a stationary origin. It skips uncertain or non-inward speeds and
+faces outside the available halo core. The reference curve applies the
+same graded density reconstruction to exact shell averages of smooth
+point-mass infall on the displayed grid. Its density normalization cancels.
+It excludes the first face and the exterior boundary stencils. Neither
+curve uses the accepted-step energy ledger. Estimates assume the graded
+transport scheme and may differ from historical solvers using other fluxes.
+
+Earlier Explorer versions used a midpoint slope in the work plots and a
+different reconstruction in the mass transport plots. At step 7114,
+converting the old estimate for shell 145 to erg/g/s gives −132,748,
+about 8.63% too large in magnitude. The shared reconstruction now gives
+−122,198, consistent with [the checkpoint](transition.csv). This
+display correction leaves simulation data and solver behavior unchanged.
+
+Use a Run 110 URL ending in a slash and the same D as above. The browser
+test requires Playwright with Chromium. It downloads the profile CSV
+through the page at a 375 × 812 mobile viewport.
+
+    node test/explorer_gravity_math.cjs
+    node test/explorer_gravity.cjs "$URL" "$D/transition.csv"
+
+The math checks include both donor directions, flow reversal, velocity
+uncertainty, halo support, centre agreement, the exposed flux on the
+adjacent shell, and analytic free-fall profiles. The browser test
+requires agreement within 0.001 percentage points for the face deficit
+and 0.1% for the two nonzero shell power estimates. These are display
+precision checks for this fixture, not solver tolerances. The maximum
+observed discrepancy over faces 142–147 was 0.000070 percentage points.
+The analytical grid reference at face 145 is 23.22042% compared with
+23.22040% from the rounded Explorer radii. The separate after7274 IR
+experiment yielded its core during step 7273 for browser checks. Omit
+that step from wall comparisons.
