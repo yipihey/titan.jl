@@ -33,6 +33,7 @@ function replay(root,lit,out,partitions...;matched=false)
             prev=copy(st)
             error_log=NamedTuple[]
             midpoint_log=NamedTuple[]
+            gm,transfers,reuses=nk.gmres_total,lines.transfers,lines.reuses
             tm=@timed advance_step!(st,nk,cfg,bc,L;lines,st_g_out=stage,dt_cap=dt,error_log,midpoint_log)
             r=tm.value
             for (name,log) in (("errors",error_log),("midpoints",midpoint_log))
@@ -51,7 +52,10 @@ function replay(root,lit,out,partitions...;matched=false)
             row=(;n,i,dt,st.time,st.time_lo,r.err_est,r.niters,closure,
                   T133=st.T[133],dT133=st.T[133]-initial.T[133],E131=st.E[1,131],
                   E133=st.E[1,133],E130=st.E[1,130],
-                  L130=4π*st.r[131]^2*st.F[1,131]/3.828e33,ledger.imbalance,wall_s=tm.time,bytes=tm.bytes)
+                  L130=4π*st.r[131]^2*st.F[1,131]/3.828e33,ledger.imbalance,wall_s=tm.time,bytes=tm.bytes,
+                  gmres=nk.gmres_total-gm,transfers=lines.transfers-transfers,
+                  reuses=lines.reuses-reuses,gm_mid=lines.midpoint.gmres,gm_end=lines.endpoint.gmres,
+                  gc_s=tm.gctime,compile_s=tm.compile_time)
             Experiment.append_row(joinpath(out,"steps.csv"),row)
             println(row);flush(stdout)
             if i>=n

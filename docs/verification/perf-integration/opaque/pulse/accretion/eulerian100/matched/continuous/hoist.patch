@@ -1,0 +1,35 @@
+diff --git a/src/hydro/IRPower.jl b/src/hydro/IRPower.jl
+index a4ac598b..fec99a25 100644
+--- a/src/hydro/IRPower.jl
++++ b/src/hydro/IRPower.jl
+@@ -18 +18,7 @@ end
+-function _ir_face_power(w,j,fr,wt,edge)
++# Donor reconstruction and the advected flux stay fixed throughout
++# the pressure iteration. Only the right-hand angular factor changes.
++@inline function _ir_donor(w,j)
++    _radiation_face_energy(view(w.Eθ,1,:),w.rθ,w.rcθ,w.uθ[j],j,length(w.dθ))
++end
++
++@inline function _ir_face_power(w,j,fr,wt,edge,Ew=_ir_donor(w,j))
+@@ -20 +25,0 @@ function _ir_face_power(w,j,fr,wt,edge)
+-    E = view(w.Eθ,1,:)
+@@ -22,4 +27,7 @@ function _ir_face_power(w,j,fr,wt,edge)
+-    qs = vefq(fl,fr,r[j-1],r[j],r[j+1],true)
+-    # The mesh is fixed, so advection and pressure work use one donor.
+-    Ew = _radiation_face_energy(E,r,w.rcθ,w.uθ[j],j,length(E))
+-    work = _face_work(w,j,fl,fr,fl*E[j-1]/qs,qs*fr*E[j],Ew,wt)
++    work = if isone(value(wt))
++        # The saturated tie has zero slope and no centred pressure term.
++        w.Aθ[j]*w.uθ[j]*_thin_work_pressure(fl,fr,w.rcθ[j-1],r[j],w.rcθ[j],Ew)
++    else
++        qs = vefq(fl,fr,r[j-1],r[j],r[j+1],true)
++        _face_work(w,j,fl,fr,fl*w.Eθ[1,j-1]/qs,qs*fr*w.Eθ[1,j],Ew,wt)
++    end
+@@ -76,0 +85 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
++        Ew = _ir_donor(w,k)
+@@ -84 +93 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
+-                lab = project(_ir_face_power(w,k,fr,wt,edge))
++                lab = project(_ir_face_power(w,k,fr,wt,edge,Ew))
+@@ -108 +117 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
+-        lab = project(_ir_face_power(w,k,f[k],wt,edge))
++        lab = project(_ir_face_power(w,k,f[k],wt,edge,Ew))

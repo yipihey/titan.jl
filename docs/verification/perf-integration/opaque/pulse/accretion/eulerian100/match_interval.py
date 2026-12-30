@@ -26,9 +26,9 @@ def validate(ref,trial):
         run(["h5diff","-q",ck(ref,FIRST),ck(trial,FIRST),group,group],check=True)
 
 
-def budget(root,label,last):
-    steps=list(window(root/"solver.csv",FIRST+1,last).values())
-    energy=list(window(root/"conservation.csv",FIRST+1,last).values())
+def budget(root,label,last,first=FIRST):
+    steps=list(window(root/"solver.csv",first+1,last).values())
+    energy=list(window(root/"conservation.csv",first+1,last).values())
     def total(rows,key):
         return math.fsum(float(r[key]) for r in rows)
     loss=total(energy,"h2_escaped_erg")
@@ -80,6 +80,34 @@ def probe_results(trial,probe,out):
     write(out/"probe_errors.csv",checks)
 
 
+def recurrence(ref,trial,out):
+    validate(ref,trial)
+    if file_digest(ck(trial,7253))!="e6f1ded7212def21335453bacca3e5f1d184a99e0e221dcb10cafea83bcf2eaf":
+        raise ValueError("replay start changed")
+    start=read(ck(trial,7253),precise=True)[1]
+    if start!=TARGET:
+        raise ValueError("unexpected start")
+    histories=[]
+    costs=[]
+    out.mkdir()
+    for root,label,first,last in ((ref,"base",7248,7274),(trial,"full",7253,7255)):
+        curve=history(root,label,last,first,extra_ir=True)
+        offset=remaining(start,read(ck(root,first),precise=True)[1])
+        for r in curve:
+            r["elapsed_s"]+=offset
+        clock=read(ck(root,last),precise=True)[1]
+        if clock!=(136594683333728.28,0.006462561343570261 if label=="base" else 0.):
+            raise ValueError("wrong endpoint")
+        histories.extend(curve)
+        costs.append(budget(root,label,last,first))
+        with (root/"step_errors.csv").open() as stream:
+            checks=[r for r in csv.DictReader(stream) if first<int(r["step"])<=last]
+        write(out/(label+"_errors.csv"),checks)
+    write(out/"profiles.csv",histories)
+    write(out/"budget.csv",costs)
+
+
+
 def compare(ref,trial,probe,out):
     validate(ref,trial)
     end=tomllib.loads((trial/"latest.toml").read_text())
@@ -113,4 +141,7 @@ def compare(ref,trial,probe,out):
 
 
 if __name__=="__main__":
-    compare(*map(Path,sys.argv[1:]))
+    if sys.argv[1]=="--recurrence":
+        recurrence(*map(Path,sys.argv[2:]))
+    else:
+        compare(*map(Path,sys.argv[1:]))

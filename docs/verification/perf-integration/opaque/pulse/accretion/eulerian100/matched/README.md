@@ -100,3 +100,5 @@ The focused Julia tests passed 664 assertions, including a moving-gas
 derivative check and both signs of flux correction at three partial
 ties. The final checkpoint SHA-256 was
 e6f1ded7212def21335453bacca3e5f1d184a99e0e221dcb10cafea83bcf2eaf.
+
+[The next recurrence](recurrence/README.md) compares another 2397 seconds. The [continuous matching trial](continuous/README.md) tests the transparent transition and measures linear solver cost.

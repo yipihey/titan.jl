@@ -170,4 +170,4 @@ function report(root,checks,out,lit)
     end
     @assert isequal(original,s.start)
 end
-report(ARGS...)
+abspath(PROGRAM_FILE)==(@__FILE__) && report(ARGS...)
