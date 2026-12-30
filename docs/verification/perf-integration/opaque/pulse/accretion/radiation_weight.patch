@@ -1,0 +1,10 @@
+--- a/src/solver/ErrorControl.jl
++++ b/src/solver/ErrorControl.jl
+@@ -123,6 +123,7 @@
+                     end
+                 end
+             end
++            w_rad /= 4.0  # Isolated sensitivity study on f441d875.
+             for g in 1:ng
+                 l1 = log(st_1.E[g, k] + efloor)
+                 lg = log(st_g.E[g, k] + efloor)

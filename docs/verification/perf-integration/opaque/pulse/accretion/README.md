@@ -298,3 +298,10 @@ with changes in floating point arithmetic. Their precise source and
 impact on heating or long trajectories remain unverified. The probe
 never copies populations into the saved state. Keep the archived
 environment for exact restarts.
+
+## Radiation-only timestep sensitivity
+
+[This trial](weight/README.md) reduces the radiation energy contribution
+to the timestep error by four while retaining the gas and chemistry
+weights. It tests the short pulse starting at step 5300. The longer
+accretion interval above has only been tested with global changes.
