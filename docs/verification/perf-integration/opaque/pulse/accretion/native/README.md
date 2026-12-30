@@ -106,3 +106,5 @@ the table in the analysis checkout with
     PYTHONPATH=scripts python3 -B docs/verification/perf-integration/opaque/pulse/accretion/native/refine.py "$OUT" "$OUT/refine.csv" --hold
 
 [The next comparison](continuation/README.md) isolates screening and step growth over a full shock crossing.
+
+[The H211b filter experiment](filter/README.md) compares upstream step growth with the same screened controls.

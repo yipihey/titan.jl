@@ -1,28 +1,30 @@
 """Compare timestep tolerances with identical screening at a common clock."""
 from pathlib import Path
 import math
-import sys
+import argparse
 from check import ck, rows, identical, write
 from compare_cloud_states import read, checkpoint_config, check_control
 
 
-def audit(base, hold=False):
+def audit(base, hold=False, trials=()):
     parent = ck(base/"archive_screened",5703)
     ref = None
-    labels = ("0.00001953125","0.000078125","0.0003125","0.00125","0.005","0.02")
+    baseline = 0.0003125
+    runs = [(base/("tol-"+t), float(t)) for t in
+            ("0.00001953125","0.000078125","0.00125","0.005","0.02")]
+    runs.insert(2,(base/"archive_screened",baseline))
     if hold:
-        labels += ("hold",)
-    for label in labels:
-        root = base/("archive_screened" if label=="0.0003125" else "tol-"+label)
-        if label=="hold":
-            root = base/"hold"
+        runs.append((base/"hold",baseline))
+    runs.extend((path,baseline) for path in trials)
+    if len({path.name for path,_ in runs}) != len(runs):
+        raise ValueError("Each trial needs a distinct directory name")
+    for root,tol in runs:
         identical(parent,ck(root,5703))
         work = rows(root,"solver")
         assert [int(r["step"]) for r in work]==list(range(5704,5704+len(work)))
         assert abs(math.fsum(float(r["dt_s"]) for r in work)-161000)<1e-8
         config,clock,data = read(ck(root,5703+len(work)),precise=True)
         cfg = checkpoint_config(config)
-        tol = 0.0003125 if label=="hold" else float(label)
         assert cfg["solver"]["dterr_rtol"]==tol and cfg["solver"]["h2_opaque_core"]
         assert clock==(136594583828000.,0.)
         if ref is None:
@@ -47,4 +49,11 @@ def audit(base, hold=False):
 
 
 if __name__=="__main__":
-    write(Path(sys.argv[2]),list(audit(Path(sys.argv[1]),hold=sys.argv[3:]==["--hold"])))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base",type=Path)
+    parser.add_argument("output",type=Path)
+    parser.add_argument("--hold",action="store_true")
+    parser.add_argument("--trial",action="append",type=Path,default=[],
+                        help="Additional screened run with baseline tolerance")
+    args=parser.parse_args()
+    write(args.output,list(audit(args.base,args.hold,args.trial)))
