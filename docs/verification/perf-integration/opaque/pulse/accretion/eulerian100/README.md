@@ -1293,3 +1293,70 @@ parent 140 already had a shorter outward episode on steps 33–35,
 and the later switches have different orderings. The data do not
 establish a unique source or propagation speed. No force term was
 smoothed or removed.
+
+## Can more accurate EOS evaluation recover the first-face force?
+
+Use the Run 113 project at df80c158 as BAND and the verified molecular
+data directory LIT. Use one thread. The input hashes are recorded in
+[pressure_wave.csv](pressure_wave.csv). Choose a new file for the Julia
+output. The Python check reads the archived CSV and requires the actual
+checkpoints and Explorer frames.
+
+    d=docs/verification/perf-integration/opaque/pulse/accretion/eulerian100
+    julia --startup-file=no --gcthreads=1 --project="$BAND" --compiled-modules=existing "$d/pressure_wave.jl" "$Z233" "$LIT" new.csv
+    cmp new.csv "$d/pressure_wave.csv"
+    PYTHONPATH=scripts python3 -B "$d/check_pressure_wave.py" "$Z233" > verified.csv
+    cmp verified.csv "$d/pressure_gravity.csv"
+
+For the initial state and the four sampled velocity changes, evaluate
+both sides of six interior faces. Here k labels the inner shell, so
+k=1 means the first positive radius. The existing pressure audit
+reproduces the Float64 gas EOS exactly and keeps the atomic model
+outputs at their original precision. The Python check independently
+reconstructs the exact pressure difference from the two Float64 values,
+verifies the component sum and reproduces all 30 published pressure
+accelerations at Float32 precision.
+
+Raw pressures and spacing are in dyn/cm². The other pressure columns
+in the raw file are in units of that spacing. Starting at the outer
+shell, substitute the inner shell density, temperature, chemical
+fractions and nuclear abundances in that order. The residual change
+uses the inner shell atomic outputs and turbulent pressure. The
+contributions are order dependent. The sum gives the high precision
+jump from the stored inputs. The density-tail alternative adds both
+stored mass-density remainders before reevaluating. No checkpoint or
+solver equation is modified. All reported terms agree after rounding
+to Float64 at 256 and 512 bits. The largest change between 128 and
+256 bits was 1.52e−23 spacings or less.
+
+[First-face pressure acceleration divided by inward gravity](pressure_gravity.csv),
+outward positive, with the last column showing sensitivity to increasing
+only the inner temperature by one Float64 spacing.
+
+| Step | Stored | Wide EOS | Wide with density remainders | Temperature sensitivity |
+|---|---:|---:|---:|---:|
+| 0 | 0 | 0 | 0 | 676 |
+| 41 | −1270 | −1210 | −1466 | 673 |
+| 53 | −2149 | −805 | −970 | 679 |
+| 63 | 646 | 314 | 714 | 674 |
+| 69 | 672 | −54 | 5.90 | 676 |
+
+At step 41 the density and temperature contributions are −4540.43 and
++4527.18 pressure spacings. Nuclear abundance changes add 10.50 and
+chemistry adds 0.84. Gravity requires just 0.00157. The pressure
+difference between the already rounded operands is exact here.
+Reevaluating the EOS with wider arithmetic cannot reconstruct an
+accurate gravity-scale force from those stored inputs alone. Adding
+the density remainder alone does not stabilize even the sign at step
+69. The result is a conditioning test, not a measurement of the exact
+physical force. It does not establish that the integrated momentum
+is wrong by the endpoint force ratio.
+
+At the outer edge of shell 164 the largest change between the stored
+and wide EOS accelerations is below 0.000044 times gravity in these
+samples. The large-scale reversal survives this test. Before considering
+a production change, test whether a pressure increment can be retained
+through the coupled update and restart while preserving energy and
+the thermal and compositional derivatives. No new threshold or force
+replacement follows from this diagnostic. Exclude Run 113 steps 95
+and 96 from wall comparisons while the grid worker yielded a core.

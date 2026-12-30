@@ -8,9 +8,10 @@ const RH = Titan.Residuals
 
 # Match _eval_eos_cr's coupled branch. Hold the individual model atom
 # outputs fixed, including when perturbing one primitive by one spacing.
-function pressure_parts(s,c,k,cr,::Type{S}; density=s.rho[k], temperature=s.T[k]) where S
+function pressure_parts(s,c,k,cr,::Type{S}; density=s.rho[k], temperature=s.T[k],
+                        nuclei=s.Y_nuc[:,k], chemistry=s.x_chem[:,k]) where S
     rho,T = S(density),S(temperature)
-    Y,x = S.(s.Y_nuc[:,k]),S.(s.x_chem[:,k])
+    Y,x = S.(nuclei),S.(chemistry)
     X,He,doh,nn = RH._chem_comp_from_nuc(S,rho,c,Y)
     d = RH.species_densities(rho,X,He,x[RH.I_HP],x[RH.I_H2],x[RH.I_HEP],x[RH.I_HEPP];
         xDp=x[RH.I_DP],xHD=x[RH.I_HD],include_D=true,d_over_h=doh)
@@ -36,7 +37,7 @@ function pressure_zone(s,c,cols,k)
     total(q) = q.p+q.t
     rho_shift = total(pressure_parts(s,c,k,cr,BigFloat;density=nextfloat(s.rho[k]))) - total(ref)
     T_shift = total(pressure_parts(s,c,k,cr,BigFloat;temperature=nextfloat(s.T[k]))) - total(ref)
-    (;base,ref,rho_shift,T_shift)
+    (;base,ref,rho_shift,T_shift,cr)
 end
 
 function endpoint(table,n)
@@ -108,4 +109,4 @@ function main(inputs,stages,out)
     end
     foreach(r -> Experiment.append_row(out,r),rows)
 end
-main(ARGS...)
+abspath(PROGRAM_FILE)==(@__FILE__) && main(ARGS...)
