@@ -1,19 +1,22 @@
-# Refine the step before the IR pulse. Use the native 9dabf9be solver.
+# Refine the pre-pulse step on 9dabf9be or a recovered step on science-ir-match.
 using Titan, Titan.Trbdf2, Titan.NewtonKrylov
 using Titan.EnergyLedger: check_trbdf2_energy
 using Titan.ExplorerFrame: explorer_frame
 include(joinpath(pkgdir(Titan),"scripts","experiment.jl"))
 include(joinpath(pkgdir(Titan),"scripts","replay_tables.jl"))
 
-function replay(root,lit,out,partitions...)
+function replay(root,lit,out,partitions...;matched=false)
     @assert Threads.nthreads()==Experiment.BLAS.get_num_threads()==1
-    file=joinpath(root,"ck","ck_000007213.h5")
+    step,sha,duration = matched ?
+        (7251,"284c83ad1673cfd4387fc58b79e5743cf36805ec54dc983ce8f33acf2ade67c9",5398.326429143924) :
+        (7213,"c8ddd70e1c4e4aba63839a7b132e85a6e364ee1f8a307911320617412d7b1e4a",5182.14917544759)
+    file=joinpath(root,"ck","ck_"*lpad(string(step),9,'0')*".h5")
     bd=joinpath(root,"boundary.toml")
-    @assert Experiment.digest(file)=="c8ddd70e1c4e4aba63839a7b132e85a6e364ee1f8a307911320617412d7b1e4a"
+    @assert Experiment.digest(file)==sha
     @assert Experiment.digest(bd)=="0d9e66f2955b3e83e5295dae60440ca19164aef7201ddc50b7ecae684df9d046"
     bc=Experiment.read_boundary(bd)
     initial,base=load_checkpoint(file)
-    @assert initial.step==7213 && base.solver.h2_opaque_core && base.hydro.compatible_gravity_work
+    @assert initial.step==step && base.solver.h2_opaque_core && base.hydro.compatible_gravity_work
     tables=replay_tables(lit,base)
     mkdir(out)
     cfg=base
@@ -26,7 +29,7 @@ function replay(root,lit,out,partitions...)
         explorer_frame(st,cfg;bc,L,lines)
         stage=copy(st)
         for i in 1:n+1
-            dt=i<=n ? 5182.14917544759/n : 2.5222503537796226
+            dt=i<=n ? duration/n : 2.5222503537796226
             prev=copy(st)
             error_log=NamedTuple[]
             midpoint_log=NamedTuple[]
@@ -60,4 +63,8 @@ function replay(root,lit,out,partitions...)
         end
     end
 end
-replay(ARGS...)
+if first(ARGS)=="--matched"
+    replay(ARGS[2:end]...;matched=true)
+else
+    replay(ARGS...)
+end

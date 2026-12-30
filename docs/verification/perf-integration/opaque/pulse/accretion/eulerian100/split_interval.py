@@ -35,9 +35,9 @@ def validate(ref, trial):
         run(["h5diff","-q",ck(ref,FIRST),ck(trial,FIRST),group,group],check=True)
 
 
-def history(root,label,last):
-    _,start,initial = read(ck(root,FIRST),precise=True)
-    frames = saved_frames(root,FIRST,last)
+def history(root,label,last,first=FIRST,*,extra_ir=False):
+    _,start,initial = read(ck(root,first),precise=True)
+    frames = saved_frames(root,first,last)
     def record(step,t,d,diag,dt):
         frame_step, _, frame = next(frames)
         if frame_step!=step or not math.isclose(10**frame["logT"][128], d["T"][128],rel_tol=1e-6):
@@ -49,7 +49,7 @@ def history(root,label,last):
             raise ValueError("grid changed")
         i = min(range(len(d["T"])),key=d["T"].__getitem__)
         j = min(range(len(d["u"])),key=d["u"].__getitem__)
-        return dict(run=label,step=step,elapsed_s=remaining(start,t),dt_s=dt,
+        row = dict(run=label,step=step,elapsed_s=remaining(start,t),dt_s=dt,
                     Tmin_K=d["T"][i],zone_min=i+1,Tc_K=d["T"][0],
                     T131_K=d["T"][130],T132_K=d["T"][131],T133_K=d["T"][132],
                     T134_K=d["T"][133],xH2_131=d["x_chem_2"][130],
@@ -61,9 +61,12 @@ def history(root,label,last):
                     peak_face=j+1,u_peak_kms=d["u"][j]/1e5,M_peak=d["m"][j]/1.98847e33,
                     M_surface=float(diag["M_surface"]),R_surface=float(diag["R_surface"]),
                     sha256=file_digest(ck(root,step)))
-    curve = [record(FIRST,start,initial,window(root/"diagnostics.csv",FIRST,FIRST)[FIRST],0.)]
+        if extra_ir:
+            row.update(E130=d["E_1"][129],L130_in=power(129,1),L132_in=power(131,1))
+        return row
+    curve = [record(first,start,initial,window(root/"diagnostics.csv",first,first)[first],0.)]
     previous = start
-    for step,t,data,diag,solver in check(root,FIRST+1,last):
+    for step,t,data,diag,solver in check(root,first+1,last):
         dt = remaining(previous,t)
         if dt<=0 or not math.isclose(dt,float(solver["dt_s"]),rel_tol=1e-14):
             raise ValueError("clock mismatch")
@@ -92,9 +95,9 @@ def write(path,records):
         writer.writerows(records)
 
 
-def cost(root,label,last):
-    steps=window(root/"solver.csv",FIRST+1,last).values()
-    energy=window(root/"conservation.csv",FIRST+1,last).values()
+def cost(root,label,last,first=FIRST):
+    steps=window(root/"solver.csv",first+1,last).values()
+    energy=window(root/"conservation.csv",first+1,last).values()
     dt=math.fsum(float(r["dt_s"]) for r in steps)
     wall=math.fsum(float(r["wall_s"]) for r in steps)
     return dict(run=label,last=last,count=len(steps),elapsed_s=dt,raw_wall_s=wall,

@@ -466,3 +466,5 @@ before considering changes to the controller. Exclude screened step
 7245 from wall comparisons because its worker yielded to these replays.
 
 The [fixed-gas diagnostic](frozen/README.md) isolates the repeated IR pulse at a partially matched face and tests an offline alternative.
+
+The [coupled replay](matched/README.md) tests full downstream matching on the 209-zone grid and probes the recovered state after timestep refinement.
