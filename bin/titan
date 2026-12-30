@@ -196,7 +196,14 @@ def launch(a):
         raise ValueError("--core-cells must be positive and smaller than --nz")
     count, parts = a.refine_log or (a.bisect_log, 2)
     minimum_count = 0 if a.refine_log is None else 1
-    if parts < 2 or count < minimum_count or count*parts > a.nz-a.core_cells:
+    parent_nz = a.nz
+    if a.refine_band:
+        lo, hi, n = a.refine_band
+        parent_nz -= (hi-lo+1)*(n-1)
+        if (a.problem == "abn02" or a.spacing != "log" or n < 2 or
+                not a.core_cells < lo <= hi <= parent_nz):
+            raise ValueError("--refine-band requires a range on the parent log grid and at least two parts")
+    if parts < 2 or count < minimum_count or count*parts > parent_nz-a.core_cells:
         raise ValueError("--refine-log or --bisect-log needs enough shells and at least two parts")
     if count and (a.problem == "abn02" or a.spacing != "log"):
         raise ValueError("--refine-log or --bisect-log requires eulerian or z19 with --spacing log")
@@ -369,6 +376,7 @@ def launch(a):
                 str(a.h2_local_start).lower(),
                 *([f"--ir-rings={a.ir_rings}"] if a.ir_rings > 1 else []),
                 *([f"--bisect-log={a.bisect_log}"] if a.bisect_log else []),
+                *(["--refine-band="+",".join(map(str,a.refine_band))] if a.refine_band else []),
                 *([f"--refine-log={a.refine_log[0]},{a.refine_log[1]}"] if a.refine_log else []),
                 *(["--h2-opaque-core"] if a.h2_opaque_core else []),
                 *(["--balanced-isotopes"] if a.balanced_isotopes else []),
@@ -455,7 +463,7 @@ def main():
         cmd.set_defaults(nz=100, inner_rsun=0.03, core_cells=1, spacing="log", mesh="default", rtol=None, support_msun=None, cloud_msun=None, red_density=False, transient_ir=False, matched_ir=False, reconstruct_ir=False)
         cmd.set_defaults(alpha_t=None, h2_tables=None, h2_tol=None, h2_iteration=None, compatible_gravity_work=False, no_convection=False)
         cmd.set_defaults(precond_lw=False, correct_thermal_groups=False, h2_spectrum=None, h2_local_start=False, h2_opaque_core=False)
-        cmd.set_defaults(balanced_isotopes=False, ir_rings=1, bisect_log=0, refine_log=None)
+        cmd.set_defaults(balanced_isotopes=False, ir_rings=1, bisect_log=0, refine_log=None, refine_band=None)
         cmd.set_defaults(compensated_exchange=False, compensated_density=False, compensated_atomic_lines=False)
         if name in ("run", "branch"):
             cmd.add_argument("--h2-opaque-core", action="store_true",
@@ -514,6 +522,8 @@ def main():
                              help="Cloud faces from zero with a logarithmic exterior (default) or smooth sinh grading")
             cmd.add_argument("--core-cells", type=int,
                              help="Number of equal radial shells inside --inner-rsun, included in --nz (default 1)")
+            cmd.add_argument("--refine-band", nargs=3, type=int, metavar=("FIRST","LAST","PARTS"),
+                             help="Split one-based parent shells FIRST through LAST after prefix refinement. Include added shells in --nz")
             subdivision = cmd.add_mutually_exclusive_group()
             subdivision.add_argument("--refine-log", nargs=2, type=int, metavar=("N","PARTS"),
                              help="Split each of the first N logarithmic shells into PARTS, counted in --nz")

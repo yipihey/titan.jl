@@ -105,6 +105,8 @@ grid, `core_cells` of the `nz` shells divide the radius from zero to the
 inner edge of the logarithmic grid into equal widths. `refine_log=(N,P)`
 divides each of the first N logarithmic shells into P equal log widths.
 `bisect_log=N` is the original spelling for `refine_log=(N,2)`.
+An optional `refine_band=(first,last,subparts)` subdivides a contiguous
+range of one-based shells after the prefix subdivision, excluding core cells.
 The extra shells count toward `nz`. With `spacing=:sinh`
 the first face after zero is at `inner_radius` and the grid grades
 continuously towards logarithmic spacing. Specify either an outer radius
@@ -127,6 +129,7 @@ function build_abn02_state(;
     core_cells::Int = 1,
     bisect_log::Int = 0,
     refine_log::Union{Nothing,Tuple{Int,Int}} = nothing,
+    refine_band::Union{Nothing,NTuple{3,Int}} = nothing,
     spacing::Symbol = :log,
     support_msun::Union{Nothing,Real} = nothing,
     solver::Union{Nothing,SolverConfig} = nothing,
@@ -155,8 +158,16 @@ function build_abn02_state(;
     refine_log !== nothing && bisect_log != 0 &&
         throw(ArgumentError("Choose either refine_log or bisect_log"))
     count,parts = something(refine_log,(bisect_log,2))
+    parent_nz = nz
+    if refine_band !== nothing
+        lo,hi,n = refine_band
+        spacing === :log && inner_radius !== nothing && core_cells < lo <= hi <= nz &&
+            2 <= n <= 1 + (nz-hi)÷(hi-lo+1) ||
+            throw(ArgumentError("Band must fit the logarithmic parent grid with at least two parts"))
+        parent_nz -= (hi-lo+1)*(n-1)
+    end
     minimum_count = isnothing(refine_log) ? 0 : 1
-    parts>=2 && minimum_count <= count <= (nz-core_cells)÷parts ||
+    parts>=2 && minimum_count <= count <= (parent_nz-core_cells)÷parts ||
         throw(ArgumentError("Log subdivision must fit the available shells"))
     count > 0 && (spacing !== :log || inner_radius === nothing) &&
         throw(ArgumentError("Logarithmic subdivision needs a logarithmic grid"))
@@ -289,7 +300,7 @@ function build_abn02_state(;
         0 < inner_radius < R_out || throw(ArgumentError("invalid inner radius"))
         # Evaluate every original face with the original integer index and
         # denominator. Insertions use fractional indices on that same grid.
-        outer = nz - core_cells - count*(parts-1)
+        outer = parent_nz - core_cells - count*(parts-1)
         radius(i) = 10.0^(log10(inner_radius) + i / outer * (log10(R_out) - log10(inner_radius)))
         for i in 0:outer
             j = core_cells + 1 + i + min(i,count)*(parts-1)
@@ -300,10 +311,24 @@ function build_abn02_state(;
                 end
             end
         end
+        st.r[parent_nz+1] = R_out
+        if refine_band !== nothing
+            # Populate backwards so original faces are copied bit for bit.
+            lo,hi,n = refine_band
+            for k in parent_nz:-1:lo
+                a,b = st.r[k],st.r[k+1]
+                j = k + (min(k,hi)-lo+1)*(n-1)
+                st.r[j+1] = b
+                if k <= hi
+                    for p in 1:n-1
+                        st.r[j+1-p] = b*(a/b)^(p/n)
+                    end
+                end
+            end
+        end
         for i in 1:(core_cells - 1)
             st.r[i+1] = st.r[core_cells+1] * (i / core_cells)
         end
-        st.r[end] = R_out
     end
     all(>(0),diff(st.r)) || throw(ArgumentError("Unresolved radial shell"))
 
@@ -443,7 +468,7 @@ end
 
 """Production recipes. Changing resolution rebuilds the IC, never reinterprets a checkpoint."""
 function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_rsun=0.03,
-                    core_cells=1, bisect_log=0, refine_log=nothing, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, matched_ir=false, reconstruct_ir=false, ir_rings=1, h2_tables=nothing, h2_spectrum=nothing, include_convection::Bool=true, support_msun=nothing)
+                    core_cells=1, bisect_log=0, refine_log=nothing, refine_band=nothing, spacing=:log, cloud_msun=nothing, red_density=false, transient_ir=false, matched_ir=false, reconstruct_ir=false, ir_rings=1, h2_tables=nothing, h2_spectrum=nothing, include_convection::Bool=true, support_msun=nothing)
     problem in (:abn02, :eulerian, :z19) || error("Unknown problem $problem")
     fixed = problem != :abn02
     epoch = problem == :z19 ? :z19 : :red
@@ -456,7 +481,7 @@ function production(problem::Symbol; nz=100, rtol=nothing, mode=nothing, inner_r
         max_steps=fixed ? 250000 : 200000, newton_tol=1e-6, newton_max_iter=25,
         max_retries=40, dterr_rtol=tol, use_krylov=true,
         gmres_tol=fixed ? 1.5e-5 : 1e-3, gmres_max_iter=40, nchunks=1)
-    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, matched_ir, reconstruct_ir, ir_rings, mesh_mode, solver, h2_tables, h2_spectrum, core_cells, bisect_log, refine_log, spacing, support_msun, include_dm=true, include_convection,
+    build_abn02_state(; nz, epoch, cloud_msun, red_density, transient_ir, matched_ir, reconstruct_ir, ir_rings, mesh_mode, solver, h2_tables, h2_spectrum, core_cells, bisect_log, refine_log, refine_band, spacing, support_msun, include_dm=true, include_convection,
         include_nucnet=true, include_neutrinos=true,
         inner_radius=fixed ? inner_rsun * R_SUN : nothing)
 end

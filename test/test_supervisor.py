@@ -190,6 +190,24 @@ class Supervisor(unittest.TestCase):
                 cli.main()
         self.assertFalse((self.root/"unused").exists())
 
+    def test_band_uses_parent_shell_numbers(self):
+        out = self.root / "band"
+        args = ["titan","run","z19","--out",str(out),"--nz","12","--core-cells","2"]
+        for flags in (["--refine-band","2","5","2"], ["--refine-band","8","11","2"],
+                      ["--refine-band","5","6","1"], ["--refine-band","5","6","2","--refine-log","5","2"]):
+            with patch.object(sys,"argv",args+flags), self.assertRaisesRegex(ValueError,"refine-"):
+                cli.main()
+        self.assertFalse(out.exists())
+        argv = args + ["--refine-band","5","6","2","--refine-log","4","2"]
+        meta = {"files": {}, "git": "test", "args": argv[1:]}
+        def worker(*cmd):
+            self.assertIn("--refine-band=5,6,2", cmd)
+            self.assertIn("--refine-log=4,2", cmd)
+            (out / "status.toml").write_text('step=1\nstate="target"\n')
+        with (patch.object(sys,"argv",argv), patch.object(cli,"provenance",return_value=(meta,b"")),
+              patch.object(cli,"julia",worker), patch.object(sys,"stdout",io.StringIO())):
+            cli.main()
+
     def test_log_bisection_requires_space_and_a_log_grid(self):
         out = self.root / "unused"
         for problem,n,spacing in (("z19",-1,"log"),("z19",6,"log"),

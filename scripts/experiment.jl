@@ -432,10 +432,13 @@ function main(args)
     ir_rings,has_rings = count_option("--ir-rings=",1)
     bisect_log,has_splits = count_option("--bisect-log=",0)
     refine_log,has_refine = option("--refine-log=",nothing,s->Tuple(parse.(Int,split(s,','))))
-    length(options)==opaque_core+balanced+exchange+density+atomic_lines+has_rings+has_splits+has_refine ||
+    refine_band,has_band = option("--refine-band=",nothing,s->Tuple(parse.(Int,split(s,','))))
+    length(options)==opaque_core+balanced+exchange+density+atomic_lines+has_rings+has_splits+has_refine+has_band ||
         error("Unknown or repeated experiment option")
     exchange |= atomic_lines
     action,dir,source,nz,rtol,mode,inner,steps,wall,every,snap,until = args
+    has_band && (action!="run" || length(refine_band)!=3) &&
+        error("Band subdivision requires a fresh run and first,last,parts")
     has_splits && (action!="run" || bisect_log<1) &&
         error("Logarithmic subdivision requires a fresh run and a positive count")
     refine_log !== nothing && (action!="run" || has_splits || length(refine_log)!=2 ||
@@ -498,7 +501,7 @@ function main(args)
     elseif action == "branch"
         branch(source,tol)
     else
-        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,bisect_log,refine_log,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
+        Titan.ABN02.production(Symbol(source);nz=parse(Int,nz),core_cells,bisect_log,refine_log,refine_band,spacing,cloud_msun,red_density,transient_ir,matched_ir,reconstruct_ir,ir_rings,support_msun,include_convection=!no_convection,
             h2_tables=tables,h2_spectrum,rtol=tol>0 ? tol : nothing,
             mode=mode=="default" ? nothing : Symbol(mode),inner_rsun=parse(Float64,inner))
     end
