@@ -1055,3 +1055,51 @@ Float64 checkpoints. The density agrees within 3 parts per million,
 consistent with the rounding of stored log densities near −20.5.
 These are checks of the display and export only. Omit steps 22 and 24
 of Run 113 from timings because the worker yielded its core briefly.
+
+### First separation of the accepted clocks
+
+    python3 -B nested_clock.py "$RUN108" "$BAND233" --split
+    python3 -B nested_clock.py "$RUN108" "$BAND233" 0 10 25 26 32 33 > nested_clock.csv
+
+Run 113 and Run 108 have identical accepted durations through step 25.
+At 26 the unconstrained PI proposal reproduces both accepted durations
+using the recorded errors at 24 and 25. Multiply the last duration by
+0.9 times the current error to power −0.55 times the preceding error to
+power 0.20. No error or Newton retries intervene. The limiting quantity
+at 25 is the HD abundance (chemistry component 6). The proposals differ
+by −0.583 s (Run 113 minus Run 108), or −1.62e−14 reference free-fall
+times. By step 32 central cloud density controls both estimates.
+The maximum occurs in different shells, 82 and 97 respectively, with
+errors 0.4224515812 and 0.4224515788. These are nearly tied on a broad
+core. A changed index alone gives little information about accuracy.
+
+[Profile comparison](nested_clock.csv) uses Run 113 snapshot times and
+the Run 108 bracketing snapshots. Each shared outer face must coincide
+exactly. Use velocity at that face, volume-average density over daughters
+and gas-mass-average temperature and species fractions. The species
+averages are profile diagnostics, without re-equilibration. Interpolate
+each reference quantity in physical time using both words of the clock.
+Age and bracket widths use Run 108's initial free-fall time. Within
+shells 1–116, 117–140 and 141–209 report the signed difference at the
+largest absolute deviation per field. Density and temperature use the
+interpolated reference as denominator. Velocities use cm/s and fractions
+are linear differences. Span is the absolute reference change over the
+bracket at that same shell, in the same units. It gives context for
+time resolution and is not an interpolation error bound.
+
+At the last identical time the maximum absolute relative differences
+are 4.68e−12 in density and 3.69e−12 in temperature. The test compares
+two histories with different H₂ iteration settings as well as grids.
+Run 108 uses secant iteration. Run 113 uses midpoint secant with a
+local start and opaque-core screening enabled. The first 50 logged
+stage rows in each run use one solve each. The largest recorded thermal
+coupling metric is below 3.1e−10 in both. Compare against Run 112 when
+available to isolate mesh effects.
+
+[Live memory samples](startup_allocations.csv) were collected using
+scripts/watch_allocations.py at five-second intervals on Run 113.
+Steps 29–33, including the switch from HD to density, allocated 3.122 GB
+cumulatively in 114.595 wall seconds. Collection accounted for 0.135 s
+(0.117%). The process high-water mark remained 7.344 GB. This includes
+startup compilation. It does not measure live heap size. The small
+collection fraction does not bound time spent allocating or copying.
