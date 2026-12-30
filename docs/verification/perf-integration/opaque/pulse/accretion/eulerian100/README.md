@@ -1400,3 +1400,43 @@ a large propagated velocity error. The isolated stiff mode damps very
 strongly. It cannot bound errors projected onto slow modes of a coupled
 grid, or account for EOS input rounding. Check the measured reversal
 across mesh variants before changing production state or restart storage.
+
+## Acoustic reach of the initial velocity reversals
+
+    PYTHONPATH=scripts python3 -B "$d/wave_origin.py" "$RUN108" "$Z233" > origins_check.csv
+    cmp origins_check.csv "$d/wave_origin.csv"
+    PYTHONPATH=scripts python3 -B "$d/central_wave.py" "$RUN108" "$Z233" 1.4 > extended.csv
+
+Through step 110 both grids show the same four sign changes at the
+first free face. The [sampled peak rates](wave_origin.csv) between
+changes agree within 2.1e−10 in initial free-fall units. At 1.4 such
+times both have central rate −0.42680042, density 1.3977063e−20 g/cm³
+and temperature 202.3004 K.
+
+Estimate the radius reached at time zero by integrating the inward
+gas characteristic dr/dt = u − c backwards from the origin at each
+end of each sign-change bracket. Recover sound speed from the exported
+Mach number and checkpoint velocity. Use shell mean velocity, average
+the two endpoint speeds in time and integrate crossings of each fixed
+shell explicitly. Time sensitivity is the larger change in the upper
+endpoint radius when using either endpoint speed alone throughout
+each interval. It is below 0.17% in these samples. This does not
+measure spatial error, radiative propagation or implicit solver coupling.
+
+| Reversal | Initial reach (10¹⁸ cm) | Parent shell at upper endpoint |
+|---:|---:|---:|
+| 1 | 0.677–0.725 | 187 |
+| 2 | 1.266–1.305 | 189 |
+| 3 | 1.719–1.752 | 190 |
+| 4 | 1.975–2.021 | 191 |
+
+All estimates lie within the initial outward velocity band (parent
+faces 184–195). This permits acoustic communication from the band
+without establishing the cause. The two grids have identical shells
+there. To test spatial sensitivity, the existing df80c158 pilot can
+use `--nz 219 --refine-band 182 191 2` in place of the 233-zone
+selection. Include the inner sign transition and leave shell 192
+unsplit. Its initial enclosed mass rises from 69.73149 to 126.79960
+solar masses across the 72.48364 support threshold. Splitting it can
+move the fitted boundary. Verify the realized join, fitted support
+fraction and initial profiles before attributing changes to resolution.
