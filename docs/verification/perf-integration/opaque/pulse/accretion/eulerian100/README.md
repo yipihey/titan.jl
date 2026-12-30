@@ -2151,3 +2151,42 @@ The common target is the last whole second before step 590, roughly
 failed H2 closure or inexact restart. Compare endpoint profiles and
 energy budgets before interpreting throughput. These are experimental
 branches and provide no independent spatial convergence evidence.
+
+### Checking cost and physical endpoints together
+
+    PYTHONPATH=scripts python3 -B "$d/replay_budget.py" accretion "$RUN110" "$ACCRETION" > accretion_budget.csv
+    PYTHONPATH=scripts python3 -B "$d/replay_budget.py" depletion "$RUN108" "$OUT" > depletion_budget.csv
+
+ACCRETION contains the [screened accretion trials](../README.md)
+opaque and loose from step 5200. The second command requires all four
+completed molecular replays above. No accretion data enter the depletion
+comparison. The report verifies both input digests, accepted two-word
+clocks, final recorded restart ledger, H₂ closure and endpoint grid.
+It checks the serialized input settings against each output and requires
+all other serialized settings to agree between outputs. The Julia driver
+checks exact restart state equality. Use the same solver and table
+manifest within a comparison. The Python check cannot verify the running
+binary from the ledger alone.
+
+Wall time includes compilation inside advance_step! and retries.
+It excludes the warmup directory, checkpoint writes and restart checks.
+Retried wall time includes the successful attempt. Allocations count
+cumulative decimal GB, including temporary storage, not peak memory.
+Imbalance is the summed signed energy residual in erg. Unsigned sums
+its magnitude separately per step. Escaped and held refer to H₂ lines.
+For each field the reported values are at its largest absolute endpoint
+difference, with the outer face radius for a shell and the face radius
+for velocity or flux. Relative sup divides by the field-wide maximum
+absolute control value. Units are cgs except radius in solar units and
+dimensionless abundances. F_2 is the 0.7551–11.2 eV continuum flux.
+
+On the shared 217.84-day accretion interval, raising dterr_rtol from
+0.0003125 to 0.00125 cuts steps by 48.2%, cumulative allocations by
+36.4% and wall time by 39.7%. Allocations per step rise from 0.818 to
+1.004 GB. Garbage collection takes 0.180% and 0.197% of elapsed time.
+This does not measure the cost of creating or filling arrays. Steps
+with retries consume 19.3% and 27.8% of wall time respectively.
+Total H₂ escape differs by only 3.19e-7 fractionally, while the optical
+flux at 50.487 solar radii falls from 8.667e9 to 8.301e9 erg cm⁻² s⁻¹
+at the same endpoint. See the [local pulse analysis](../README.md#local-gas-response-during-the-pulse)
+for the time history. This interval alone cannot select a global tolerance.
