@@ -144,3 +144,54 @@ origins the mass inside peak infall agrees within 6%, yet its radius is
 radius is 32–36% lower. The discrepancy in compactness persists
 independently of the surface finder. These samples cannot isolate
 spatial diffusion, shock energetics, or differences in initial conditions.
+
+## Instantaneous self-gravity work
+
+    python3 -B gravity.py "$NZ100" "$RUN110" > gravity.csv
+    python3 -B regroup.py "$RUN110" > regroup.csv
+    python3 -B -m unittest test_gravity
+
+Use the 11 anchors and both age brackets per anchor. Reconstruct the
+fixed-grid flux from graded_face (MeshMotion.jl, f441d875 and 82ab0736)
+on the saved state. For each interior face j, evaluate the Newtonian
+self-gravity part of [the spatial work correction](../../../../../gravity/README.md).
+
+    F = 4π r² u rho_face
+    phi = -G m/r                  (zero at the origin)
+    M = (dm_left + dm_right)/2
+    force_power = -M u G m/r²
+    binding_rate = F ((phi_right_node - phi_left_node)/2 + G M/r)
+    gap = force_power + binding_rate
+
+All powers are in erg/s. Sum signed terms over faces, with abs_gap the
+sum of absolute face gaps. Positive gap means the force adds more power
+than the discrete binding energy releases. Titan's correction adds the
+gap to the energy residual, subtracting that power from the gas. Check
+the transport term independently by differentiating the entire binding
+sum under continuity with flux only at selected faces. The numerical
+check allows roundoff of 1e-11 times summed absolute transport power.
+
+Use radii relative to the face of maximum inward speed. Inner covers
+(0, 0.5], transition (0.5, 1] and outer (1, 2]. For each state divide
+the sum of gaps across all three bands by the sum of force power.
+The ratio ranges from 13.5% to 24.3% on the 100-zone anchors and 1.5%
+to 3.0% on Run 110 before correction. At step 375 the coarse gap is
+1.74e37 erg/s, about 4540 solar luminosities, 74% inside half the
+peak-infall radius. The discrepancy extends into the interior.
+
+Regrouping tests the spatial operator without changing time integration.
+Keep every second or fourth interior face, try each offset, preserve
+both endpoints and retain original face mass, radius and velocity.
+Volume-average the cell density and reconstruct the new flux. Keep
+the original peak radius for the outer cutoff. Over 22 Run 110 states
+the gap fractions are 5.6–10.6% for pairs and 16.8–33.3% for groups of
+four. Widths near the cutoff can change which faces are summed.
+
+These are instantaneous diagnostics of the uncorrected Newtonian
+operator. They omit the halo, post-Newtonian terms, boundary flows and
+time discretization. They do not measure a cumulative conservation error
+or establish causation for the radius difference. Run 110 already
+corrects gravity work. The 100-zone snapshots have TOV 1PN enabled and
+compatible gravity work disabled. Titan currently restricts that correction
+to Newtonian gravity. Isolate the correction with otherwise identical
+Newtonian simulations before considering a change to the 1PN treatment.
