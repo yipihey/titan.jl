@@ -1945,3 +1945,52 @@ same two endpoints plus step 203 gives signed peaks of −8.06e-5 and
 −1.89e-5. Using step 206 instead gives +6.40e-5 and +7.85e-6. This
 sensitivity check cannot separate spatial differences from temporal
 errors. Compare against the native 209-zone control at its exact stop.
+
+## Where does the extra collapse time accumulate?
+
+    python3 -B core_inflow.py "$FRESH100" "$NZ100" "$RUN108" > core_inflow.csv
+
+The fresh step 175 and archived step 225 use their respective 100-zone
+checkpoints. Compare each to both Run 108 checkpoints bracketing the first
+crossing of that central density. No time interpolation is applied.
+All radii are in solar units. Check the origin and shell mass integral
+before using the stored faces. The mass inside each requested aperture
+uses uniform density within each finite volume. For flow rates use the
+two adjacent nonzero faces independently. They generally have different
+radii across grids and give samples, not bounds on unresolved structure.
+
+The compression column is −3u/r at the first face, the central limit
+for regular homologous flow. The inner and outer rate columns give
+the same kinematic quantity at each sampled face, which need not equal
+the local velocity divergence away from the centre. The inward flow
+is −4πr²uρ_face using the graded density reconstruction in gravity.py
+at the endpoint. Divide by the enclosed gas mass at that same face
+for the fractional growth rate. This estimates instantaneous transport
+on a fixed grid. It does not reconstruct the time-integrated stage flux.
+
+At 0.0150568 g/cm³ the fresh first face is at 0.0003 solar radii
+versus 0.005792 in Run 108. Despite this difference, the compression
+contrast persists far beyond these first faces. At 0.1 solar radii
+the enclosed gas masses agree within 5%. Fractional growth near
+that radius is 5.41–5.45e-6 per second versus 3.93–3.97e-5. Near
+0.5 solar radii it is 3.57–4.12e-6 versus 2.64–2.78e-5. Near 10
+solar radii the samples overlap at roughly 9e-7 per second. The
+slower contraction extends over the core. These snapshots cannot
+determine whether the difference originates at the centre, at the
+shock or in the initial cloud. The earlier archived step at 0.00211
+g/cm³ already has a smaller first-face rate than both reference
+endpoints, 1.64e-5 versus 2.13–2.17e-5 per second.
+
+The Explorer profile enclosed_growth_est uses Float32 log radii and
+densities to integrate enclosed gas mass from zero. It uses the same
+face flow estimate as the shell density panel. An uncertain velocity
+sign leaves the face blank. From the project root run
+
+    node test/explorer_gravity_math.cjs explorer/index.html "$RUN108/export" "$d/core_inflow.csv"
+
+Across 72 face samples from checkpoints 601, 602, 636 and 637 the largest
+relative difference was 1.56e-6. The 1e-4 regression threshold allows
+0.01% error from profile rounding in this fixture only. It is not a
+solver tolerance. The step export and hover browser tests used completed
+Run 113. Exclude steps 39, 40 and 42 in Run 112 from timings because
+the browser validation briefly used that worker slot.

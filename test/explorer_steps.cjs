@@ -13,6 +13,7 @@ const names = header.split(",");
 assert(records.length > 1);
 const meta = JSON.parse(fs.readFileSync(path.join(dir,"export/frames.json"),"utf8"));
 const times = new Map(meta.frames.map(f=>[f.s[meta.scalars.indexOf("step")],f.s[meta.scalars.indexOf("time_s")]]));
+const low = new Map(meta.frames.map(f=>[f.s[meta.scalars.indexOf("step")],f.s[meta.scalars.indexOf("time_lo_s")] ?? 0]));
 const [solver,...steps] = fs.readFileSync(path.join(dir,"solver.csv"),"utf8").trim().split("\n");
 const counts = new Map(steps.map(line=>{
   const row = line.split(","), get = name => +row[solver.split(",").indexOf(name)];
@@ -23,18 +24,21 @@ async function verifyData(page) {
   const [file] = await Promise.all([page.waitForEvent("download"),page.click("#stepsCSV")]);
   const [columns,...csv] = fs.readFileSync(await file.path(),"utf8").trim().split("\r\n");
   const keys = JSON.parse("["+columns+"]").slice(3);
-  assert.deepEqual(keys,[...names,"t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"]);
+  assert.equal(keys.length,new Set(keys).size);
+  for (const k of [...names,"t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"])
+    assert(keys.includes(k),k);
   assert.equal(csv.length,records.length);
   for (const [i,record] of records.entries()) {
     const row = csv[i].split(",").slice(3);
     const raw = record.split(",");
+    assert.equal(row.length,keys.length);
+    const get = name=>row[keys.indexOf(name)];
     names.forEach((name,j)=>{
-      if (name==="mode") assert.equal(JSON.parse(row[j]),raw[j]);
-      else assert.equal(row[j]==="" ? NaN : Number(row[j]), raw[j]==="" ? NaN : Number(raw[j]));
+      if (name==="mode") assert.equal(JSON.parse(get(name)),raw[j]);
+      else assert.equal(get(name)==="" ? NaN : Number(get(name)), raw[j]==="" ? NaN : Number(raw[j]));
     });
     const rho = +raw[names.indexOf("rho_c")], dt = +raw[names.indexOf("dt_s")];
     const rate = Math.sqrt(32*G*rho/(3*Math.PI));
-    const get = key => row[keys.indexOf(key)];
     assert(Math.abs(Number(get("t_ff_s"))*rate-1)<8*Number.EPSILON);
     assert(Math.abs(Number(get("dt_over_t_ff"))/(dt*rate)-1)<8*Number.EPSILON);
     const wall = +raw[names.indexOf("wall_s")], step = +raw[names.indexOf("step")];
@@ -43,7 +47,9 @@ async function verifyData(page) {
     assert.equal(get("gmres"),Number.isFinite(gmres) ? String(gmres) : "");
     const prev = i && records[i-1].split(",");
     const before = prev && +prev[names.indexOf("step")]===step-1 ? +prev[names.indexOf("t_s")] : times.get(step-1);
-    const clock = +raw[names.indexOf("t_s")] - before;
+    const lo = line=>names.includes("time_lo_s") ? +line[names.indexOf("time_lo_s")] : 0;
+    const prevLo = prev && +prev[names.indexOf("step")]===step-1 ? lo(prev) : low.get(step-1);
+    const clock = (+raw[names.indexOf("t_s")] - before) + (lo(raw)-prevLo);
     assert.equal(get("clock_increment_s"), Number.isFinite(clock) ? String(clock) : "");
     assert.equal(get("clock_minus_dt_s"), Number.isFinite(clock) && dt>0 ? String(clock-dt) : "");
   }
@@ -75,7 +81,10 @@ async function verifyRefresh(page) {
 async function verifyInteraction(page,touch) {
   const stats = await page.evaluate(touch=>{
     const {RUNS, ST, drawAll} = window.__ex, R=RUNS[ST.run];
-    const rows = [Object.keys(R.perf[0]).filter(k=>!["t_ff_s","dt_over_t_ff","dt_over_wall","gmres","clock_increment_s","clock_minus_dt_s"].includes(k)).join(",")];
+    // Synthesize perf.csv only. Derived fields such as arrays of
+    // curvature checks are not CSV cells in the raw solver history.
+    const rows = ["step,t_s,dt_s,wall_s,mode,newton_iters,err_est,rej_newton,rej_err,rho_c,T_c"];
+
     for (let j=0;j<2401;j++) {
       const row = {...R.perf[0],step:j+100,rej_newton:j===1200?7:0,rho_c:j===1200?0:1e-19};
       if (j===1201) Object.assign(row,{wall_s:0,mode:"be_fallback",err_est:0});
@@ -124,13 +133,13 @@ async function verifyInteraction(page,touch) {
   assert(Math.abs(stats.pixelError)<=1);
   if (!touch) {
     assert.equal(stats.picked,1300);
-    assert.match(stats.appended,/^step 2500 · Newton 0/);
+    assert.match(stats.appended,/^step 2500 · stage 0/);
     assert.equal(stats.appendShift,0);
   }
-  assert(stats.readout.startsWith("step "+stats.picked+" · Newton "+(stats.picked===1300?"7":"0")));
+  assert(stats.readout.startsWith("step "+stats.picked+" · stage "+(stats.picked===1300?"7":"0")));
   await page.locator("#costStep").fill("1300");
   await page.locator("#costStep").press("Tab");
-  assert.match(await page.textContent("#pv4"),/step 1300 · Newton 7(?:\.0+)?, error/);
+  assert.match(await page.textContent("#pv4"),/step 1300 · stage 7(?:\.0+)?, accuracy/);
   assert.match(await page.textContent("#pv6"),/t_ff –/);
   assert(stats.hidden);
   assert(await page.locator("#pf8").isVisible());

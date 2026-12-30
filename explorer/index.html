@@ -681,6 +681,8 @@ const PANELS = [
   { s: "struct", t: "Mass flux at outer faces (M☉ yr⁻¹, inward +)", face: true, cur: true, ref: 0, c: [["Mdot_flux"]] },
   { s: "struct", t: "Inward mass flow at shell faces (g s⁻¹, estimated)", cur: true, ref: 0, leg: true,
     c: [["inflow_inner_est","inner face"], ["inflow_outer_est","outer face",false,false,"--run-b"]] },
+  { s: "struct", t: "Fractional growth of enclosed gas mass (s⁻¹, estimated)", face: true, cur: true, ref: 0,
+    c: [["enclosed_growth_est","Ṁ(<r) / M(<r)"]] },
   { s: "struct", t: "Density change at fixed radius (s⁻¹, estimated)", cur: true, ref: 0, leg: true,
     c: [["density_rate_est","net"], ["compression_rate_est","compression",false,false,"--run-b"],
         ["advection_rate_est","advection",false,false,"--c3"]] },
@@ -1089,6 +1091,7 @@ const transportNote = "Instantaneous estimate on fixed spherical shells. Uses gr
 const transportNotes = {
   inflow_inner_est:"Inward mass flow at the inner face [g/s]. Zero at the centre. "+transportNote,
   inflow_outer_est:"Inward mass flow at the outer face [g/s]. A larger outer inflow adds mass to the shell. "+transportNote,
+  enclosed_growth_est:"Inward mass flow through each outer face divided by the gas mass inside that fixed radius [s⁻¹]. Positive means growth. Includes every shell from the origin. Dark matter is excluded. "+transportNote,
   density_rate_est:"Fractional density change [s⁻¹] from outer minus inner inflow divided by shell mass. Negative means the shell drains. "+transportNote,
   compression_rate_est:"Negative velocity divergence [s⁻¹]. Positive means the gas is compressed, even when the shell loses mass. "+transportNote,
   advection_rate_est:"Fractional density change [s⁻¹] left after subtracting compression. Includes numerical reconstruction effects. "+transportNote
@@ -1134,7 +1137,12 @@ function shellTransport(r,rho,u,volume,flux) {
   const compression_rate_est=mapZones(r,(b,i)=>volume[i]>0 ?
     4*Math.PI*((i ? inner(i)**2*u[i-1] : 0)-b*b*u[i])/volume[i] : NaN);
   const advection_rate_est=mapZones(density_rate_est,(rate,i)=>rate-compression_rate_est[i]);
-  return {inflow_inner_est,inflow_outer_est,density_rate_est,compression_rate_est,advection_rate_est};
+  let gasMass=0;
+  const enclosed_growth_est=mapZones(inflow_outer_est,(rate,i)=>{
+    gasMass += volume[i]>0 && rho[i]>0 ? volume[i]*rho[i] : NaN;
+    return finite(gasMass) && gasMass>0 ? rate/gasMass : NaN;
+  });
+  return {inflow_inner_est,inflow_outer_est,enclosed_growth_est,density_rate_est,compression_rate_est,advection_rate_est};
 }
 
 function shellWork(f,core,transport=false,reference) {

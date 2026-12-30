@@ -4,7 +4,7 @@ const fs=require("node:fs"),vm=require("node:vm"),path=require("node:path");
 const html=fs.readFileSync(process.argv[2] || path.join(__dirname,"../explorer/index.html"),"utf8");
 const ctx={finite:Number.isFinite,G_CGS:6.67430e-8,R_SUN_CM:6.957e10};
 for(const name of ["mapZones","positiveRatio","gasSoundSpeed","gradedDensity","freefallDeficit",
-                   "shellTransport","shellWork","centralWork"]){
+                   "faceSpeeds","shellTransport","shellWork","centralWork"]){
   const a=html.indexOf("function "+name+"("),b=html.indexOf("\n}",a);
   assert(a>=0 && b>a,name);
   vm.runInNewContext(html.slice(a,b+2),ctx);
@@ -57,4 +57,46 @@ for(const sign of [-1,1]){
   assert(Number.isNaN(work.limited_kinetic_est.at(-1)));
   if(sign<0) assert.equal(work.limited_drain_est[i],
     -(work.gravity_work_est[i]+work.limited_kinetic_est[i])/work.compression_est[i]);
+}
+// In a uniform homologous flow the fractional growth does not depend on aperture.
+for(const sign of [-1,1]){
+  const speeds=r.map(x=>sign*x);
+  const w=ctx.shellWork({...f,u:speeds,u_outer_est:speeds,u_outer_width:r.map(()=>0),
+                         logrho:r.map(()=>0)},{rho:0},true);
+  for(const g of w.enclosed_growth_est.slice(0,-1))
+    assert(Math.abs(g*ctx.R_SUN_CM/(-3e5*sign)-1)<1e-12);
+  assert(Number.isNaN(w.enclosed_growth_est.at(-1)));
+}
+// Optional real-export comparison to core_inflow.py using the 209-zone parent.
+if(process.argv[3]){
+  const root=process.argv[3];
+  const meta=JSON.parse(fs.readFileSync(path.join(root,"frames.json"),"utf8"));
+  const fd=fs.openSync(path.join(root,"frames.f32"),"r");
+  const refs=require("./explorer_numeric_csv.cjs").read(process.argv[4]);
+  let count=0, worst=0;
+  for(const step of [601,602,636,637]){
+    const frame=meta.frames.find(x=>x.s[meta.scalars.indexOf("step")]===step);
+    const f={};
+    for(const name of ["u","logrho","logr_o","cv_mach"]){
+      const i=meta.fields.findIndex(([key])=>key===name);
+      assert(i>=0,name);
+      const data=new Float32Array(frame.n);
+      assert.equal(fs.readSync(fd,data,0,data.byteLength,frame.off+i*data.byteLength),data.byteLength);
+      f[name]=data;
+    }
+    Object.assign(f,ctx.faceSpeeds(f.u));
+    const w=ctx.shellWork(f,{rho:0},true);
+    for(const ref of refs.filter(x=>x.step===step)){
+      for(const side of ["inner","outer"]){
+        const i=f.logr_o.findIndex(x=>Math.abs(x-Math.log10(ref[side+"_Rsun"]))<1e-6);
+        assert(i>=0);
+        worst=Math.max(worst,Math.abs(w.enclosed_growth_est[i]/ref[side+"_growth_s_inv"]-1));
+        count++;
+      }
+    }
+  }
+  fs.closeSync(fd);
+  console.log({count,worst});
+  assert.equal(count,72);
+  assert(worst<1e-4);
 }
