@@ -1658,3 +1658,135 @@ mechanism. The 209-zone calculation reaches only a 4.67e−13 peak
 absolute local error in this sample and has yet to probe comparable
 burning. Its small integrated proton deficit is below the absolute
 inventory error and should not be read as evidence of nuclear burning.
+
+### A timescale check on deuterium depletion
+
+    PYTHONPATH=scripts python3 -B "$d/deuterium_clock.py" "$NZ100" > check_deuterium.csv
+    cmp check_deuterium.csv "$d/deuterium_clock.csv"
+
+The [frozen rate comparison](deuterium_clock.csv) uses the recorded
+accepted duration and endpoint τ = 1/(ρ Yp rate_dp(T/10⁹ K)), with the
+rate from NucNet.jl at 82ab0736. Temperature is in K, density in g/cm³,
+d is the D number abundance and both times are in seconds. Omit plasma
+screening, D production, mixing and transport for this timescale estimate
+only. At step 1425 in shell 22 the local estimate is 171201 s against
+353093700 s of evolution. A hot endpoint need not represent the whole
+step. These ratios cannot establish a timestep restriction on their own.
+
+For constant decay with z = Δt/τ and γ = 2 − √2, the TR stage multiplies
+the initial abundance by (1 − γz/2)/(1 + γz/2). The BDF stage yields
+a final abundance relative to the initial one of
+[1 − (1 − γ)z]/(1 + γz/2)². This becomes negative above z = 1 + √2
+even though the exact solution stays positive. The stage factors in the
+table describe this scalar equation only. The actual calculation solves
+the network together with advection and mixing. A negative extrapolated
+BDF history can be admissible if incoming material or production supplies
+enough D. Inspect the signed residuals of the accepted states.
+
+### Replaying the depletion front
+
+Use the archived 82ab0736 source and environment prepared for the
+Newtonian paired trial above, including its patched Manifest.toml.
+Use a fresh PAIR directory name. The driver creates it. The input
+digest is pinned in isotope_replay.jl. No source edits to Titan are
+needed. As for the earlier replay, use a single Julia and BLAS thread.
+
+    julia --startup-file=no --gcthreads=1 --project="$OUT/src" --compiled-modules=existing \
+        "$d/isotope_replay.jl" "$NZ100/ck/ck_0001300.h5" "$LIT" "$PAIR" > pair.log
+    PYTHONPATH=scripts python3 -B "$d/isotope_stages.py" "$PAIR/extended.csv" > extended_stages.csv
+    PYTHONPATH=scripts python3 -B "$d/isotope_stages.py" "$PAIR/underflow.csv" > underflow_stages.csv
+
+Start each trial from the same unmodified state with fresh solve and H₂
+workspaces. Recreate the boundary with the original sinh grid recipe
+and verify exact radii. Retain TOV 1PN gravity, the timestep controller
+state and balanced isotope transport. Set nchunks to one. Vary only
+solver.isotope_projection. Target the high word of the archived step
+1325 clock, 0.0003302091 s short of the archived two-word time. These
+are separate experiments. The driver's original in-memory approximation
+and linear solver caches cannot be inferred from a checkpoint.
+
+After each accepted TR-BDF2 step, evaluate the isotope equations at
+both stages with zero Newton increment. Rebuild the BDF conserved
+history from the initial and TR states. The residual probe uses
+_line_snapshot in preparation mode. The isotope rows depend on the
+stage state, rates, mixing and advection and require no incident line
+field. Each residual is multiplied by the stage duration parameter h
+and divided by the current zone mass. Use h = γΔt for TR and
+h = (1−γ)Δt/(2−γ) for BDF. The raw output includes the first four
+isotope rows and the sum over all 19 weighted by their mass numbers.
+
+In the reduced tables peak is the one-based zone of largest absolute
+weighted residual sum. D_residual includes the mass number 2 there.
+Negative counts refer to the input D history across all zones. Worst
+and defect report the zone and signed value of maximum |ΣAY−1|.
+Inventory is the signed integral of this defect in solar masses.
+For the step comparison weight the TR residual integral by 1+B with
+B = (1−γ)²/[γ(2−γ)] and add the BDF integral. Compare this step_source
+to the measured step_change in inventory. The first change is omitted
+because the table begins with a TR stage. Differences include the gas
+continuity residual, boundary transport of any composition defect,
+and finite precision. An isotope residual sum alone is not an isolated
+measurement of any one of these terms.
+
+The [archived clock](isotope_clock.csv) is drawn from the original
+Explorer perf.csv, steps 1300–1325 inclusive. Both words and the
+duration are retained. The sum of the two previous words and dt minus
+both new words is zero with math.fsum for every row. The 4294-step
+run was moved to eulerian_abn02_death_nz100_prev_4294_full during
+the replay. Its saved input has the same SHA-256 digest. Use that
+archive for NZ100 and its explorer_data_backup for perf.csv.
+
+For an independent prescribed-duration comparison append `prescribed`
+after PAIR, with a fresh output path. This option replaces the proposed
+dt_next in the private replay only. It retains the solver rejection
+checks and aborts on departure from the requested durations or two-word
+clocks. It is unsuitable for continuation of the flagship run.
+
+**First adaptive depletion event.** The first step matches both clock
+words and the 14 Newton iterations of archived step 1301. The next
+duration differs, 1.96648e8 s versus 3.86257e8 s. The step numbers
+below belong to the replay. Do not identify its states with the same
+step numbers in the original trajectory.
+
+Through 1322 the largest absolute stage residual summed with mass
+numbers is 1.75e−12 or less. At 1323 in zone 26 the TR input D
+abundance is 3.95279e−8 and the output is 2.80595e−15. The D residual
+times two is +5.92455e−8, essentially the entire local sum. The BDF
+history then contains −8.15908e−9 D. Its output remains at the TR
+abundance with a further +1.63679e−8 mass fraction residual from D.
+This history cannot explain the earlier TR error. The accepted BDF
+state has a local excess of 8.45248e−8.
+
+The whole-grid signed defect rises by 2.34269e−10 solar masses during
+that step. The stage residuals account for 2.34220e−10 solar masses
+(99.98%). D alone accounts for 100.18%, partly offset by other rows.
+At 1328 the largest local defect is still 7.61e−8 in the same zone,
+even though the largest absolute BDF weighted residual sum there or
+elsewhere is below 1.47e−13. Small residuals at a later step do not
+repair an earlier inventory defect. The extended method gives this
+depleted D abundance a residual weight Y/1e−8 of 2.81e−7. A low weight
+can conceal a substantial residual. The data do not record the active
+projection mask and cannot establish which acceptance path was taken.
+
+The [extended stage table](extended_stages.csv) reaches the target at
+step 1332, taking 32 accepted steps versus 25 in the archived trajectory.
+At the endpoint, shell 26 has the largest remaining local defect in both
+states. Direct evaluation of the stored isotope abundances gives
+6.68036e−8 at 4618059 K in the replay and 4.07084e−8 at 4618176 K in
+the archive. This reproduces the location and sign of the mismatch
+without reproducing its magnitude. The stage table uses ρ times volume
+and a direct Float64 sum in the solver's network order. The independent
+inventory uses differences of enclosed mass and compensated sums.
+Expect roundoff differences in the global integral over 7256 solar
+masses. The minimum detectable global error is not set by the density
+of the burning shell alone.
+
+The local 1200 s slot included compilation and expired during the
+underflow trial after seven complete steps. All 1400 saved zone-stage
+records through 1307 were byte-identical to the extended prefix. That
+comparison ends before depletion and gives no evidence for or against
+the alternative projection at 1323. The prescribed option was added
+after launching the adaptive test. Its input clock has been validated,
+but no prescribed result is claimed here. Run 113 yielded its CPU
+after step 166 and resumed after the timeout. Exclude step 167 from
+timing comparisons.
