@@ -2051,11 +2051,11 @@ a change in flow, without establishing whether it is physical or which
 upstream policy caused it. Exclude Run 112 steps 48 and 49 from wall
 comparisons due to the two EOS audit slots.
 
-## Replacement launch through 0.30 solar masses
+## Replacement launch through 0.40 solar masses
 
     python3 -B fresh_accretion.py "$FRESH100" "$RUN110" > fresh_accretion.csv
 
-This comparison checks the SHA256 of the header and first 461 steps
+This comparison checks the SHA256 of the header and first 488 steps
 before selecting the surface mass crossings defined above. The extended
 live_cost.csv uses the same launch for collapse. Step 450 records four
 chunks and dterr_rtol 0.02. Runs 108 and 110 use one and 0.0003125.
@@ -2066,6 +2066,25 @@ for 0.01 to 0.30 solar masses are 22.0, 19.5 and 429. This includes
 the effects of different versions and clouds. At the upper mass
 crossing central temperatures differ by over 35000 K. Reproducing
 speed alone would be insufficient evidence of convergence.
+
+The 0.01 to 0.38 solar mass window ends at 0.380215 and 0.380098
+solar masses. The replacement launch advances 5.982 years in 233 steps
+and 1126 wall seconds. Run 110 advances 5.530 years in 5047 steps and
+430559 wall seconds. Mean physical steps are 23.4 times larger and
+mean wall cost per accepted step is 17.6 times lower, giving 414 times
+the throughput. At 0.40 the throughput ratio is 418 but the replacement
+overshoots the mass threshold by 0.0157 solar masses. These ratios
+compare complete configurations. Both use a Newton tolerance of 1e-6.
+The timestep error tolerance differs by a factor of 64.
+
+For the active cloud pilots, call live_cost.windows(root, nz, [2e-18,
+3e-18]) with nz=100 for the replacement and 209 for Runs 112 and 114.
+Steps 28–38 of nz100 average 9.91e10 physical seconds and 3.00 wall
+seconds. Steps 166–169 of Runs 112 and 114 average 6.90e11 physical
+seconds and 19.85 and 19.35 wall seconds respectively. The upper
+crossings occur at 0.858 versus 3.410 initial free-fall times and 304
+versus 113 K. The short samples and different starting clouds limit
+this comparison to observed costs.
 
 ## Fixed-face tests of pressure support
 
