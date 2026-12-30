@@ -18,7 +18,7 @@ using ..MeshMotion: is_spherical, zone_volume, adaptive_grid_velocity, graded_fa
 using ..Gravity: binding_quadratic
 using ..MultigroupRad: planck_group_fracs!, planck_dB_group_fracs!
 using ..TDC: TDCPar, _tdc_par, tdc_pturb
-using ..NucNet: NS as NNUC_NS
+using ..NucNet: NS as NNUC_NS, AA as NUC_AA
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD
 using ..Residuals: fixed_radius, BoundarySpec, EqLayout, OldStageData, _lte_tab_for, build_old_stage, eval_eos, eval_opacity, state_lyman_cols, compute_scales
 using ..Residuals: GasStorage
@@ -239,13 +239,11 @@ end
     end
     fac = _smooth_step_limiter(w)
     if nrej_newton > 0
-        fac = min(fac, radiation_retry ? 1.0 : 0.72)
+        fac = min(fac, 1.0)
     elseif nrej_err > 0
         fac = min(fac, radiation_retry ? 1.0 : 0.90)
     end
-    err_state = if nrej_newton > 0 && !radiation_retry
-        max(0.81 * D_n, 3.24)
-    elseif nrej_err > 0
+    err_state = if (nrej_newton > 0 && !radiation_retry) || nrej_err > 0
         max(0.81 * D_n, 0.81)
     else
         0.81 * D_n
@@ -355,6 +353,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
 
     for attempt in 1:cfg.solver.max_retries
         stage1_ok = false
+        tdc_cn_ringing = false
         lines !== nothing && (lines.last_warm = nothing)
         nk.last_init_dmax = 0.0
         nk.last_stage_theta = 0.0
@@ -381,6 +380,45 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
         end
         use_be = (cfg.solver.integrator == :be) || (st.ctrl.be_fallback_left > 0)
         ug_step = _step_u_grid(st_n, cfg, bc, dt, u_grid_prescribed)
+        secular_be = false
+        if !use_be && st_g_out === nothing && cfg.solver.integrator == :trbdf2 &&
+           cfg.convection.enabled && cfg.convection.fb_eps == 0.0 &&
+           st_n.ctrl.dt_prev > 0.0 && st_n.ctrl.err_prev > 0.0 && st_n.ctrl.err_prev <= 0.05
+            # When the active convective core is deeply stiff relative to Stage-1 Crank–Nicolson
+            # (`z_eddy = γ Δt w / Δr >= 200 >> 2`, where R_CN(z) = (1 - z/2)/(1 + z/2) ≈ -1 reflects
+            # superadiabatic gradients across the non-smooth `fb_eps = 0` `w = 0` crease) AND hydrostatic
+            # (`|u| <= 1e-2 c_s`, advective Courant <= 0.05) with negligible 2nd-order dynamical curvature
+            # (`err_prev <= 0.05`), integrate directly with L-stable θ = 1 Backward Euler (R_BE(∞) = 0).
+            n_act_w   = 0
+            j_top_w   = 0
+            z_eddy_mx = 0.0
+            @inbounds for j in 2:st_n.nz
+                min(st_n.rho[j - 1], st_n.rho[j]) >= 1.0e-10 || continue
+                cs_j = sqrt(K_BOLTZ * max(st_n.T[j - 1], st_n.T[j], 1.0) / M_H)
+                if st_n.w[j] > 1.0e-7 * cs_j
+                    n_act_w += 1
+                    j_top_w  = j
+                    dr_j     = max(0.5 * (st_n.r[j + 1] - st_n.r[j - 1]), 1.0e-30)
+                    z_j      = GAMMA * dt * st_n.w[j] / dr_j
+                    z_j > z_eddy_mx && (z_eddy_mx = z_j)
+                end
+            end
+            if n_act_w >= 4 && z_eddy_mx >= 450.0
+                j_chk = min(st_n.nz, j_top_w + 2)
+                hs_ok = true
+                @inbounds for j in 2:j_chk
+                    cs_j = sqrt(K_BOLTZ * max(st_n.T[j - 1], st_n.T[j], 1.0) / M_H)
+                    if abs(st_n.u[j]) > 1.0e-2 * cs_j
+                        hs_ok = false
+                        break
+                    end
+                end
+                if hs_ok
+                    secular_be = true
+                    use_be     = true
+                end
+            end
+        end
 
         # An EOS non-convergence (`EOSConvergenceError`, thrown anywhere inside the stage Newton solves,
         # the BDF2 old-stage build or the error estimate) is a step rejection: it takes the SAME retry path
@@ -423,7 +461,28 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     copyto!(st, st_g)
                     _predict_lagrangian!(st, st_g, cfg, bc, (1.0 - GAMMA) * dt)
                     old_s = combine_bdf2_old(st_n, st_g, cfg; bc, old_n)
-                    if old_s !== nothing
+                    if old_s !== nothing && st_g_out === nothing &&
+                       cfg.convection.enabled && cfg.convection.fb_eps == 0.0
+                        # Stage 1 trapezoidal rule has negative amplification R_TR(z) = (1 - z/2)/(1 + z/2) < 0
+                        # for z = γ Δt / τ_eddy > 2. Whenever Stage 1 reflects multiple active core convective
+                        # faces (st_n.w > 2 w_0) down so far that the BDF2 pseudo-history becomes negative
+                        # (old_s.w < -0.05 st_n.w, algebraically possible only when z > 1.5), hand off directly
+                        # to L-stable Backward Euler (θ = 1, R_BE(∞) = 0) to prevent spurious w_{n+1} = 0 shutdown.
+                        n_act_w = 0
+                        n_neg_w = 0
+                        @inbounds for j in 2:st_n.nz
+                            min(st_n.rho[j - 1], st_n.rho[j]) >= 1.0e-10 || continue
+                            cs_j = sqrt(K_BOLTZ * max(st_n.T[j - 1], st_n.T[j], 1.0) / M_H)
+                            if st_n.w[j] > 1.0e-7 * cs_j
+                                n_act_w += 1
+                                old_s.w[j] < 0.0 && (n_neg_w += 1)
+                            end
+                        end
+                        if n_act_w >= 4 && n_neg_w >= 1
+                            tdc_cn_ringing = true
+                        end
+                    end
+                    if old_s !== nothing && !tdc_cn_ringing
                         allow_csr = (res1.niters <= 10 && res1.ncauchy == 0)
                         line_seed = get(res1,:line_seed,nothing)
                         res2 = _stage_work!(stage_log, attempt, :bdf, dt, lines, st, old_s, nk, cfg, bc, L, C2 * dt, 1.0;
@@ -467,8 +526,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                                             radiation_retry = radiation_retry)
                                 fac          = h211.fac
                                 compression  = _lagrangian_dt_phys(st, cfg, bc)
-                                ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt)
-                                dt_phys_next = min(compression, ssp_mass)
+                                ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n)
+                                entrain      = _convective_entrainment_dt_cap(st_n, st, cfg)
+                                dt_phys_next = min(compression, ssp_mass, entrain)
                                 nk.next_limiter = if dt * fac <= dt_phys_next
                                     radiation_retry ? :radiation_retry :
                                     (nrej_newton > 0 ? :newton_retry :
@@ -503,8 +563,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 end
 
                 dt_bleach_cap = st_n.dt > 0.0 ? (2.0 * st_n.dt) : Inf
-                try_bleach_be = nk.bleach_fold_detected && (nrej_newton >= 1 || dt <= dt_bleach_cap)
-                if nrej_newton >= 4 || try_bleach_be
+                try_bleach_be = tdc_cn_ringing ||
+                                ((nk.bleach_fold_detected || stage1_ok) && (nrej_newton >= 1 || dt <= dt_bleach_cap))
+                if nrej_newton >= 1 || try_bleach_be
                     copyto!(st, st_n)
                     _predict_lagrangian!(st, st_n, cfg, bc, dt)
                     res_be = _stage_work!(stage_log, attempt, :be_fallback, dt, lines, st, old_n, nk, cfg, bc, L, dt, 1.0;
@@ -512,12 +573,24 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     if res_be.converged
                         _commit_step!(st,dt,clock)
                         compression  = _lagrangian_dt_phys(st, cfg, bc)
-                        ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt)
-                        dt_phys_next = min(compression, ssp_mass)
-                        st.dt_next = clamp(min(dt * 0.95, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
+                        ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n)
+                        entrain      = _convective_entrainment_dt_cap(st_n, st, cfg)
+                        dt_phys_next = min(compression, ssp_mass, entrain)
+                        fac_be = if tdc_cn_ringing && nrej_newton == 0
+                            relchg = 0.0
+                            @inbounds for k in 1:st.nz
+                                relchg = max(relchg, abs(log(st.rho[k] / st_n.rho[k])), abs(log(st.T[k] / st_n.T[k])))
+                            end
+                            relchg > 0.0 ? clamp(0.5 * cfg.solver.dterr_rtol / relchg, 0.70, 1.45) : 1.45
+                        else
+                            0.95
+                        end
+                        st.dt_next = clamp(min(dt * fac_be, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                         st.ctrl.dt_prev = dt
-                        st.ctrl.err_prev = max(st.ctrl.err_prev, 0.81)
-                        st.ctrl.be_fallback_left = 0
+                        if !(tdc_cn_ringing && nrej_newton == 0)
+                            st.ctrl.err_prev = max(st.ctrl.err_prev, 0.81)
+                        end
+                        st.ctrl.be_fallback_left = tdc_cn_ringing ? 3 : 0
                         st.ctrl.n_accept += 1
                         _flush_rejects!(st, nrej_newton, nrej_err)
                         return _with_budget(lines,(ok = true, dt_used = dt, mode = :be_fallback,
@@ -532,21 +605,60 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                 res_be = _stage_work!(stage_log, attempt, :be, dt, lines, st, old_n, nk, cfg, bc, L, dt, θ;
                                        u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                 if res_be.converged
-                    _commit_step!(st,dt,clock)
-                    relchg = 0.0
-                    @inbounds for k in 1:st.nz
-                        relchg = max(relchg, abs(log(st.rho[k] / st_n.rho[k])), abs(log(st.T[k] / st_n.T[k])))
+                    used_be_fb = cfg.solver.integrator != :be
+                    rtol_be = used_be_fb ? cfg.solver.dterr_rtol : 0.05
+                    M_hs = 0.0
+                    if secular_be
+                        @inbounds for k in 1:st.nz
+                            drk = max(st.r[k + 1] - st.r[k], 0.0)
+                            csk = sqrt(K_BOLTZ * max(st.T[k], 1.0) / M_H)
+                            uk  = max(abs(st.u[k]), abs(st.u[k + 1]))
+                            if st.T[k] >= 2500.0 && st.rho[k] * drk >= 1.0 && uk < 0.20 * csk
+                                M_hs += max(st.m[k + 1] - st.m[k], 0.0)
+                            end
+                        end
                     end
-                    fac_be_max = nrej_newton > 0 ? 1.0 : 1.35
-                    fac = relchg > 0.0 ? clamp(0.05 / relchg, 0.5, fac_be_max) : fac_be_max
-                    dt_phys_next = _lagrangian_dt_phys(st, cfg, bc)
+                    relchg = 0.0
+                    has_yn = cfg.microphysics.include_nucnet && st.nnuc == NNUC_NS
+                    @inbounds for k in 1:st.nz
+                        w_sh = (secular_be && M_hs > 0.0) ?
+                               clamp(sqrt(max(st.m[k + 1] - st.m[k], 0.0) / (1.0e-3 * M_hs)), 1.0e-3, 1.0) : 1.0
+                        relchg = max(relchg,
+                                     w_sh * abs(log(st.rho[k] / st_n.rho[k])),
+                                     w_sh * abs(log(st.T[k]   / st_n.T[k])))
+                        if has_yn
+                            for i in 1:NNUC_NS
+                                Xi   = NUC_AA[i] * st.Y_nuc[i, k]
+                                Xi_n = NUC_AA[i] * st_n.Y_nuc[i, k]
+                                relchg = max(relchg, abs(Xi - Xi_n) / max(Xi, Xi_n, 5.0e-2))
+                            end
+                        end
+                    end
+                    if secular_be && relchg > 1.5 * rtol_be && dt > cfg.solver.dt_min
+                        copyto!(st, st_n)
+                        nrej_err += 1
+                        fac_cut = clamp(0.85 * sqrt(rtol_be / relchg), 0.20, 0.70)
+                        dt = max(dt * fac_cut, cfg.solver.dt_min)
+                        continue
+                    end
+                    _commit_step!(st,dt,clock)
+                    fac_be_max = nrej_newton > 0 ? 1.0 : (secular_be ? 1.80 : (used_be_fb ? 1.65 : 1.35))
+                    fac_err = relchg > 0.0 ? (0.90 * rtol_be / relchg) : fac_be_max
+                    fac_nl  = secular_be ? ((THETA_NL_TARGET / max(nk.last_stage_theta, 1.0e-3)) ^ 0.70) : Inf
+                    fac = clamp(min(fac_err, fac_nl), secular_be ? 0.35 : 0.50, fac_be_max)
+                    dt_phys_next = min(_lagrangian_dt_phys(st, cfg, bc),
+                                       _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n),
+                                       _convective_entrainment_dt_cap(st_n, st, cfg))
                     st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                     st.ctrl.dt_prev = dt
+                    if secular_be
+                        st.ctrl.err_prev = min(max(st.ctrl.err_prev, 1.0e-4), 0.02)
+                    end
                     st.ctrl.be_fallback_left = max(0, st.ctrl.be_fallback_left - 1)
                     st.ctrl.n_accept += 1
                     _flush_rejects!(st, nrej_newton, nrej_err)
                     return _with_budget(lines,(ok = true, dt_used = dt, mode = :be,
-                            niters = res_be.niters, err_est = relchg))
+                            niters = res_be.niters, err_est = secular_be ? (relchg / rtol_be) : relchg))
                 end
             end
         catch e

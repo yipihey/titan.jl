@@ -63,9 +63,11 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       ω_mer::Union{Nothing,Vector{Float64}} = nothing,
                       mer_abs_tol::Float64 = 0.0,
                       u_grid_prescribed = nothing,
-                      eos_nuc_pre = nothing)
+                      eos_nuc_pre = nothing,
+                      rhs::Vector{Float64} = nk.R0,
+                      maxit_override::Int = 0)
     n = nk.n
-    maxit = min(cfg.solver.gmres_max_iter, size(nk.H, 2))
+    maxit = min(maxit_override > 0 ? maxit_override : cfg.solver.gmres_max_iter, size(nk.H, 2))
     rtol  = rtol_override > 0.0 ? rtol_override : cfg.solver.gmres_tol
 
     V, Z, H, cs, sn, g, w, y = nk.V, nk.Z, nk.H, nk.cs, nk.sn, nk.g, nk.w, nk.y
@@ -95,7 +97,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         end
     end
     @inbounds for i in 1:n
-        V[i, 1] = (has_fmask && fmask[i]) ? 0.0 : -nk.R0[i]
+        V[i, 1] = (has_fmask && fmask[i]) ? 0.0 : -rhs[i]
     end
     β = sqrt(dotω(view(V, :, 1), view(V, :, 1)))
     if β == 0.0 || !isfinite(β)
@@ -148,8 +150,8 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                 zik = Z[i, k]
                 w_eff_i = ω[i] * max(row_mer[i], 1.0e-300)
                 if (((!isfinite(zik) || abs(zik) > 1.0e100) && w_eff_i <= 1.0e-50) ||
-                    (nk.R0[i] >= 0.0 && (!isfinite(zik) || abs(zik) > 1.0e11) && w_eff_i <= 1.0e-12)) &&
-                   (ω[i] * abs(nk.R0[i]) <= res_flr)
+                    (rhs[i] >= 0.0 && (!isfinite(zik) || abs(zik) > 1.0e11) && w_eff_i <= 1.0e-12)) &&
+                   (ω[i] * abs(rhs[i]) <= res_flr)
                     Z[i, k] = 0.0
                 end
             end
@@ -163,11 +165,10 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
             return (ok = false, iters = k, relres = Inf, mer_ok = false)
         end
 
-        # Matrix-vector product w = J * z_k (matched nonlocal/1st-order lresp operator for local :m1 closure)
+        # Matrix-vector product w = J * z_k (exact memoized convective linear-response Hessian `lresp_mode = 3`)
         fnl_jv = cfg.radiation.closure === :m1
-        lrm_jv = (fnl_jv && cfg.solver.precond_first_order_lresp) ? 1 : 3
         jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ;
-               u_grid_prescribed, eos_nuc_pre, lresp_mode = lrm_jv, freeze_nonlocal = fnl_jv, nk)
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, freeze_nonlocal = fnl_jv, nk)
         if !all(isfinite, w)
             if k >= 2
                 k_used = k - 1
@@ -268,10 +269,9 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     end
     if angular !== nothing && all(isfinite, δ)
         fnl_jv = cfg.radiation.closure === :m1
-        lrm_jv = (fnl_jv && cfg.solver.precond_first_order_lresp) ? 1 : 3
         jv_ad!(w, δ, st, old, sc, cfg, bc, L, dt, θ;
-               u_grid_prescribed, eos_nuc_pre, lresp_mode = lrm_jv, freeze_nonlocal = fnl_jv, nk)
-        w .+= nk.R0
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, freeze_nonlocal = fnl_jv, nk)
+        w .+= rhs
         direct = sqrt(dotω(w, w)) / β
         if ω_mer !== nothing && mer_abs_tol > 0.0
             mer2_d = 0.0

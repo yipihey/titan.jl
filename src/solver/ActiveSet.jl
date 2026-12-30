@@ -238,13 +238,15 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             s_pair = isodd(s) ? (s + 1) : (s - 1)
             x_pair = s_pair <= L.ns ? st.x_chem[s_pair, k] : 0.0
             is_dom = xs > x_pair || (xs == x_pair && isodd(s))
-            at_ceil = (s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)
-            d_pair = (s_pair <= L.ns && !fmask[off + L.ix0 + s_pair] && isfinite(nk.δ[off + L.ix0 + s_pair])) ? nk.δ[off + L.ix0 + s_pair] : 0.0
-            ceil_push = at_ceil && isfinite(d) && (xs * d + x_pair * d_pair > 0.0)
-            dead_trace = ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) ||
-                         ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
             rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
             wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
+            at_vertex = (1.0 - xs) <= c_thr
+            at_edge   = (s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)
+            d_pair    = (s_pair <= L.ns && !fmask[off + L.ix0 + s_pair] && isfinite(nk.δ[off + L.ix0 + s_pair])) ? nk.δ[off + L.ix0 + s_pair] : 0.0
+            ceil_push = (at_vertex && isfinite(d) && (d > 0.0)) ||
+                        (at_edge && isfinite(d) && (d > 0.0) && (xs * d + x_pair * d_pair > 50.0) && (!has_ext || wr <= res_cap * rm))
+            dead_trace = ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) ||
+                         ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
             e_dd = nk.E[3][eq, eq, k]
             qss_wake = nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && d > 50.0)
             can_wake = !dead_trace && xs <= 0.9999 && isfinite(d) && d > 0.0 && qss_wake
@@ -334,7 +336,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
             s_pair = isodd(s) ? (s + 1) : (s - 1)
             x_pair = s_pair <= L.ns ? st.x_chem[s_pair, k] : 0.0
             is_dom = xs > x_pair || (xs == x_pair && isodd(s))
-            at_ceil = (c_thr > 0.0 && s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)
+            at_ceil = (c_thr > 0.0 && ((1.0 - xs) <= c_thr || (s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)))
             if xs <= q_thr || at_ceil || (has_ext && (w_row[off + L.ix0 + s] < 1.0 || old.x_chem[s, k] <= 0.0))
                 has_cand = true; break
             end
@@ -395,13 +397,15 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 s_pair = isodd(s) ? (s + 1) : (s - 1)
                 x_pair = s_pair <= L.ns ? st.x_chem[s_pair, k] : 0.0
                 is_dom = xs > x_pair || (xs == x_pair && isodd(s))
-                at_ceil = (c_thr > 0.0 && s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)
-                gd_pair = (s_pair <= L.ns && !fmask[off + L.ix0 + s_pair] && isfinite(nk.gdir[off + L.ix0 + s_pair])) ? nk.gdir[off + L.ix0 + s_pair] : 0.0
-                ceil_push = at_ceil && (d_pos || (isfinite(gd) && (xs * gd + x_pair * gd_pair >= 0.0)))
-                dead_trace = ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) ||
-                             ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
                 rm = has_ext ? (row_mer[idx] > 0.0 ? row_mer[idx] : 1.0) : 1.0
                 wr = has_ext ? w_row[idx] * abs(nk.R0[idx]) : Inf
+                at_vertex = (c_thr > 0.0 && (1.0 - xs) <= c_thr)
+                at_edge   = (c_thr > 0.0 && s_pair <= L.ns && is_dom && (1.0 - xs - x_pair) <= c_thr)
+                gd_pair   = (s_pair <= L.ns && !fmask[off + L.ix0 + s_pair] && isfinite(nk.gdir[off + L.ix0 + s_pair])) ? nk.gdir[off + L.ix0 + s_pair] : 0.0
+                ceil_push = (at_vertex && (d_pos || (isfinite(gd) && gd >= 0.0))) ||
+                            (at_edge && (d_pos || (isfinite(gd) && gd > 0.0 && (xs * gd + x_pair * gd_pair > 50.0))) && (!has_ext || wr <= res_cap * rm))
+                dead_trace = ((s == I_H2 || s == I_HD) && st.x_chem[I_HP, k] > 0.99) ||
+                             ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
                 e_dd = nk.E[3][eq, eq, k]
                 qss_wake = nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && gd > 50.0)
                 can_wake = !dead_trace && xs <= 0.9999 && isfinite(gd) && gd > 0.0 && qss_wake
@@ -512,7 +516,10 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
                                                  sc_it::Union{Nothing,NewtonScales} = nothing,
                                                  bc::Union{Nothing,BoundarySpec} = nothing,
                                                  δ_zero::Union{Nothing,Vector{Float64}} = nothing,
-                                                 u_grid_prescribed = nothing)
+                                                 u_grid_prescribed = nothing,
+                                                 row_mer::Union{Nothing,Vector{Float64}} = nothing,
+                                                 w_row::Union{Nothing,Vector{Float64}} = nothing,
+                                                 merit0::Float64 = Inf)
     (L.ng >= 3 && L.ns >= 4 && cfg.radiation.enabled && cfg.microphysics.kinetics == :primordial_coupled) || return false
     edges = cfg.radiation.edges_ev
     g_lw  = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 12.0) + 1, 1, L.ng)
@@ -525,11 +532,14 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
     has_nuc = L.ny == NNUC_NS && st.nnuc == NNUC_NS
     rws     = _resid_ws(Float64, st.nz, L.ng, L.ns, has_nuc ? NNUC_NS : 0)
     has_rws = length(rws.cr_trips) == st.nz
-    lifted  = false
+    lifted    = false
+    fold_seen = false
     st_pre_lift::Union{Nothing,SimState} = nothing
-    lifted_h_zones = Int[]
-    cH_pre_lift    = Float64[]
+    lifted_h_zones  = Int[]
+    cH_pre_lift     = Float64[]
     he1_also_lifted = Bool[]
+    rate_H_adv_zs   = Float64[]
+    rate_out_adv_zs = Float64[]
     @inbounds for k in 2:st.nz
         h_ion_already = st.x_chem[I_HP, k - 1] > 0.99 && (1.0 - st.x_chem[I_HP, k] - st.x_chem[I_H2, k]) <= 1.0e-4
         t_cap = h_ion_already ? 6.5e4 : 3.5e4
@@ -558,17 +568,23 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
         cHe_cur  = max(1.0 - st.x_chem[I_HEP, k] - st.x_chem[I_HEPP, k], 0.0)
         cHe2_cur = max(1.0 - st.x_chem[I_HEPP, k], 0.0)
 
-        h_in_ion   = st.x_chem[I_HP, k - 1] > 0.99 && cH_in < 5.0e-4
+        h_in_ion   = st.x_chem[I_HP, k - 1] > 0.95 && cH_in < 5.0e-2
         he_in_ion  = (st.x_chem[I_HEP, k - 1] + st.x_chem[I_HEPP, k - 1]) > 0.90
         he2_in_ion = st.x_chem[I_HEPP, k - 1] > 0.90
 
-        h_cand = h_in_ion && cH_cur > 1.0e-4 && st.E[g_hi, k - 1] > 10.0 * max(st.E[g_hi, k], 1.0e-300) && (
-            (d_eh > 0.15 && d_xh > 0.05) ||
-            (d_eh < -0.05 && d_xh < -0.05 && st.E[g_hi, k - 1] > 25.0 * max(st.E[g_hi, k], 1.0e-300) && r_xh < 0.0)
+        h_cand = h_in_ion && cH_cur > 1.0e-4 && (
+            (st.E[g_hi, k - 1] > 10.0 * max(st.E[g_hi, k], 1.0e-300) && (
+                (d_eh > 0.15 && d_xh > 0.05) ||
+                (d_eh < -0.05 && d_xh < -0.05 && st.E[g_hi, k - 1] > 25.0 * max(st.E[g_hi, k], 1.0e-300) && r_xh < 0.0)
+            )) ||
+            (cH_cur <= 0.25 && st.E[g_hi, k - 1] > 2.0 * max(st.E[g_hi, k], 1.0e-300) && d_xh < -0.05 && r_xh < 0.0)
         )
-        he_cand = he_in_ion && cHe_cur > 1.0e-4 && st.E[g_he1, k - 1] > 10.0 * max(st.E[g_he1, k], 1.0e-300) && (
-            (d_ehe > 0.15 && d_xhe > 0.05) ||
-            (d_ehe < -0.05 && (d_xhe < -0.05 || d_xhe2 < -0.05) && st.E[g_he1, k - 1] > 25.0 * max(st.E[g_he1, k], 1.0e-300) && (r_xhe < 0.0 || r_xhe2 < 0.0))
+        he_cand = he_in_ion && cHe_cur > 1.0e-4 && (
+            (st.E[g_he1, k - 1] > 10.0 * max(st.E[g_he1, k], 1.0e-300) && (
+                (d_ehe > 0.15 && d_xhe > 0.05) ||
+                (d_ehe < -0.05 && (d_xhe < -0.05 || d_xhe2 < -0.05) && st.E[g_he1, k - 1] > 25.0 * max(st.E[g_he1, k], 1.0e-300) && (r_xhe < 0.0 || r_xhe2 < 0.0))
+            )) ||
+            (cHe_cur <= 0.25 && st.E[g_he1, k - 1] > 2.0 * max(st.E[g_he1, k], 1.0e-300) && (d_xhe < -0.05 || d_xhe2 < -0.05) && (r_xhe < 0.0 || r_xhe2 < 0.0))
         )
         he2_cand = he2_in_ion && cHe2_cur > 1.0e-4 && g_he2 > g_he1 && (
             (st.E[g_he2, k - 1] > 10.0 * max(st.E[g_he2, k], 1.0e-300) && (
@@ -579,6 +595,17 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
              d_ehe2 > 0.5 && (d_xhe - d_xhe2) < -2.0 && r_xhe > 0.0 && r_xhe2 < 0.0)
         )
         (h_cand || he_cand || he2_cand) || continue
+        if row_mer !== nothing && w_row !== nothing
+            z_res = 0.0
+            for eq_z in (L.it, eq_eh, eq_ehe, eq_ehe2, L.ix0 + I_HP, L.ix0 + I_HEP, L.ix0 + I_HEPP)
+                (1 <= eq_z <= L.neqn) || continue
+                idx_z = off + eq_z
+                sz = row_mer[idx_z]
+                vz = (sz > 0.0 ? abs(nk.R0[idx_z]) / sz : abs(nk.R0[idx_z])) * w_row[idx_z]
+                vz > z_res && (z_res = vz)
+            end
+            z_res > 0.5 * cfg.solver.newton_tol || continue
+        end
 
         # Physical incoming ionizing photon-budget & ModelAtom two-step Balmer/LyC bleaching gate
         Ak  = face_area(st.r[k], sph)
@@ -594,6 +621,41 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             end
         end
         dm_eff  = rho_eff * dVk
+        md_in_hi = 0.0
+        md_in_lo = 0.0
+        md_out   = 0.0
+        cH_hi    = cH_cur
+        cHe_hi   = cHe_cur
+        cHe2_hi  = cHe2_cur
+        cHe_in   = max(1.0 - st.x_chem[I_HEP, k - 1] - st.x_chem[I_HEPP, k - 1], 0.0)
+        cHe2_in  = max(1.0 - st.x_chem[I_HEPP, k - 1], 0.0)
+        if cfg.mesh.mode == :eulerian
+            Ahi_e = face_area(st.r[k + 1], sph)
+            if st.u[k + 1] < 0.0
+                rho_hi = k < st.nz ? st.rho[k + 1] : (bc !== nothing && bc.rho_outer > 0.0 ? bc.rho_outer : st.rho[k])
+                md_in_hi = Ahi_e * (-st.u[k + 1]) * rho_hi
+                if k < st.nz
+                    cH_hi   = max(1.0 - st.x_chem[I_HP, k + 1]  - st.x_chem[I_H2, k + 1],   0.0)
+                    cHe_hi  = max(1.0 - st.x_chem[I_HEP, k + 1] - st.x_chem[I_HEPP, k + 1], 0.0)
+                    cHe2_hi = max(1.0 - st.x_chem[I_HEPP, k + 1], 0.0)
+                end
+            elseif st.u[k + 1] > 0.0
+                md_out += Ahi_e * st.u[k + 1] * st.rho[k]
+            end
+            if st.u[k] > 0.0
+                md_in_lo = Ak * st.u[k] * st.rho[k - 1]
+            elseif st.u[k] < 0.0
+                md_out += Ak * (-st.u[k]) * st.rho[k]
+            end
+        end
+        dN_H_adv     = (md_in_hi * cH_hi   + md_in_lo * cH_in)   * (X_k / M_H)
+        dN_He_adv    = (md_in_hi * cHe_hi  + md_in_lo * cHe_in)  * (Y_k / M_HE)
+        dN_He2_adv   = (md_in_hi * cHe2_hi + md_in_lo * cHe2_in) * (Y_k / M_HE)
+        inv_dm_eff   = 1.0 / max(dm_eff, 1.0e-30)
+        rate_H_adv   = (md_in_hi * cH_hi   + md_in_lo * cH_in)   * inv_dm_eff
+        rate_He_adv  = (md_in_hi * cHe_hi  + md_in_lo * cHe_in)  * inv_dm_eff
+        rate_He2_adv = (md_in_hi * cHe2_hi + md_in_lo * cHe2_in) * inv_dm_eff
+        rate_out_adv = md_out * inv_dm_eff
         nH_k    = max(rho_eff * X_k / M_H,  1.0e-30)
         nHe_k   = max(rho_eff * Y_k / M_HE, 1.0e-30)
         nH_0    = max(st.rho[k] * X_k / M_H,  1.0e-30)
@@ -639,19 +701,20 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
         aB_H   = 2.59e-13 * (T_b4 ^ (-0.80))
         aB_He1 = 2.72e-13 * (T_b4 ^ (-0.78))
         aB_He2 = 1.54e-12 * (T_b4 ^ (-0.80))
-        Ndot_req_H   = θ * (aB_H   * nH_k  * (nH_k + nHe_k) * dVk) + dN_H_st
-        Ndot_req_He  = θ * (aB_He1 * nHe_k * (nH_k + nHe_k) * dVk) + dN_He_st
-        Ndot_req_He2 = θ * (aB_He2 * nHe_k * ne_full        * dVk) + dN_He2_st
+        Ndot_req_H   = θ * (aB_H   * nH_k  * (nH_k + nHe_k) * dVk + dN_H_adv)   + dN_H_st
+        Ndot_req_He  = θ * (aB_He1 * nHe_k * (nH_k + nHe_k) * dVk + dN_He_adv)  + dN_He_st
+        Ndot_req_He2 = θ * (aB_He2 * nHe_k * ne_full        * dVk + dN_He2_adv) + dN_He2_st
 
-        # ModelAtom two-step Balmer + LyC + diffuse on-the-spot saddle-node bleaching gate:
-        # `cr.H.α_eff_ne` includes ground-state recombinations whose diffuse LyC emission goes back into `E4`,
-        # so on the quasi-steady S-curve fold nose (`r_xh < 0`, `cH <= 0.25`) we check that incoming ionizing
-        # photons exceed the neutral-inventory rate `10 * dN_H_st`, and verify exact upper-branch QSS existence
-        # (`cH_eq_b < min(5e-4, 0.25 * cH_cur)`) via `residual!` at the lifted state below.
-        h_cr_bleach = has_cr && r_xh < 0.0 && max(cH_old, cH_cur) <= 0.25 &&
-                      (Ndot_in_H > max(10.0 * dN_H_st, 1.0e-30))
+        # ModelAtom two-step Balmer + LyC photon-budget gate:
+        # `Ndot_req_H` already uses Case-B recombination `α_B` (on-the-spot ground-state diffuse LyC cancelled).
+        # Non-LyC two-step Balmer + collisional ionization `S_non_lyc = max(S_eff - Γ_1, 0)` can supplement
+        # incoming LyC photons by at most its upper-branch bleached rate `θ * S_non_lyc * cH_bleach * nH_k * dVk`,
+        # never bypassing Case-B Strömgren recombination balance in an equilibrium outer H II boundary.
+        cH_bleach_tar = min(5.0e-4, 0.25 * max(cH_cur, 1.0e-12))
+        S_non_lyc_k   = has_cr ? max(cr.H.S_eff - cr.H.Γ_1, 0.0) : 0.0
+        Ndot_bal_H    = θ * S_non_lyc_k * (cH_bleach_tar * nH_k) * dVk
 
-        h_bleach   = h_cand   && ((Ndot_in_H > Ndot_req_H) || h_cr_bleach)
+        h_bleach   = h_cand   && ((Ndot_in_H + Ndot_bal_H) > Ndot_req_H)
         he_bleach  = he_cand  && (Ndot_in_He  > Ndot_req_He)
         he2_bleach = he2_cand && (Ndot_in_He2 > Ndot_req_He2)
         do_h   = h_bleach  || (h_in_ion  && (cH_cur  <= 1.0e-4 || Ndot_in_H  > Ndot_req_H))
@@ -660,13 +723,14 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
         (do_h && (h_bleach || he_bleach || he2_bleach)) || continue
 
         # Under VEF linear stage chemistry (`xθ = θ * xn + (1 - θ) * x_old`), Stage 1 (`θ < 1`) pins
-        # `cH_θ >= (1 - θ) * cH_old`. When that midpoint neutral column remains optically thick in LyC,
+        # `cH_θ >= (1 - θ) * cH_old`. When that midpoint neutral column remains optically thick in LyC
+        # while ionizing photons genuinely exceed Case-B Strömgren demand (`> 1.25 * Ndot_req_H`),
         # no bleached root exists at `θ < 1`; signal `Trbdf2` to cross the shell via L-stable `θ = 1` BE.
         if cfg.radiation.closure !== :m1 && θ < 1.0 && h_bleach
             tau_lock = (1.0 - θ) * cH_old * nH_0 * dr_k * 6.3e-18
             if tau_lock > 2.0
-                if cH_old <= 0.25
-                    nk.bleach_fold_detected = true
+                if cH_old <= 0.25 && (Ndot_in_H + Ndot_bal_H) > 1.25 * Ndot_req_H
+                    fold_seen = true
                 end
                 continue
             end
@@ -745,12 +809,12 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
         if do_h
             cH_eq = if has_cr && cr.H.α_eff_ne > 0.0
                 S_non_lyc = max(cr.H.S_eff - cr.H.Γ_1, 0.0)
-                max(cr.H.α_eff_ne / max(S_non_lyc + Gam_HI, 1.0e-30), 0.75 * max(cH_in, 1.0e-8))
+                max((cr.H.α_eff_ne + rate_H_adv) / max(S_non_lyc + Gam_HI + rate_out_adv, 1.0e-30), 0.75 * max(cH_in, 1.0e-8))
             else
-                (aB_bH * ne_b) / max(Gam_HI, 1.0e-30)
+                (aB_bH * ne_b + rate_H_adv) / max(Gam_HI + rate_out_adv, 1.0e-30)
             end
             cH_up = clamp(cH_eq, 1.0e-12, min(1.0e-4, 0.25 * max(cH_cur, 1.0e-12)))
-            if cH_up < cH_cur
+            if cH_up < cH_cur && cH_eq < min(5.0e-4, 0.25 * max(cH_cur, 1.0e-12))
                 xH2_up = min(st.x_chem[I_H2, k], 1.0e-20)
                 st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - xH2_up - cH_up, xH2_up, ug)
                 if L.ns >= 6
@@ -765,17 +829,17 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             end
         end
         if do_he2
-            cHe1_eq  = (aB_bHe1 * ne_b) / max(Gam_He1, 1.0e-30)
-            cHe2_eq  = (aB_bHe2 * ne_b) / max(Gam_He2, 1.0e-30)
+            cHe1_eq  = (aB_bHe1 * ne_b + rate_He_adv) / max(Gam_He1 + rate_out_adv, 1.0e-30)
+            cHe2_eq  = (aB_bHe2 * ne_b + rate_He2_adv) / max(Gam_He2 + rate_out_adv, 1.0e-30)
             xHep_tar = _invert_stage_simplex_weight(cHe2_eq, old.x_chem[I_HEP, k], θ, cfg)
             xHep_cap = min(1.0e-3, 0.25 * max(st.x_chem[I_HEP, k], 1.0e-11))
             xHep_up  = clamp(xHep_tar, 1.0e-11, max(xHep_cap, 1.0e-11))
             cHe_up   = clamp(cHe1_eq * max(cHe2_eq, xHep_up), 1.0e-14, 1.0e-5)
             st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(xHep_up, 1.0 - xHep_up - cHe_up, ug)
         elseif do_he1
-            cHe_eq = (aB_bHe1 * ne_b) / max(Gam_He1, 1.0e-30)
+            cHe_eq = (aB_bHe1 * ne_b + rate_He_adv) / max(Gam_He1 + rate_out_adv, 1.0e-30)
             cHe_up = clamp(cHe_eq, 1.0e-12, min(1.0e-4, 0.25 * max(cHe_cur, 1.0e-12)))
-            if cHe_up < cHe_cur
+            if cHe_up < cHe_cur && cHe_eq < min(5.0e-4, 0.25 * max(cHe_cur, 1.0e-12))
                 xHepp_cur = min(st.x_chem[I_HEPP, k], 1.0 - 2.0 * cHe_up)
                 st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(1.0 - xHepp_cur - cHe_up, xHepp_cur, ug)
             end
@@ -785,11 +849,12 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             push!(lifted_h_zones, k)
             push!(cH_pre_lift, cH_cur)
             push!(he1_also_lifted, do_he1 || do_he2)
+            push!(rate_H_adv_zs, rate_H_adv)
+            push!(rate_out_adv_zs, rate_out_adv)
         end
         lifted = true
     end
-    if lifted && !isempty(lifted_h_zones) && θ == 1.0 && has_rws &&
-       sc_it !== nothing && bc !== nothing && δ_zero !== nothing
+    if lifted && sc_it !== nothing && bc !== nothing && δ_zero !== nothing
         ok_qss = try
             residual!(nk.R_try, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed)
             all(isfinite, nk.R_try)
@@ -800,32 +865,67 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             st_pre_lift !== nothing && copyto!(st, st_pre_lift)
             return false
         end
-        @inbounds for idx_z in eachindex(lifted_h_zones)
-            k    = lifted_h_zones[idx_z]
-            cr_b = rws.cr_trips[k]
-            cr_b === nothing && continue
-            if cr_b.H.S_eff > 0.0
-                cH_old_k = clamp(1.0 - old.x_chem[I_HP, k] - old.x_chem[I_H2, k], 0.0, 1.0)
-                α_b      = max(cr_b.H.α_eff_ne, 0.0)
-                cH_b     = (cH_old_k + dt_s * α_b) / (1.0 + dt_s * (cr_b.H.S_eff + α_b))
-                if !(cH_b < min(5.0e-4, 0.25 * max(cH_pre_lift[idx_z], 1.0e-12)))
+        refined_qss = false
+        if !isempty(lifted_h_zones) && has_rws
+            θ_dt = max(θ, 1.0e-6) * dt_s
+            @inbounds for idx_z in eachindex(lifted_h_zones)
+                k    = lifted_h_zones[idx_z]
+                cr_b = rws.cr_trips[k]
+                cr_b === nothing && continue
+                r_adv_h = rate_H_adv_zs[idx_z]
+                r_out_k = rate_out_adv_zs[idx_z]
+                if cr_b.H.S_eff > 0.0
+                    cH_old_k = clamp(1.0 - old.x_chem[I_HP, k] - old.x_chem[I_H2, k], 0.0, 1.0)
+                    α_b      = max(cr_b.H.α_eff_ne, 0.0)
+                    cH_b     = (cH_old_k + θ_dt * (α_b + r_adv_h)) / (1.0 + θ_dt * (cr_b.H.S_eff + α_b + r_out_k))
+                    if !(cH_b < min(5.0e-4, 0.25 * max(cH_pre_lift[idx_z], 1.0e-12)))
+                        st_pre_lift !== nothing && copyto!(st, st_pre_lift)
+                        return false
+                    end
+                    if θ == 1.0
+                        cH_up  = clamp(cH_b, 1.0e-12, 5.0e-4)
+                        xH2_up = min(st.x_chem[I_H2, k], 1.0e-20)
+                        st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - xH2_up - cH_up, xH2_up, ug)
+                        if L.ns >= 6
+                            xHD_up = min(st.x_chem[I_HD, k], 1.0e-20)
+                            st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(1.0 - xHD_up - cH_up, xHD_up, ug)
+                        end
+                        refined_qss = true
+                    end
+                end
+                if θ == 1.0 && !he1_also_lifted[idx_z] && cr_b.He1.S_eff > 0.0 && st.x_chem[I_HEPP, k] < 1.0e-4
+                    xHep_old_k = clamp(old.x_chem[I_HEP, k], 0.0, 1.0)
+                    α_he_b     = max(cr_b.He1.α_eff_ne, 0.0)
+                    xHep_b     = (xHep_old_k + dt_s * cr_b.He1.S_eff) / (1.0 + dt_s * (cr_b.He1.S_eff + α_he_b + r_out_k))
+                    xHepp_cur  = min(st.x_chem[I_HEPP, k], 0.5)
+                    st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(clamp(xHep_b, ug, 1.0 - xHepp_cur - ug), xHepp_cur, ug)
+                    refined_qss = true
+                end
+            end
+            if refined_qss
+                ok_qss = try
+                    residual!(nk.R_try, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed)
+                    all(isfinite, nk.R_try)
+                catch e
+                    e isa EOSConvergenceError ? false : rethrow()
+                end
+                if !ok_qss
                     st_pre_lift !== nothing && copyto!(st, st_pre_lift)
                     return false
                 end
-                cH_up  = clamp(cH_b, 1.0e-12, 5.0e-4)
-                xH2_up = min(st.x_chem[I_H2, k], 1.0e-20)
-                st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - xH2_up - cH_up, xH2_up, ug)
-                if L.ns >= 6
-                    xHD_up = min(st.x_chem[I_HD, k], 1.0e-20)
-                    st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(1.0 - xHD_up - cH_up, xHD_up, ug)
-                end
             end
-            if !he1_also_lifted[idx_z] && cr_b.He1.S_eff > 0.0 && st.x_chem[I_HEPP, k] < 1.0e-4
-                xHep_old_k = clamp(old.x_chem[I_HEP, k], 0.0, 1.0)
-                α_he_b     = max(cr_b.He1.α_eff_ne, 0.0)
-                xHep_b     = (xHep_old_k + dt_s * cr_b.He1.S_eff) / (1.0 + dt_s * (cr_b.He1.S_eff + α_he_b))
-                xHepp_cur  = min(st.x_chem[I_HEPP, k], 0.5)
-                st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(clamp(xHep_b, ug, 1.0 - xHepp_cur - ug), xHepp_cur, ug)
+        end
+        if row_mer !== nothing && w_row !== nothing && isfinite(merit0) && merit0 > 0.0
+            m2_lift = 0.0
+            @inbounds for i in 1:nk.n
+                s = row_mer[i]
+                r_sc = w_row[i] * (s > 0.0 ? nk.R_try[i] / s : nk.R_try[i])
+                m2_lift += r_sc * r_sc
+            end
+            merit_lift = sqrt(m2_lift)
+            if !isfinite(merit_lift) || merit_lift > max(10.0 * merit0, 0.25)
+                st_pre_lift !== nothing && copyto!(st, st_pre_lift)
+                return false
             end
         end
     end
@@ -835,9 +935,20 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
                st.T[k - 1] < 8500.0 && st.T[k] < 3.5e4 && st.rho[k] * (st.r[k + 1] - st.r[k]) < 1.0e3
                 off   = (k - 1) * L.neqn
                 eq_eh = L.iE0 + 2 * g_hi - 1
+                if row_mer !== nothing && w_row !== nothing
+                    z_res = 0.0
+                    for eq_z in (L.it, eq_eh, L.ix0 + I_HP)
+                        idx_z = off + eq_z
+                        sz = row_mer[idx_z]
+                        vz = (sz > 0.0 ? abs(nk.R0[idx_z]) / sz : abs(nk.R0[idx_z])) * w_row[idx_z]
+                        vz > z_res && (z_res = vz)
+                    end
+                    z_res > 1.0e-3 || continue
+                end
                 d_eh  = nk.gdir[off + eq_eh]
                 d_xh  = nk.gdir[off + L.ix0 + I_HP]
                 if d_xh < -0.50 || d_eh < -1.50
+                    st_pre_lift === nothing && (st_pre_lift = copy(st))
                     T_rec = clamp(st.T[k - 1], 3500.0, 6500.0)
                     st.T[k] = min(st.T[k], T_rec)
                     st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_H2, k], 1.0e-6), ug)
@@ -853,6 +964,21 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
                 end
             end
         end
+        if lifted && sc_it !== nothing && bc !== nothing && δ_zero !== nothing
+            ok_rec = try
+                residual!(nk.R_try, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed)
+                all(isfinite, nk.R_try)
+            catch e
+                e isa EOSConvergenceError ? false : rethrow()
+            end
+            if !ok_rec
+                st_pre_lift !== nothing && copyto!(st, st_pre_lift)
+                return false
+            end
+        end
+    end
+    if !lifted && fold_seen && θ < 1.0
+        nk.bleach_fold_detected = true
     end
     return lifted
 end

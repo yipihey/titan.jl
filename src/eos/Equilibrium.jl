@@ -860,7 +860,9 @@ end
 end
 
 @inline function _metal_warm_bucket(Tf::Float64, nekf::Float64, n1::Float64)::Int
-    bT = clamp(floor(Int, (log10(max(Tf, 1.0)) - 1.5) * 1.2), 0, 7)
-    bN = clamp(floor(Int, (log10(max(nekf + n1, 1.0e-20)) + 15.0) * 0.22), 0, 7)
+    xT = (log10(max(Tf, 1.0)) - 1.5) * 1.2
+    xN = (log10(max(nekf + n1, 1.0e-20)) + 15.0) * 0.22
+    bT = isfinite(xT) ? floor(Int, clamp(xT, 0.0, 7.0)) : 7
+    bN = isfinite(xN) ? floor(Int, clamp(xN, 0.0, 7.0)) : 7
     return bT * 8 + bN + 1
 end

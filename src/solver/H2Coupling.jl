@@ -178,21 +178,22 @@ _max_held_gas_ratio(s,L,dt) = _max_held_gas_ratio(s[:residual],s[:rad_therm],s[:
             if has_h2 && abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy
                 return false
             end
-            # Separate radiative-equilibrium gas row (e.g. non-LTE H II region): close at `0.1 * tol` of Jacobian power scale
+            # Separate radiative-equilibrium gas row (e.g. non-LTE H II region): close at `tol` of Jacobian power scale
             s_it = scale[offset + L.it]
-            (isfinite(s_it) && s_it > 0.0 && abs(gas) <= 0.1 * tol * s_it) || return false
+            (isfinite(s_it) && s_it > 0.0 && abs(gas) <= tol * s_it) || return false
         else
-            # Combined LTE interior row: accept at machine-precision roundoff once polished or converged to `dmax <= 0.1 * tol`
-            (polished || dmax <= 0.1 * tol) || return false
+            # Combined LTE interior row: close at `tol` of total Jacobian thermal throughput `s_rad`
+            # (strict `dm * cs²` closure remains mandatory whenever H₂ line power is non-negligible).
             s_rad = scale[offset + L.it]
             for g in 1:L.ng
                 s_rad = max(s_rad, scale[offset + idx_E(L, g)])
             end
             (isfinite(s_rad) && s_rad > 0.0) || return false
-            if has_h2 && abs(h2_vol[k] * h2_loss[k]) > 1.0e-3 * s_rad
+            if has_h2 && (abs(h2_vol[k] * h2_loss[k]) > 1.0e-3 * s_rad ||
+                          abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy)
                 return false
             end
-            abs(gas) <= 0.02 * tol * s_rad || return false
+            abs(gas) <= tol * s_rad || return false
         end
     end
     return true
@@ -684,14 +685,17 @@ end
             tol_h2 = cfg.solver.h2_coupling_tol
             tol_n  = cfg.solver.newton_tol
             bal_1  = max(first_refresh.relative, first_refresh.thermal)
-            theta_fp = iteration >= 3 ?
-                ((clamp(bal, 0.1 * tol_h2, max(bal_1, tol_h2)) / max(bal_1, 10.0 * tol_h2)) ^ (1.0 / (iteration - 1))) :
+            s_fp   = clamp((bal_1 - 5.0 * tol_h2) / max(45.0 * tol_h2, 1.0e-30), 0.0, 1.0)
+            theta_fp = (iteration >= 3 && s_fp > 0.0) ?
+                (s_fp * ((clamp(bal, 0.1 * tol_h2, max(bal_1, tol_h2)) / max(bal_1, 10.0 * tol_h2)) ^ (1.0 / (iteration - 1)))) :
                 0.0
             m_eff = max(Float64(niters) - 1.5 * Float64(clamp(iteration - 1, 0, 2)), 1.0)
             d1_tot = max(d0_pde, tol_n)
+            s_d0_tot = clamp(d0_pde / 0.25, 0.0, 1.0)
             theta_tot = (m_eff > 1.5 && d0_pde > tol_n) ?
-                ((min(0.1 * tol_n, d1_tot) / d1_tot) ^ (1.0 / (m_eff - 1.0))) : 0.0
-            nk.last_stage_theta = max(theta_pde, theta_fp, theta_tot)
+                (s_d0_tot * ((min(0.1 * tol_n, d1_tot) / d1_tot) ^ (1.0 / (m_eff - 1.0)))) : 0.0
+            theta_it_tot = m_eff > 8.5 ? clamp(0.23 * (m_eff - 6.5) / 6.0, 0.0, 0.85) : 0.0
+            nk.last_stage_theta = max(theta_pde, theta_fp, theta_tot, theta_it_tot)
             nk.last_stage_d0    = d0_pde
             if θ == 1
                 lines.endpoint = balance

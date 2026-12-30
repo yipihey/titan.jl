@@ -1218,7 +1218,9 @@ struct _YNucPolTag end
 
 function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanConfig, bc::BoundarySpec,
                                L::EqLayout, dt::Float64, θ::Float64, ω_mer::Vector{Float64};
-                               underflow_guard::Float64 = 1.0e-250)
+                               underflow_guard::Float64 = 1.0e-250,
+                               row_mer::Union{Nothing,Vector{Float64}} = nothing,
+                               trace_x_weight::Float64 = 1.0e-8)
     ny = L.ny
     nz = st_try.nz
     nb = nz + 1
@@ -1251,10 +1253,13 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
     Yf_row   = Vector{Float64}(undef, nb)
     fm_row   = Vector{Float64}(undef, nb)
     ω_y      = Matrix{Float64}(undef, ny, nz)
+    inv_rm_y = Matrix{Float64}(undef, ny, nz)
     @inbounds for k in 1:nz
         off = (k - 1) * L.neqn
         for i in 1:ny
-            ω_y[i, k] = ω_mer[off + idx_Y(L, i)]
+            idx = off + idx_Y(L, i)
+            ω_y[i, k] = ω_mer[idx]
+            inv_rm_y[i, k] = (row_mer !== nothing && row_mer[idx] > 0.0) ? (1.0 / row_mer[idx]) : 0.0
         end
     end
 
@@ -1283,7 +1288,14 @@ function polish_ynuc_at_trial!(st_try::SimState, old::OldStageData, cfg::TitanCo
         end
         m2 = 0.0
         @inbounds for k in 1:nz, i in 1:ny
-            v = ω_y[i, k] * out[i, k]
+            ωik = ω_y[i, k]
+            irm = inv_rm_y[i, k]
+            if irm > 0.0
+                ym = max(Y_cur[i, k], Y_in[i, k], 0.0)
+                ω_dyn = (ym / max(ym, trace_x_weight)) * irm
+                ω_dyn > ωik && (ωik = ω_dyn)
+            end
+            v = ωik * out[i, k]
             if !isfinite(v)
                 return Inf
             end
