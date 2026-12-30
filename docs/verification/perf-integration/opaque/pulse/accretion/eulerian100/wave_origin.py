@@ -65,10 +65,21 @@ def events(root, nz, tff, stop):
 
 
 if __name__ == "__main__":
-    parent, trial = map(Path, sys.argv[1:])
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("parent", type=Path)
+    parser.add_argument("trial", type=Path)
+    parser.add_argument("--nz", type=int, choices=(219,233), default=233)
+    parser.add_argument("--age", type=float, help="include first endpoint reaching this parent free-fall age")
+    args = parser.parse_args()
+    parent, trial = args.parent, args.trial
     _, (rho,) = checkpoint(parent, 0, 209, ("rho",))
     tff = math.sqrt(3*math.pi/(32*G*rho[0]))
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow("nz step start_tff end_tff prior_peak_rate start_reach_cm end_reach_cm time_sensitivity_cm end_shell initial_inner_cms initial_outer_cms".split())
-    for root, nz in ((parent, 209), (trial, 233)):
-        writer.writerows(events(root, nz, tff, 110))
+    for root, nz in ((parent, 209), (trial, args.nz)):
+        stop = 110
+        if args.age is not None:
+            from nested_clock import bracket
+            _, stop, _ = bracket(history(root), (args.age*tff, 0.))
+        writer.writerows(events(root, nz, tff, stop))

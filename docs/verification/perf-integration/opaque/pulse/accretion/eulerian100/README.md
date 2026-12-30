@@ -1440,3 +1440,32 @@ unsplit. Its initial enclosed mass rises from 69.73149 to 126.79960
 solar masses across the 72.48364 support threshold. Splitting it can
 move the fitted boundary. Verify the realized join, fitted support
 fraction and initial profiles before attributing changes to resolution.
+
+### Outer velocity band pilot
+
+From the clean df80c158 checkout use absolute paths. BASE is the native
+209-zone pilot at that revision, LOG its captured initialization output,
+OUT a fresh directory and d the directory containing these diagnostics.
+
+    sh "$d/run_wave.sh" "$BASE" "$LOG" "$OUT" "$LIT"
+    PYTHONPATH=scripts python3 -B "$d/wave_origin.py" "$BASE" "$OUT/z219" --nz 219 --age 0.5 > wave219.csv
+
+The comparison needs both histories through half the initial parent
+free-fall time. The run targets 2e13 s to include that crossing, with
+a two-hour wall budget after the two-step initialization check. An early
+stop requires inspection. The extra shells halve log spacing in parent
+shells 182–191 only. The new pilot shares the same support mass request.
+Read initial.json for both realized support fractions, the free-fall
+time ratio, and changes in enclosed mass and velocity at common radii.
+These quantify the refit of the initial state. A changed join, exterior
+flow or parent radius aborts continuation. Retain the initial log.
+
+Exercise the same checks on the earlier inner refinement using Run 113
+and its initialization log.
+
+    PYTHONPATH=scripts python3 -B "$d/band_check.py" "$BASE" "$Z233" "$LOG" "$LOG233" 117 140
+
+This recovers support fraction 0.7342311881111486 in both inputs, join
+mass 2.5213720400022378e35 g and zero velocity difference on common
+faces. The largest relative enclosed mass difference is 4.53e−14.
+These figures apply only to the inner refinement.
