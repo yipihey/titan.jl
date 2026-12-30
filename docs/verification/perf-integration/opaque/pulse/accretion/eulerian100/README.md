@@ -468,3 +468,24 @@ before considering changes to the controller. Exclude screened step
 The [fixed-gas diagnostic](frozen/README.md) isolates the repeated IR pulse at a partially matched face and tests an offline alternative.
 
 The [coupled replay](matched/README.md) tests full downstream matching on the 209-zone grid and probes the recovered state after timestep refinement.
+
+## Timing at comparable accretion ages
+
+    python3 -B age_cost.py "$NZ100" "$RUN108" "$RUN110" > age_cost.csv
+
+Use the local age from contraction.py, measured from the first upward
+crossing of central density 0.01 g/cm³. The initial clouds differ, so this
+clock tests early accretion only. For each age boundary use the first
+accepted endpoint at or above it. Count whole steps following the lower
+endpoint through the upper endpoint. Divide total simulated duration by
+total solver time to account for overshoot. The 100-zone history reaches
+6.236 years at the upper crossing versus 6.002 years for 209 zones.
+
+From 0.1 to 6 years the 100-zone calculation advances 443 times as much
+physical time per wall second. Mean accepted steps are 24.5 times longer
+and cost 18.1 times less. The throughput ratio rises from 358 over the
+first interval to 512 over the second. The 100-zone solver takes more
+Newton iterations per accepted step in both intervals. Reducing Newton
+iteration counts alone would leave most of the gap unexplained. This
+comparison is sensitive to resolution, physics and numerical controls
+as discussed above. The endpoint central temperatures differ by 32%.
