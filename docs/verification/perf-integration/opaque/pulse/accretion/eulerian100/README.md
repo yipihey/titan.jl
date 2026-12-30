@@ -1138,3 +1138,35 @@ This measures the column loop alone. The observed difference would save
 only about 12 ms in 100 such wide calls. Exclude Run 113 step 40 from
 wall timing because the grid worker lent its core to both checks.
 The running simulations still use their original executables.
+
+## Which accepted steps take the time?
+
+    python3 -B limiter_cost.py "$NZ100" "$RUN110" > limiter_cost.csv
+
+Use the same surface crossings and raw solver timings as comparison.csv.
+The peak column names the largest normalized error on the successful
+attempt. Its row includes the time of all attempts for those steps.
+The rejected_peaks column counts the actual failing error checks within
+that group. Newton failures have no error peak. This attribution does
+not measure the execution cost of individual radiation or chemistry routines.
+Offsets are k minus the accepted surface face index. Shell k spans faces k
+and k+1, while velocities are face quantities. The 100-zone CSV saves
+only the aggregate error. Its last interval contains just one whole step.
+
+* From 0.01 to 0.1 solar masses, molecular fraction peaks account for
+  31.34 of 48.93 wall hours. All are 1–3 shell indices beyond the surface.
+  H₂ also drives 87 of 94 error retries.
+* From 0.1 to 0.4 solar masses, optical energy (0.7551–11.2 eV) peaks
+  account for 42.39 of 72.01 hours at offsets 33–60. Temperature drives
+  90 of 164 error retries and optical energy drives 28. Changing retry
+  logic alone leaves most of the optical steps untouched.
+* From 0.4 to 0.44 solar masses, IR peaks take 1.55 of 9.18 wall hours
+  for just 3.57 of 294 simulated days. Temperature peaks have moved
+  outward to median offset 11. Keep the cold shells in the refinement
+  check when testing whether the radiation pulses are resolved.
+
+The 100-zone trajectory has 12 Newton retries and zero error retries
+over the full interval. Its median normalized errors in the first two
+windows are 0.049 and 0.130 versus 0.696 and 0.692. They are measured
+against different tolerances. Neither the identity of its largest term
+nor the effect of adopting its settings follows from those medians.
