@@ -767,8 +767,21 @@ class Run:
                 epoch = "z = 19" if args[1] == "z19" else "red (+9 Myr)"
                 entry["gas_epoch"] = epoch
                 recipe += f" · gas at {epoch}"
+                grid = []
                 for i,arg in enumerate(args[2:],2):
                     option,eq,value = arg.partition("=")
+                    if option=="--grade-log":
+                        n = int(value if eq else args[i+1])
+                        entry["grade_log"] = n
+                        grid.append(f"{2*n} graded shells")
+                    elif option=="--refine-band":
+                        a,b,n = map(int,args[i+1:i+4])
+                        entry["refine_band"] = [a,b,n]
+                        grid.append(f"shells {a}–{b} split ×{n}")
+                    elif option=="--refine-log":
+                        count,n = map(int,args[i+1:i+3])
+                        entry["refine_log"] = [count,n]
+                        recipe += f" · first {count} log shells split ×{n}"
                     if option not in ("--cloud-msun","--core-cells","--bisect-log"):
                         continue
                     if not eq:
@@ -782,6 +795,8 @@ class Run:
                     elif option=="--bisect-log" and int(value)>0:
                         entry["bisect_log"] = int(value)
                         recipe += f" · first {int(value)} log shells bisected"
+                if grid:
+                    recipe = " · ".join([*grid,recipe])
                 if any(arg.split("=",1)[0]=="--support-msun" for arg in args[2:]):
                     recipe += " · fitted core"
                 if "transient_ir" not in radiation:
@@ -910,11 +925,17 @@ class Run:
         meta["heat_replay" if heat else "radiation_replay"] = replay
 
 
-def prepare_runs(paths, info, *, first_run=1, replays=(), heat_replays=(), tracer_replays=(), ir_replays=(), depth_replays=()):
+def prepare_runs(paths, info, *, first_run=1, run_numbers=None, replays=(), heat_replays=(), tracer_replays=(), ir_replays=(), depth_replays=()):
     """Validate the same attachments before serving a run or freezing its joined history."""
     if type(first_run) is not int or first_run < 1:
         raise ValueError("The first run number must be a positive integer")
-    runs = [Run(path, i, info) for i,path in enumerate(paths, first_run)]
+    if run_numbers is None:
+        run_numbers = range(first_run,first_run+len(paths))
+    elif (first_run != 1 or len(run_numbers) != len(paths)
+          or any(type(n) is not int or n<1 for n in run_numbers)
+          or len(set(run_numbers))!=len(paths)):
+        raise ValueError("Supply one distinct positive number per run without --first-run")
+    runs = [Run(path, i, info) for i,path in zip(run_numbers,paths)]
     def selected(root):
         matches = [r for r in runs if r.managed and r.root == root.resolve(strict=True)]
         if len(matches)!=1:

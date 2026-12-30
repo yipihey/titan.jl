@@ -313,6 +313,31 @@ class Explorer(unittest.TestCase):
                 http.shutdown()
                 thread.join()
 
+    def test_pinned_run_numbers(self):
+        paths = [self.run_dir,self.run_dir]
+        prepare = viewer["prepare_runs"]
+        runs = prepare(paths,info,run_numbers=[110,112])
+        self.assertEqual([run.name for run in runs],["run110","run112"])
+        for ids in ([110],[1,1],[1,0],[1,True]):
+            with self.assertRaises(ValueError):
+                prepare(paths,info,run_numbers=ids)
+        with self.assertRaises(ValueError):
+            prepare(paths,info,run_numbers=[110,112],first_run=110)
+
+    def test_grid_labels(self):
+        path = self.run_dir / "provenance.json"
+        meta = json.loads(path.read_bytes())
+        for args,key,value,label in [
+            (["--grade-log=4"],"grade_log",4,"8 graded shells"),
+            (["--grade-log","12"],"grade_log",12,"24 graded shells"),
+            (["--refine-band","117","140","2"],"refine_band",[117,140,2],"shells 117–140 split ×2")]:
+            meta["args"] = ["run","z19","--refine-log","35","4",*args]
+            path.write_text(json.dumps(meta))
+            entry = self.entry()
+            self.assertEqual(entry["refine_log"],[35,4])
+            self.assertEqual(entry[key],value)
+            self.assertIn(label,entry["label"])
+
     def test_retire_catalog_prefix(self):
         with self.assertRaises(ValueError):
             server([self.run_dir], 0, info, first_run=0)

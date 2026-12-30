@@ -446,6 +446,8 @@ def main():
                          help="Include verified adaptive Run 69 profiles, or serve them alone")
     explore.add_argument("--stream-progress", type=Path, nargs=2, action="append", default=[],
                          metavar=("SNAPSHOT","LEG"), help="Show provisional progress for a packed IR replay")
+    explore.add_argument("--run-number", type=int, action="append", dest="run_numbers", metavar="N",
+                         help="Repeat once per selected path to keep nonconsecutive run links stable")
     explore.add_argument("--first-run", type=int, default=1, metavar="N",
                          help="Number the selected runs starting at N to preserve links after retiring earlier runs")
     explore.add_argument("--funnel", action="store_true",
@@ -622,7 +624,7 @@ def main():
                 bundle=viewer["clock_profiles"].Bundle.open(a.cloud_clock) if a.cloud_clock else None
                 mesh=viewer["clock_profiles"].MeshBundle.open(a.cloud_mesh) if a.cloud_mesh else None
                 front=viewer["clock_profiles"].FrontBundle.open(a.cloud_front) if a.cloud_front else None
-                viewer["serve"](a.paths, a.port, info, funnel=a.funnel, first_run=a.first_run,
+                viewer["serve"](a.paths, a.port, info, funnel=a.funnel, first_run=a.first_run, run_numbers=a.run_numbers,
                                 stream_progress=a.stream_progress, clock_bundle=bundle, mesh_bundle=mesh,
                                 front_bundle=front, cloud_chemistry=a.cloud_chemistry, **attached)
         case "status":

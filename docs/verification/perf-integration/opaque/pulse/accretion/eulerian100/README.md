@@ -993,3 +993,32 @@ both restarts. The experiment uses the same two scheduled stopping
 times and step caps as the grid clock comparison. Inspect the reported
 stop if a wall budget expires. A successful initialization is insufficient
 to establish late accretion performance.
+
+## Live comparison catalog
+
+The integration viewer can pin nonconsecutive numbers in path order.
+Use the integration checkout for the viewer, keeping the simulator in
+its original checkout. To reproduce the selection on loopback use
+
+    bin/titan explore --run-number 110 --run-number 108 --run-number 112 --run-number 113 --run-number 114 "$RUN110" "$RUN108" "$NATIVE209" "$BAND233" "$GRADED209"
+
+Run 108 is the parent of Run 110 at step 681. Its later snapshots
+are independent of the child. Keep 111 reserved for the historical
+branch. Run 112 is the 209-zone control, 113 splits shells 117–140 in
+two, and 114 uses eight graded shells. The pilot histories begin
+at z = 19. Grid labels come from the recorded command arguments.
+They describe the initial recipe, not the current physical resolution.
+
+Use the printed URL ending in a slash with Playwright and Chromium.
+
+    node test/explorer_grid_pair.cjs "$URL"
+
+The mobile check selects 113 against 108 by physical time at step 10,
+refreshes and checks that the selected profile exports all 233 shells.
+At steps 4–12 the two histories agree exactly on accepted durations,
+clocks, Newton and GMRES counts. Central temperatures differ by at most
+2.63e−10 K. Raw mean solver times are 20.503 s for 113 and 20.509 s for
+108. This interval only reaches 1.43e−5 initial free-fall times and
+does not measure performance during collapse. Omit step 14 of 113 from
+wall comparisons because its worker yielded the core for this browser
+test. The run data and advancing clock were preserved.
