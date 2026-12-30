@@ -1469,3 +1469,44 @@ This recovers support fraction 0.7342311881111486 in both inputs, join
 mass 2.5213720400022378e35 g and zero velocity difference on common
 faces. The largest relative enclosed mass difference is 4.53e−14.
 These figures apply only to the inner refinement.
+
+## Does shell 133 also cool in the unscreened calculation?
+
+    PYTHONPATH=scripts python3 -B "$d/cold_phase.py" "$RUN110" "$S" 7190 120 100 80 60 54.5 50 40 37 36 35 34 33 32 31 > check_phase.csv
+    cmp check_phase.csv "$d/cold_phase.csv"
+
+[Crossings](cold_phase.csv) use Run 110 through 7190 and the screened
+only6046 replay through 7274, both from step 7155 on the falling branch.
+Check HDF5 state, controller and metadata at the common 6046 checkpoint,
+the fixed grid, boundary and configuration except h2_opaque_core. Solver
+revisions also differ. Do not interpret the difference as an isolated
+measurement of screening error.
+
+Use linear interpolation of accepted endpoints, subtracting compensated
+clocks relative to Run 110 step 7155. Steps denote the right bracket.
+Delay is Run 110 time minus screened time at fixed T133. The same-time
+temperature difference is screened minus Run 110 at the latter's crossing.
+All other fields match T133. Density is a fractional change and abundances
+are absolute differences, both screened minus Run 110. Temperatures use K,
+times s and positive H₂ line heating erg/g/s. Drain is the ratio of spatial
+gravity plus kinetic losses to compression, as in drain.py, interpolated
+as a ratio. This omits advection of internal energy and other sources.
+
+The last three columns add intermediate TR temperatures wherever T133
+was the accepted error peak. Check both endpoint temperatures before
+using the intermediate value. Subtract opposite ends of the two sampled
+brackets for lower and upper delays assuming monotonicity between samples.
+These are sampling intervals only. They do not bound integration error.
+At 32 K they overlap zero. At 31 K the estimated delay is 11395 s with
+a sampled interval of 1353 to 18248 s. At the Run 110 crossing the
+screened gas is 0.87 K colder. At matched temperature the density differs
+by 0.00245% and shell 142 is 0.86 K warmer in the screened run.
+
+At 31 K the two crossing steps take 20424 and 20364 simulated seconds.
+Spatial mechanical losses in shell 133 exceed compressional heating by
+factors of 79.50 and 79.50. H₂ lines supply about 129 erg/g/s of heat in
+both. Run 110 switched from T142 to T133 as the peak at step 7186 and
+accepted steps 7186–7190 without retries. This establishes that the
+cooling and timestep contraction occur even with core screening absent.
+It does not establish that Run 110 will reach the replay's later minimum
+or reproduce its radiation pulse.
