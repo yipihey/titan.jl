@@ -252,3 +252,90 @@ process sample showed 14.4 GiB resident. No performance inference
 between branches is warranted. During this test the separate screened
 worker was suspended for 534.74 s after step 7214. Exclude its step
 7215 from throughput measurements. Run 110 was uninterrupted.
+
+## Cold precursor and the seven retries at screened step 7215
+
+The screened experiment uses 9dabf9be417504cdbe349f0cd8d9721f3c9a767d.
+Its 209-zone trajectory is separate from Run 110. S below points to
+screen858/only6046. Use the unmodified manifest docs/verification/abn02-manifest.toml
+in a clean archive of that revision under SRC. Use the one-thread environment
+above and a fresh output directory TRIAL.
+
+    PYTHONPATH=scripts python3 -B "$D/cold.py" "$S" 7160 7218 > mechanical.csv
+    python3 -B "$D/retries.py" "$S" retries > retries.csv
+    python3 -B "$D/retries.py" "$S" pulse > pulse.csv
+    julia --startup-file=no --gcthreads=1 --project="$SRC" --compiled-modules=existing \
+        "$D/precursor.jl" "$S" "$LIT" "$TRIAL"
+    h5diff "$S/ck/ck_000007215.h5" "$TRIAL/n1-true.h5" /state /state
+
+[Mechanical powers](precursor/mechanical.csv) are endpoint values in
+erg/g/s with positive sign heating gas. Reconstruct only the spatial
+self-gravity correction, kinetic advection residual and artificial
+viscosity from the fixed spherical mesh, with cq1=0, cq2=1, cqvis=4/3
+and av_zone=2. The H2 line term and convective flux convergence use
+archived Float32 frames. This is a partial budget. The halo, temporal
+corrections, gas internal energy advection, pressure work, continuum
+exchange and other sources are outside these columns. Flow time is
+shell mass over absolute mean face mass flux.
+
+At shell 133 the gas falls below the 54.5 K boundary bath between
+7172 and 7173. The bath specifies incoming radiation and does not set
+a gas temperature floor. At 7214 the gas is at 5.432 K and Mach 236.
+The gravity term contributes −90,802 erg/g/s versus +9,068 from kinetic
+advection and +35 from H2 lines. Artificial viscosity is inactive here.
+
+[Retry estimates](precursor/retries.csv) reproduce all eight recorded
+maxima from the original stages. The first temperature failure at 5349 s
+is followed by IR energy failures. Even before weighting, the normalized
+curvature increases from 3.88 at 2888 s to 70.27 at 126 s, across different
+controlling shells. Shell 131 has a radial light-crossing time of 12.29 s.
+The [face luminosities](precursor/pulse.csv) show the IR flux entering
+131 rising from 373.91 to 400.31 solar luminosities in the accepted
+2.522 s step. The outgoing flux reaches 376.98. These values use
+4πr²F at each saved face, excluding advection and pressure work.
+The source of this fast IR redistribution is still unresolved.
+
+### Matched short-step sensitivity
+
+[Four trajectories](precursor/steps.csv) start with the same checkpoint,
+boundary, controller and angular history. Only the gravity work flag and
+step cap vary. The baseline with the recorded duration reproduces the
+entire saved /state group exactly. The controller rejection count differs
+because the seven failed proposals were skipped. All four endpoint files
+passed exact reload checks. The separate screened worker paused for 640 s
+after step 7218. Exclude 7219 as well as 7215 from timing comparisons.
+
+| Steps | ΔT₁₃₃ with correction (K) | ΔT₁₃₃ without (K) | Signed imbalance with / without (erg) |
+|---|---:|---:|---:|
+| 1 | −0.000301200 | +0.003924362 | 3.33e34 / 1.04e37 |
+| 2 | −0.000301200 | +0.003924362 | 7.61e34 / 1.04e37 |
+
+Disabling the correction reverses the local temperature trend but
+degrades energy conservation. This isolates the immediate sensitivity,
+not the origin of the entire cooling history. For both partitions, changing
+the flag shifts final shell 131 IR energy density by less than 2e−10
+erg/cm³. Halving the step changes it by about 7.75e−5 erg/cm³, 0.046%
+of the final value. Neither ignoring the IR error nor imposing a thermal
+floor is justified by these experiments.
+
+### Offline numerical alternative
+
+    PYTHONPATH=scripts python3 -B "$D/work_split.py" "$S" > split.csv
+    PYTHONPATH=scripts python3 -B -m unittest discover -s "$D" -p 'test_*.py'
+
+In the [offline calculation](precursor/split.csv), let D be the signed
+spatial work gap at an interior face, M its nodal mass, u its velocity,
+and c² the adjacent mass-weighted mean squared sound speed inferred from
+the saved zone Mach numbers. Minimize da² + (dq/c)² subject to
+M(u da + dq) = −D. Here da is an acceleration change and dq a specific
+heating change. This choice measures both changes in acceleration units
+using the acoustic speed. It is a numerical hypothesis, not an entropy
+proof. It gives da = −u D / (M (u²+c²)) and dq = −c² D / (M (u²+c²)).
+For a stationary face D vanishes, and no division by u is needed.
+
+At step 7214 the implied heat in shell 133 is the half sum of the two
+adjacent dq values, about −22 erg/g/s. The acceleration change at face
+133 would be 2.86% of local self-gravity and at face 130 about 8.94%.
+Those changes warrant momentum, equilibrium and spatial refinement checks
+before considering production use. The offline calculation modifies no
+solver, input, or saved state.
