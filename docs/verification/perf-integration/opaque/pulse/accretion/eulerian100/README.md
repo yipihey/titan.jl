@@ -1614,3 +1614,47 @@ Shell 133 alone worsens from 7.90e9 to 8.70e9. Across shells 133–148
 the reduction is only 6.6%. Keep the original binding for the coupled
 mesh comparison. Changing only the binding quadrature cannot resolve
 the smooth-flow inconsistency on both grid regions.
+
+## Nuclear mass fractions at the onset of burning
+
+    PYTHONPATH=scripts python3 -B "$d/isotope_inventory.py" "$NZ100" "$RUN108" "$RUN110" > check_inventory.csv
+    cmp check_inventory.csv "$d/isotope_inventory.csv"
+
+The [extrema and neighbouring samples](isotope_inventory.csv) come from
+every 25th checkpoint through step 4275 for eulerian_abn02_death_nz100
+and through 7175 plus 7190 for the 209-zone lineage. Append `--all` for
+all 461 samples. Check the parent and continuation state, metadata
+and controller at 681 with h5diff. These trajectories reach different
+physical stages. They do not form a resolution pair.
+
+Use the 19 mass numbers from Composition.jl. At each shell compute
+e = sum(Aᵢ Yᵢ) − 1 with compensated summation including the subtraction.
+Report e at the largest absolute error and at the centre. Integrate e
+and |e| separately with the enclosed mass differences. H1 and D deficits
+and He3 and He4 gains are differences from the homogeneous initial
+fractions integrated over the current gas mass. This removes the leading
+contribution from accretion of unchanged composition. It does not track
+processed material crossing a boundary. The worst_dY columns use changes
+of number abundances in the current worst shell relative to the initial
+mixture. The shell can change between rows. No cell has been normalized.
+
+At step 1425 in the 100-zone archive shell 22 spans 0.003561–0.003800
+solar masses and has T = 6.936e6 K. The local excess of 3.508e−6 is
+9.26% of the initial D mass fraction. Proton and D number abundances
+have fallen by 2.075e−5 and 1.895e−5, while He3 has risen by 2.072e−5.
+By contrast the domain integrated proton loss, half the D mass loss and
+one third of the He3 mass gain are respectively 0.000781679, 0.000781675
+and 0.000781678 solar masses. The near agreement is expected for pure
+p + D → He3 capture. It does not validate local burning or transport.
+The peak central error occurs later at step 2475 and is 1.201e−7.
+
+The step 1425 configuration records balanced isotope fluxes. These
+preserve a donor sum at a face and cannot repair an existing cell error.
+To isolate the origin, replay from before the rise between steps 1300
+and 1325 with accepted isotope residuals, positivity projections and
+stage histories recorded. Separate incoming composition and mixing
+from reaction source terms. The snapshots alone cannot identify the
+mechanism. The 209-zone calculation reaches only a 4.67e−13 peak
+absolute local error in this sample and has yet to probe comparable
+burning. Its small integrated proton deficit is below the absolute
+inventory error and should not be read as evidence of nuclear burning.
