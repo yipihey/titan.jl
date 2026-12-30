@@ -834,3 +834,39 @@ is included. At 6047 the wider interval already gives similar reductions
 contribution for the tested widths and snapshots. The wider ramp moves
 faces closer to the shock and could change its resolution. Test the
 coupled response before changing production settings.
+
+## Comparing the collapse clocks
+
+    python3 -B grid_clock.py "$RUN108" "$NATIVE209" "$GRADED209" > clocks.csv
+
+The [baseline](grid_clock.csv) contains Run 108 alone. Use complete
+accepted histories from step zero with every checkpoint retained. Run
+indices follow argument order starting at zero. The reference must span
+all measured thresholds. Later runs contribute only crossings already
+reached. A missing crossing does not indicate a zero delay.
+
+Use the first upward central density crossing of each decade in g/cm³.
+Check both endpoints against the Float64 checkpoints. Interpolate time,
+temperature and xH2 (fraction of H nuclei in H₂) linearly in log density.
+Use the initial central gas free-fall time sqrt(3π/(32 G ρ_c0)) of the
+reference throughout, 35983529874075.22 s for Run 108. The graded pilot
+differs by 54 s on this scale. Subtract clocks before normalizing, keeping
+the low words. Positive delay means later collapse. The two bracket
+widths are full accepted steps in the same units. Interpolation alone
+cannot establish differences smaller than these steps. Wall seconds sum
+raw solver times through the upper endpoint including compilation and
+any pauses. They describe recorded cost, not isolated solver speed.
+
+The native and grade_log=4 pilots use df80c158 and 4f5d6d60 respectively.
+Their first scheduled stop is 134938237027785.12 s (3.75 reference times).
+Run 108 first passed this at step 205. Its central density reached
+0.01 g/cm³ at step 629 (3.796027398 reference times). After a clean
+first stop, continue each from its own checkout using the same tables,
+one Julia and one BLAS thread. Set S to the accepted first stop step.
+
+    bin/titan resume "$RUN" --existing-cache --every 1 --snap 1 --steps "$((750-S))" --wall 64800 --until 136737413521488.9 --h2-tables "$LIT"
+
+These limits give a bounded comparison through collapse if the trajectories
+remain similar. They do not cover the later cold precursor near 0.44 solar
+masses. Inspect density, shock development and the energy history before
+extending through accretion. Keep these grid tests separate from Run 110.
