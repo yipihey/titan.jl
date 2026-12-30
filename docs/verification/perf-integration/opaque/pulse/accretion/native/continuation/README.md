@@ -97,3 +97,5 @@ of ¹H, D, ³He, ⁴He, C, N and O at Float32 log precision.
     PYTHONPATH=scripts python3 -B docs/verification/perf-integration/opaque/pulse/accretion/native/continuation/fuel.py "$REF" "$OUT/fuel.csv"
 
 [The next 231 days](second/README.md) test screening through another crossing and quantify divergence in accepted clocks.
+
+[Two further shock crossings](third/README.md) compare 463 days of accretion and measure the integrated absolute radiation differences.
