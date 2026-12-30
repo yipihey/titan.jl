@@ -2354,3 +2354,73 @@ sample, checks the surface gap and switches to a legacy layout.
 Run 112 used the CPU slot for these checks while resuming after step
 205. Exclude step 206 of both Run 112 and Run 114 from steady timing
 comparisons because both workers also compiled on restart.
+
+## Exact H₂ replay versus the size of a numerical difference
+
+Use the unpatched grid solver df80c158 as SOLVER and integration
+5e7c24e6 as the comparison source. Run the diagnostic from this
+integration checkout using Julia 1.12.6, the same table root and one
+thread for Julia, OpenBLAS and Accelerate. Create a separate private,
+empty OUT directory for each case. Only deserialize files created by
+the reference command in that directory. The intermediate Julia
+serialization is temporary and is never used to resume a calculation.
+
+    export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1
+    julia --startup-file=no --gcthreads=1 --compiled-modules=existing -O1 --project="$SOLVER" \
+      "$d/line_replay.jl" reference "$LIT" "$RUN112" "$OUT" 189 205 > "$OUT/reference.csv"
+    julia --startup-file=no --gcthreads=1 --compiled-modules=existing -O1 --project=. \
+      "$d/line_replay.jl" compare "$LIT" "$RUN112" "$OUT" 189 205 > "$OUT/compare.csv" 2> "$OUT/compare.log"
+    PYTHONPATH=scripts python3 -B "$d/line_replay.py" "$RUN112" "$OUT" 189 205 > line_cloud.csv
+
+Original denotes the grid solver. Current denotes the integration
+solver. Original_continuum uses the integration solver with the grid
+solver's per-line continuum extinction and emissivity held fixed.
+The three comparisons use the identical gas profiles and colliders,
+cold population starts, the configured screening choice and the same
+ALI tolerance. Each population error compares directly to the saved
+checkpoint. Max_rel divides by the larger of the two magnitudes and
+max_ulps counts intervening Float64 spacings. Level and zone identify
+the largest absolute difference. Indices are immaterial for zero error.
+
+Scale is the integral of absolute net line power before continuum
+return, in erg/s, on the grid solver. Gas_l1 and absorption_l1 integrate
+absolute changes in line power and continuum return separately using
+shell volumes, then divide by that scale. Their sum bounds the change
+in net gas loss from these two terms. Escape_signed is the signed
+outer luminosity change on the same scale. Closure measures the
+volume-integrated absolute discrepancy between loss after continuum
+return and luminosity divergence. Frozen_equal checks numerical
+equality of populations, both loss arrays and all face luminosities
+against the grid solver. The input equality flags compare the same
+two revisions before freezing and are repeated on all rows of a step.
+
+At steps 189 and 205 the grid solver exactly recovers all 13167 saved
+populations. With current inputs the peak absolute fraction change is
+4.82e−35 or less, with at most eight Float64 spacings anywhere. Gas_l1,
+absorption_l1 and escape_signed are zero. Supplying the grid solver's
+continuum to the current line solver restores exact equality. This
+isolates the path through the continuum inputs without identifying a
+single responsible operation. Keep exact replay checks in production.
+
+For line_dense.csv use a new OUT and replace RUN112 with RUN108 and
+189 205 with 555 590 636 673 in all three commands. Keep the same two
+solver revisions. The grid solver is an independent reference for Run
+108, which recorded revision 682e39d6. It recovers all 52668 saved
+populations exactly. These four checkpoints sample dissociation through
+contraction, with central temperatures from 4497 to 40558 K.
+
+At full precision the current calculation differs in 82–123 entries
+per checkpoint by at most six Float64 spacings. The largest absolute
+difference is 1.324e−23 in the fraction at level index 11 in shell 183
+at step 636. With the original continuum there are still 70–104
+differences per checkpoint. Thus a change within transfer also affects
+dense replay. The maximum sum of gas_l1 and absorption_l1 is 5.35e−17
+at step 590. No outer luminosity change is resolved at any of the four
+steps. These global measures do not bound fractional differences in
+shells with nearly zero net loss. The test holds the state fixed and
+does not constrain amplification in an evolved trajectory. Do not use
+it to relax a restart check or to infer that all source revisions agree.
+
+Run 112 lent its CPU slot for the two sequential comparisons while
+resuming its own trajectory. Keep its restart step 206 out of steady
+wall-time benchmarks. Run 114 continued independently.
