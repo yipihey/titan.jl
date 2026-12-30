@@ -13,8 +13,12 @@ MSUN, RSUN = 1.98847e33, 6.957e10
 
 
 def checkpoint(root, step, nz, fields):
-    digits = 9 if nz == 209 else 7
-    path = root / "ck" / f"ck_{step:0{digits}d}.h5"
+    # Checkpoint names follow the driver, independently of mesh size.
+    paths = {root / "ck" / f"ck_{step:0{digits}d}.h5" for digits in (7,9)}
+    matches = [p for p in paths if p.is_file()]
+    if len(matches) != 1:
+        raise ValueError(f"expected one checkpoint at {root} step {step}")
+    path = matches[0]
     args = ["h5dump", "-y", "-m", "%.17g"]
     for key in fields:
         args.extend(["-d", "/state/" + key])

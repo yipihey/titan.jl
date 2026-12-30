@@ -31,3 +31,32 @@ class OutwardGrid(unittest.TestCase):
         rows = list(compare(self.data))
         self.assertEqual(len(rows),13)
         self.assertEqual(len({row[3] for row in rows}),1)
+
+
+class InitialCheck(unittest.TestCase):
+    def test_new_mesh(self):
+        from outward_check import verify
+        r = [0.] + [math.exp(H*(j-144)*(1 if j<=144 else 4)) for j in range(1,210)]
+        def cloud(grid):
+            return [x**3 for x in grid],grid,[-x for x in grid]
+        base = cloud(r)
+        for n in (1,2,3):
+            trial = cloud(extend(r,n,True))
+            self.assertEqual(verify(base,trial,n)["common_nonzero_faces"],210-5*n)
+            trial[0][144] *= 1.001
+            with self.assertRaisesRegex(ValueError,"initial grid mismatch"):
+                verify(base,trial,n)
+            with self.assertRaisesRegex(ValueError,"initial grid mismatch"):
+                verify(base,cloud(extend(r,n,False)),n)
+
+    def test_ambiguous_driver(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from profiles import checkpoint
+        with TemporaryDirectory() as d:
+            folder = Path(d)/"ck"
+            folder.mkdir()
+            for width in (7,9):
+                (folder/f"ck_{0:0{width}d}.h5").touch()
+            with self.assertRaisesRegex(ValueError,"expected one checkpoint"):
+                checkpoint(Path(d),0,218,("r",))

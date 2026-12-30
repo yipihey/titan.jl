@@ -956,3 +956,40 @@ The peak fractional deficit is slightly higher for 218 than 215
 only on the largest fractional error would miss this. These comparisons
 preserve the gravity and energy operators. They cannot establish a
 converged thermal history or the runtime of a coupled calculation.
+
+### Coupled outward-grid experiment
+
+From a clean science-grid-ramp checkout at 4f5d6d60 with the existing
+Julia cache, use absolute paths to D (this integration documentation
+directory), the native grid873/z209 reference, a new output path and
+the input tables. This launches a fresh z19 experiment.
+
+    sh "$D/run_outward.sh" "$NATIVE209" "$OUT" "$LIT"
+
+The 218-zone choice gives the smallest summed loss of the tested
+frozen profiles at step 7274. Compare with both 209-zone runs. All
+three retain the four-way central subdivision, the same timestep
+tolerance, H₂ transfer and continuum settings and compatible gravity
+work. The new grid keeps the fine grid through face 145. Its 24
+graded shells span 15 old coarse shells. No temperatures or velocities
+are copied from an evolved model.
+
+After two steps, verify the original step-zero mesh against the analytic
+construction and require matching config and boundary files. Check the
+centre and ordered masses and radii. Compare enclosed mass and velocity
+at shared exterior and interior faces. Tolerances are initialization
+checks only. The relative radius allowance of 1e−13 covers roundoff in
+logarithmic face construction. Common mass and velocity allowances
+(1e−10 relative and 1e−7 cm/s absolute) leave room for summation and
+profile interpolation at the precision observed in the 209-zone pair.
+On that pair, 202 shared nonzero faces gave maximum relative mass
+difference 3.02e−12, velocity difference 2.28e−13 cm/s and exact radial
+agreement with the constructed ramp. Reproduce the control check with
+
+    PYTHONPATH=scripts python3 -B "$D/outward_check.py" "$NATIVE209" "$GRADED209" 0
+
+The launcher checks the checkpoint digest, step and thread counts at
+both restarts. The experiment uses the same two scheduled stopping
+times and step caps as the grid clock comparison. Inspect the reported
+stop if a wall budget expires. A successful initialization is insufficient
+to establish late accretion performance.
