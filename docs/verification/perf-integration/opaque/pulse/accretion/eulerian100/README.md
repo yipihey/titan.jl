@@ -1360,3 +1360,43 @@ through the coupled update and restart while preserving energy and
 the thermal and compositional derivatives. No new threshold or force
 replacement follows from this diagnostic. Exclude Run 113 steps 95
 and 96 from wall comparisons while the grid worker yielded a core.
+
+## Does a lost pressure difference survive the implicit update?
+
+    PYTHONPATH=scripts python3 -B "$d/pair_balance.py" "$Z233" > pair.csv
+    cmp pair.csv "$d/pair_balance.csv"
+    PYTHONPATH=scripts python3 -B -m unittest discover -s "$d" -p 'test_*.py'
+
+The [30 cases](pair_balance.csv) reuse the checkpoint hashes above, the
+next two accepted durations and the saved inward gravity magnitude g.
+This is a manufactured acoustic test. Freeze geometry, dual mass M and
+gravity. Hold both exterior faces fixed. Release the shared face from
+rest with uniform pressure P equal to the left effective pressure.
+Use K = 5P/3 as a single ideal gas bulk modulus for this test. This
+omits separate turbulent, chemical, radiative and advective responses.
+
+With area A, volumes V and outward velocity u, set a = A/M and
+b_i = KA/V_i. Then du/dt = a(P_L − P_R) − g, dP_L/dt = −b_L u and
+dP_R/dt = b_R u. The volume weighted mean pressure stays fixed.
+For ω² = a(b_L+b_R), define z = a(P_L − P_R)/g − 1 + iωu/g.
+The acoustic energy relative to equilibrium is M(g/ω)² |z|²/2.
+TR-BDF2 damps it by the squared modulus of the stability function
+applied to iωΔt. Compare this Float64 update to an independent
+80-digit solve of both stages in velocity and absolute pressures.
+Vary only the representation between steps. No Titan checkpoint is
+rewritten and no production restart path is exercised.
+
+The three relative errors divide the final complex error magnitude by
+the reference amplitude. Absolute pressures lose about one gravity of
+support at face 1 between steps. At step 41 this gives a relative error
+of 4.11e7, yet the reference amplitude is only 5.10e−16 and the second
+velocity error is 1.99e−22 cm/s. The largest absolute velocity error
+across all pairs is 5.08e−12 cm/s. Retaining shell pressure changes
+relative to P gives a maximum relative error of 8.96e−9 or less.
+Carrying z directly reduces it below 1.67e−15.
+
+This distinguishes a real loss of force precision from evidence of
+a large propagated velocity error. The isolated stiff mode damps very
+strongly. It cannot bound errors projected onto slow modes of a coupled
+grid, or account for EOS input rounding. Check the measured reversal
+across mesh variants before changing production state or restart storage.
