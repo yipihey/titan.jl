@@ -1179,3 +1179,49 @@ and grid-worker files lack this measurement. Their endpoint snapshots
 do not contain the TR gas stage. Use fresh replays for that comparison.
 Exclude Run 113 steps 56 and 57 from wall timing because the experimental
 worker yielded its core during the controller and restart tests.
+
+## Central velocity reversals through half an initial free-fall time
+
+    python3 -B central_wave.py "$RUN108" "$Z233" 0.5 > central_wave.csv
+
+The [endpoint series](central_wave.csv) samples every accepted state
+through step 76. Sample 77 interpolates between steps 76 and 77 to
+land at half the Run 108 initial central free-fall time. The common
+time unit is 35983529874075.22 s. The Run 113 value differs by 0.81 s
+because its measured initial central density is smaller by 4.49e−14
+in relative units. Normalize each density change to its own initial
+value. The common outer face is at 1.0531701221932707e13 cm after
+shell 140 on the parent and shell 164 on the refined grid. The inner
+face has radius and velocity exactly zero at every sample.
+
+Both runs start with inward motion. The central and outer rates
+change sign in the following common brackets in initial free-fall units.
+
+| From | To | New direction |
+|---:|---:|---|
+| 0.134134 | 0.143689 | Outward |
+| 0.261868 | 0.270785 | Inward |
+| 0.360055 | 0.367330 | Outward |
+| 0.418619 | 0.429403 | Inward |
+
+Rates are face velocity divided by radius and multiplied by the
+reference free-fall time. The first nonzero radius estimates the
+central limit. The largest absolute rate departure from that value
+over all enclosed faces and samples is 3.50e−6. The maximum absolute
+fractional departure from central density is 1.14e−10 and from
+central temperature 4.22e−11. This expansion and contraction therefore
+extends coherently through the entire refined region. It does not
+show a separate hot cell at the origin. Both runs sample the same
+large-scale initial cloud, so the comparison cannot distinguish a
+remapping transient from a physical wave.
+
+The regular spherical continuity equation predicts a central log
+density change given by integrating −3u/r over time. The trapezoidal
+integral from the first nonzero face is 0.112238 in both histories
+at the common endpoint versus a measured 0.112114. The maximum
+absolute difference through this interval is 0.000380. This check
+includes endpoint quadrature and interpolation error. It is not a
+finite-volume mass conservation residual. The lowest sampled central
+density is 94.287% of the starting density. At the endpoint it is
+111.864%. These early checks do not cover the subsequent chemistry
+front or the accretion shock.

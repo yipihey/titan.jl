@@ -106,3 +106,20 @@ digests](quarter/curves.csv) identify the samples. The full output
 curves include the previously published controls. Only the new rows
 are duplicated here. Exclude Run 113 step 66 from timing as its worker
 yielded a core to this calculation.
+
+### Longer follow-up protocol
+
+Keep the short pulse outputs separate. To test the same patch over
+both shock crossings use the solver copy above and the integration
+driver at e7d05892. LONG should be a fresh directory. Use the same
+thread limits and inputs.
+
+    julia --startup-file=no --gcthreads=1 --project="$OUT/solver" --compiled-modules=existing "$v/replay.jl" "$LIT" "$B" "$LONG/quarter" opaque
+
+This starts at Run 110 step 5200 and ends at 136594571930000 s.
+Use the unscheduled opaque control in the [long interval](../README.md)
+for equal output schedules. Compare crossing brackets, local H₂ and
+temperature histories and both IR and optical luminosities. The
+single-crossing assumption in the short pulse timing analysis must
+be checked separately for each transition. No long selective run
+result is reported here.
