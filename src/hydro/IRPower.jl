@@ -1,5 +1,5 @@
 # At an internal face the thin constraint already uses ray power.
-# Transfer the complementary fraction of the moment discrepancy to
+# Transfer the residual discrepancy of the solved lab flux to
 # the outgoing hemisphere. Keep the inward solution and ray turning
 # conditions unchanged. No new optical depth scale enters this split.
 @inline function _face_tie(w,g,j,radiation)
@@ -45,7 +45,12 @@ function _match_ir!(w,geo,out,exits,bath,h,chi,edge,cfg)
     project(x) = S === Float64 ? value(x) : x
     for k in 2:n
         wt = _face_tie(w,1,k,cfg.radiation)
-        weight = project(1-wt)
+        # The momentum row already blends moment and ray transport.
+        # Scaling its remaining flux mismatch a second time leaves a
+        # duration-dependent angular storage term in the receiving cell.
+        # At a fully tied face the residual enforces equal powers. Avoid
+        # feeding off-solution Newton flux errors back into transparent rays.
+        weight = isone(value(wt)) ? zero(S) : one(S)
         # A transparent core needs no matching or propagated corrections.
         propagating |= !iszero(value(weight))
         propagating || continue

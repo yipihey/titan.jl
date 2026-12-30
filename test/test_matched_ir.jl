@@ -56,6 +56,20 @@ end
     end
     @test !pulse(-1.01).link.valid
     @test all(isone,pulse(x;core_depth=0.).link.gains)
+    # On a partial tie, follow the entire discrepancy of the actual
+    # lab power. Nothing is left to store in the transparent receiver.
+    for depth in (0.25,1.,1.75), gain in (-0.25,0.25)
+        trial=pulse(gain;core_depth=depth)
+        @test trial.link.valid
+        @test trial.link.increments[2] ≈ π*gain
+        power=copy(trial.out.power_c)
+        power[2]=π*gain
+        adjustment=Rays.split_streaming!(trial.out,trial.grid,trial.χ,trial.h,power,
+                                        1.,trial.link.increments)
+        @test maximum(abs,adjustment[2:end]) <= eps()
+        @test all(k->abs(Rays.balance(trial.grid,trial.out,trial.χ,zeros(4),trial.h,k)) ≤
+                     32eps()*π*abs(gain)*trial.h,1:4)
+    end
     # Test propagation of the derivative through a partially tied face
     # and nonzero velocity, including right-hand pressure feedback.
     response(a) = pulse(a;core_depth=1.,speed=1.e6).out.power_c[end]
