@@ -696,6 +696,7 @@ const PANELS = [
   { s: "struct", t: "Jeans length / shell width", c: [["jeans_over_dr", "λⱼ / Δr"]], log: true, cur: true },
   { s: "nucprof", t: "H, D and He nuclei (mass fraction)", c: [["logXH", "¹H", false, true, "--run-a"], ["logXD", "D", false, true, "--run-b"], ["logXHe3", "³He", false, true, "--c3"], ["logXHe4", "⁴He", false, true, "--c4"]],
     log: true, fix: [-12, 0.3], leg: true },
+  { s: "nucprof", t: "Nuclear mass fraction error", c: [["baryon_error", "Σ AᵢYᵢ − 1"]], ref: 0, cur: true },
   { s: "nucprof", t: "C, N and O (mass fraction)", c: [["logXC", "C", false, true, "--c5"], ["logXN", "N", false, true, "--c6"], ["logXO", "O", false, true, "--c7"]],
     log: true, cur: true, span: 12, floor: -30, leg: true, none: "No C, N or O above a mass fraction of 1e-30 in the range shown." },
   { s: "nucprof", t: "α-chain & iron-group nuclei (mass fraction)", c: [["logXNe", "²⁰Ne", false, true, "--run-a"], ["logXMg", "²⁴Mg", false, true, "--run-b"], ["logXSi", "²⁸Si", false, true, "--c3"],
@@ -1546,12 +1547,18 @@ for (const [key,label,field,note] of [
 ]) {
   siteTracks[key] = {label:[label,key==="coldest_T_K"],fields:[field],note:coldNote+note};
 }
+for (const [key,label] of [["baryon_peak","Nuclear mass fraction error · signed peak"],["baryon_zone","Shell at largest absolute nuclear mass fraction error"]])
+  siteTracks[key] = {label:[label,false],fields:["baryon_error"],
+    note:"Signed Σ AᵢYᵢ − 1 at the shell with the largest absolute error. Ties use the innermost shell. Missing shells invalidate the peak. Includes any initial offset."};
+
 function minimumZone(values) { return extremeZone(values,false); }
-function extremeZone(values,maximum) {
+function extremeZone(values,maximum,absolute=false) {
   let index = 0;
   for (let i=0; i<values.length; ++i) {
     if (!finite(values[i])) return NaN;
-    if (maximum ? values[i]>values[index] : values[i]<values[index]) index = i;
+    const a = absolute ? Math.abs(values[i]) : values[i];
+    const b = absolute ? Math.abs(values[index]) : values[index];
+    if (maximum ? a>b : a<b) index = i;
   }
   return index;
 }
@@ -2942,9 +2949,11 @@ async function loadRun(e, retry=true) {
       const maxVelocity = desc.u === shellVelocity ? extremeZone(f.u,true) : NaN;
       const maxHm = f.hm_over_e ? extremeZone(f.hm_over_e,true) : NaN;
       const minimum = f.jeans_over_dr ? minimumZone(f.jeans_over_dr) : NaN;
+      const baryon = f.baryon_error ? extremeZone(f.baryon_error,true,true) : NaN;
       const coldest = f.logT ? minimumZone(f.logT) : NaN;
       for (const k of samples) {
         const zone = k.startsWith("cooling_") ? cooling : k.startsWith("peak_") ? peak?.peak_zone-1 :
+          k.startsWith("baryon_") ? baryon :
           k.startsWith("coldest_") ? coldest :
           k.startsWith("max_radial_mach") ? maxMach :
           k.startsWith("max_shell_u") ? maxVelocity :
@@ -3733,6 +3742,7 @@ function sameBands(A,B) {
 
 const touchProfiles = matchMedia("(pointer: coarse)");
 const profileJumps = {
+  baryon_error: {id:"baryonPeak",zone:"baryon_zone",value:"baryon_peak",label:"largest absolute error in",format:fmt},
   h2_cooling_share: {id:"coolingPeak",zone:"cooling_zone",value:"cooling_share",label:"peak",format:v=>(100*v).toFixed(2)+"%"},
   cv_heat: {id:"coldestShell",zone:"coldest_zone",value:"coldest_T_K",label:"coldest",format:v=>fmt(v)+" K"}
 };
@@ -4002,13 +4012,14 @@ function updateProfileCursor() {
   PANELS.forEach((P, k) => {
     const el = $("profileValue" + k), vis = present(R, P);
     const a = $("pc" + k)._profile, guide = $("guide" + k);
-    const cx = tapped ? fr.f[P.face ? xk + "_o" : xk][bi] : ST.cursor;
+    if (!vis) { guide.hidden = true; el.textContent = ""; return; }
+    const cx = tapped ? fr.f[P.face ? xk + "_o" : xk]?.[bi] : ST.cursor;
     const px = a && cx !== null ? a.left + (cx - a.lo) / a.scale : NaN;
-    guide.hidden = !(vis && a && px >= a.left && px <= a.right);
+    guide.hidden = !(a && px >= a.left && px <= a.right);
     if (!guide.hidden) guide.style.left = px + "px";
-    if (bi < 0 || !vis) { el.textContent = ""; return }
+    if (bi < 0) { el.textContent = ""; return }
     const suffix = P.face ? "_o" : "";
-    const rr = "r " + fmt(10 ** fr.f["logr"+suffix][bi]) + " R☉", mm_ = "m " + fmt(10 ** fr.f["logm"+suffix][bi]) + " M☉";
+    const rr = "r " + fmt(10 ** fr.f["logr"+suffix]?.[bi]) + " R☉", mm_ = "m " + fmt(10 ** fr.f["logm"+suffix]?.[bi]) + " M☉";
     const xlab = xk === "logr" ? rr : xk === "logm" ? mm_ : "zone " + (bi + 1) + "  ·  " + rr + "  ·  " + mm_;
     const sec = P.sec && xk !== "zone" ? "  ·  " + (xk === "logr" ? mm_ : rr) : "";
     const text = (tapped && xk !== "zone" ? "zone " + (bi + 1) + " · " : "") + xlab + "  ·  " + P.c.filter(e => entPresent(R, e)).map(([key, lab, , isl]) => { const v = fr.f[key][bi]; return (lab ? lab + " " : "") + (finite(v) ? fmt(isl ? 10 ** v : v) : "–") }).join("  ·  ") + sec;

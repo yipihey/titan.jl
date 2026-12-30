@@ -308,6 +308,7 @@ end
         sink = Dict{Symbol,Any}()
         fd = explorer_frame(st, cfg; bc,sink)
         S = Dict(zip(fd.scal_names, fd.scalars)); F = Dict(f[1] => f[3] for f in fd.fields)
+        @test F["baryon_error"] == [Titan.ExplorerFrame._baryon_error(st.Y_nuc,k) for k in 1:st.nz]
         @test S["L_nuc"] > 0
         parts = S["L_pp"] + S["L_D"] + S["L_He3"] + S["L_CNO"] + S["L_3a"] + S["L_heavy"]
         @test abs(parts - S["L_nuc"]) <= 1e-12 * abs(S["L_nuc"])

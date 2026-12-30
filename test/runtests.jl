@@ -128,6 +128,7 @@ const ALL_SUITES = [
     "test_cond_edges.jl",
     "test_lresp_exact_second_order.jl",
     "test_explorer_frame.jl",
+    "test_explorer_baryons.jl",
     "test_v2_perf_improvements.jl",
     "test_ifront_closure.jl",
     "test_m1_closure.jl",

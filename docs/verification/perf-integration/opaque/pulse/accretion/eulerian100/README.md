@@ -1850,3 +1850,36 @@ within 60 accepted steps. Keep any such log as a failed trial. Compare
 the endpoint inventory, stage residuals, temperature and step count
 against the adaptive extended replay at the same clock. The experiment
 is queued. No successful guarded trajectory has been demonstrated.
+
+## Explorer nuclear mass fraction error
+
+New full-network frames store baryon_error = Σ AᵢYᵢ − 1 per shell. The
+writer uses compensated Float64 summation including the subtraction,
+then rounds the signed result once to Float32 (four bytes per zone).
+It includes any initial offset and measures the state, not the residual
+created by an individual stage. Use the inventory and stage audits above
+to investigate a peak. Old exports retain their original binary layout
+on restart. Their rounded subset of logged abundances cannot recover
+this field. Use a fresh checkpoint export to obtain it.
+
+Under Nuclear Composition Profiles select the peak to probe its zone.
+History fields baryon_peak and baryon_zone select the signed error at
+the largest absolute value in each complete profile, breaking ties inward.
+The shell may move between frames. Profiles missing a shell value have
+no peak. The profile CSV retains the sign of each shell's error.
+
+Run from the project root with a one-thread Julia environment. The
+optional browser input below uses the archived 100-zone step 1425.
+The browser test supplies synthetic coordinates and two additional
+profiles for negative peaks, ties and missing values.
+
+    julia --project=. test/test_explorer_baryons.jl
+    julia --project=. -e 'using Titan,HDF5; y=h5read(ARGS[1],"state/Y_nuc"); write(ARGS[2], Float32[Titan.ExplorerFrame._baryon_error(y,k) for k in axes(y,2)])' "$NZ100/ck/ck_0001425.h5" "$OUT/error.f32"
+    node test/explorer_baryons.cjs "$OUT/error.f32"
+
+The shell 22 peak was +3.508073958408982e-6 before export. All 100
+Float32 values matched the independent Python math.fsum calculation
+byte for byte. The mobile test checked the peak selection and both CSVs.
+The legacy Run 110 gravity test passed at steps 7114 and 7190. Exclude
+Run 113 steps 192–194 from timing comparisons because worker pauses
+during validation affected these steps.

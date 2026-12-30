@@ -259,7 +259,22 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
         adds!("h2_closure",scale > 0 ? sum(abs,loss .* volume .- diff(ws.luminosity))/scale : NaN)
     end
     ltdc && _add_parcel_fields!(add!, st.w, cfg.convection.alpha_mlt, sink)
+    hasY && add!("baryon_error", "Signed nuclear mass fraction sum minus one (Σ AᵢYᵢ − 1). All network species summed in Float64 before export. Positive means excess. Includes any initial offset.",
+                 [_baryon_error(st.Y_nuc,k) for k in 1:n])
     return ExplorerFrameData(F, sn, sv)
+end
+
+# Neumaier summation includes the subtraction, preserving trace contributions
+# even when a rounded sum of the dominant species would already equal one.
+function _baryon_error(Y,k)
+    total, correction = -1.0, 0.0
+    for i in eachindex(NUC_AA)
+        x = NUC_AA[i]*Y[i,k]
+        t = total+x
+        correction += abs(total)>=abs(x) ? (total-t)+x : (x-t)+total
+        total = t
+    end
+    total+correction
 end
 
 function _add_parcel_fields!(add!, speed, alpha, sink)
@@ -459,19 +474,25 @@ end
 """Append one frame (schema fixed by the first frame) and rewrite the index atomically."""
 function record_frame!(rec::ExplorerRecorder, st::SimState, cfg::TitanConfig; bc::BoundarySpec, L::EqLayout = EqLayout(cfg), frame=nothing)
     fd = frame === nothing ? explorer_frame(st, cfg; bc, L, sink = rec.sink) : frame
-    keys = [f[1] for f in fd.fields]
+    # Resumed exports keep the original binary stride. Only the new
+    # trailing column can be omitted. Validate the entire prefix below.
+    fields = fd.fields
+    if !isempty(rec.frames) && length(fields)==length(rec.keys)+1 && last(fields)[1]=="baryon_error"
+        fields = fields[1:end-1]
+    end
+    keys = [f[1] for f in fields]
     if !isempty(rec.frames)
-        keys == rec.keys && fd.scal_names == rec.scal && [f[2] for f in fd.fields] == rec.descs ||
+        keys == rec.keys && fd.scal_names == rec.scal && [f[2] for f in fields] == rec.descs ||
             error("Explorer schema changed. Start a new export, preserving $(rec.dir).")
         st.step > rec.frames[end].s[1] || error("Explorer steps must increase. Reopen at the restart step.")
     end
     if isempty(rec.frames)
-        rec.keys = keys; rec.descs = [f[2] for f in fd.fields]; rec.scal = fd.scal_names
+        rec.keys = keys; rec.descs = [f[2] for f in fields]; rec.scal = fd.scal_names
         rm(joinpath(rec.dir, "frames.f32"); force = true)
     end
     n = st.nz
-    buf = Vector{Float32}(undef, n * length(fd.fields))
-    for (i, f) in enumerate(fd.fields)
+    buf = Vector{Float32}(undef, n * length(fields))
+    for (i, f) in enumerate(fields)
         length(f[3]) == n || error("explorer field $(f[1]) has length $(length(f[3])) != nz = $n")
         buf[(i-1)*n+1:i*n] .= (x -> (y = Float32(x); isfinite(y) ? y : Float32(NaN))).(f[3])   # non-finite -> NaN
     end
