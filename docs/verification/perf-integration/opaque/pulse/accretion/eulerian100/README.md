@@ -1994,3 +1994,59 @@ relative difference was 1.56e-6. The 1e-4 regression threshold allows
 solver tolerance. The step export and hover browser tests used completed
 Run 113. Exclude steps 39, 40 and 42 in Run 112 from timings because
 the browser validation briefly used that worker slot.
+
+## Core pressure and momentum at the inflow comparison
+
+Use a clean project at 82ab0736 with the verified molecular inputs
+and the same single-thread environment as the isotope replay. Here
+FRESH100 needs the first 200 step rows and checkpoints 175 and 200.
+The SHA256 of checkpoint 200 is
+3af4df0b0d7be7194eaa5a5147b0a724ffe78d1088d1ec2445bfcbe37551eed9.
+Run the following from the integration repository with d set to this
+directory and OUT an empty directory.
+
+    julia --startup-file=no --gcthreads=1 --project="$SOLVER" "$d/core_pressure.jl" "$LIT" \
+        "$FRESH100/ck/ck_0000175.h5" "$NZ100/ck/ck_0000225.h5" \
+        "$RUN108"/ck/ck_000000{601,602,636,637}.h5 > "$OUT/profiles.csv"
+    PYTHONPATH=scripts python3 -B "$d/core_support.py" "$OUT/profiles.csv" "$FRESH100" "$NZ100" "$RUN108" > "$OUT/core_support.csv"
+    cmp "$OUT/core_support.csv" "$d/core_support.csv"
+
+The EOS calculation uses build_old_stage with each recorded composition,
+radiation field and configuration. It checks the H₂ table digest. The
+gas and turbulent pressure jump times face area divided by half the
+sum of the adjacent shell masses gives outward acceleration. All 832
+interior pressure accelerations agree with Run 108 after Float32 rounding.
+Use Newtonian gas self-gravity GM/r² for both grids as a common reference.
+Support is pressure acceleration divided by that positive magnitude.
+Turbulent share uses the same denominator and retains its sign.
+
+At each fixed interior face d(Mu)/dt contains momentum transport.
+Subtract u dM/dt before dividing by the dual mass M to recover the
+transport contribution to du/dt. Compare Run 108's harmonic slope
+against the kinetic energy limiter from 82ab0736 on the same states.
+The 40 Run 108 harmonic momentum terms before mass correction reproduce
+the recorded advection at Float32 precision. All sampled faces have
+inward flow. Both subtotal columns add the corresponding corrected
+transport to pressure minus gas self-gravity. They exclude viscosity,
+radiation force, halo gravity and relativistic corrections. The results
+are instantaneous partial balances in cm/s², not native stage residuals.
+
+At the faces bracketing 0.1 solar radii the fresh 100-zone step 175 has
+support 1.0094–1.0096, smaller than 1.0207–1.0228 in Run 108 steps
+636–637. The absolute turbulent contribution is below 2e-7 of gas
+gravity there. Although pressure exceeds gravity in both calculations,
+the inward transport contribution is much larger in Run 108. Both
+reconstructions give outward subtotals of 0.207–0.278 for step 175
+and inward subtotals of magnitude 0.557–0.671 in Run 108. They also
+agree on the opposite signs near 0.5 solar radii.
+
+The independent final column uses the change in stored velocity at
+the same radius divided by the sum of accepted durations to the next
+checkpoint. Near 0.1 solar radii the fresh run gives +0.039 to +0.052
+over 183757 s (25 steps), and Run 108 gives −0.587 and −0.629 over
+1279 s (one step from 636). The earlier archived step 225 illustrates
+the limitation of the long interval. Its instantaneous subtotal is
+negative but the mean through step 250 is positive. These tests locate
+a change in flow, without establishing whether it is physical or which
+upstream policy caused it. Exclude Run 112 steps 48 and 49 from wall
+comparisons due to the two EOS audit slots.
