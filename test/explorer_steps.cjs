@@ -139,7 +139,7 @@ async function verifyInteraction(page,touch) {
   const top = () => chart.evaluate(c=>c.getBoundingClientRect().top+scrollY);
   const start = await top();
   for (const [step,pattern] of [
-    [1301,/BE fallback · no estimate$/], [1302,/BE · max \|Δln\| 0\.125/],
+    [1301,/BE fallback · no estimate$/], [1302,/BE · controller value 0\.125/],
     [1303,/step 1303 · 1\.0001894431864735$/], [1304,/step 1304 · –$/]
   ]) {
     await page.locator("#costStep").fill(String(step));

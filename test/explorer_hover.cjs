@@ -121,7 +121,7 @@ async function check(browser, url, width, touch) {
     return values;
   });
   for (const v of recovery) {
-    assert.match(v.text,v.mode==="be" ? /BE · max \|Δln\|/ : /BE fallback · no estimate/);
+    assert.match(v.text,v.mode==="be" ? /BE · controller value/ : /BE fallback · no estimate/);
     assert(!v.overflow);
     assert.equal(v.shift,0);
   }

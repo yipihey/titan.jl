@@ -1883,3 +1883,65 @@ byte for byte. The mobile test checked the peak selection and both CSVs.
 The legacy Run 110 gravity test passed at steps 7114 and 7190. Exclude
 Run 113 steps 192–194 from timing comparisons because worker pauses
 during validation affected these steps.
+
+## Fresh collapse through dissociation and backward Euler
+
+    python3 -B dissociation_modes.py "$FRESH100" "$NZ100" "$RUN108" > dissociation_modes.csv
+
+FRESH100 here is the new launch through step 175. SHA256 of the header
+and first 175 data lines of steps_eulerian.csv is
+fca231f1f054daa41f0df544c88f302e67a7e2f2b6cb0b04da5b897613efebe5.
+NZ100 denotes the archived 4294-step trajectory. Run 108 is the parent
+of Run 110. Its H₂ and H⁺ profiles agree after Float32 conversion with
+the original checkpoints on both sides of all five upper crossings.
+
+Use the first observed upward crossing of each central gas density
+in g/cm³. Compare temperatures and chemical fractions by linear
+interpolation in log density. Count whole steps ending after the lower
+crossing up to and including the upper crossing for cost, throughput
+and backward Euler (BE) shares. be_total includes be_fallback. Sum dt
+because the other driver's printed absolute clock loses precision.
+min_s and max_s place each crossing anywhere in its bracketing step.
+These bounds assume no unseen earlier excursion. interpolated_s assumes
+log density is linear in time within each crossing step.
+
+Between 1e-8 and 1e-3 the fresh 100-zone and Run 108 whole-step durations
+agree to 0.04%, but the interpolated durations differ by 5.3% and the
+brackets overlap. The fresh run achieves 56.2 times the throughput.
+At 1e-3 its H₂ fraction is 0.09483 versus 0.10125. No BE steps occur
+in this interval in any of the three histories.
+
+Between 1e-3 and 0.01 the fresh run takes at least 143865 s and the
+archived run at least 145321 s versus at most 97562 s for Run 108.
+Both 100-zone histories therefore evolve more slowly in physical time
+here. The fresh run advances 18.1% of this whole-step duration with BE
+and 67.4% in the following four-step interval to 0.015. Neither older
+history uses BE in either interval. BE alone cannot explain the shared
+delay. The clouds, grids, controller settings and source differ. Test
+the crossing times with identical inputs and timestep refinement before
+interpreting the delay as physical.
+
+Upstream c5ab5141 returns mode be for several controllers. In
+src/solver/Trbdf2.jl the change measure can include nuclear abundances
+and shell weights, and secular BE divides by tolerance. The fallback
+zero is a placeholder. The CSV does not identify the secular branch
+and does not prove which revision generated the fresh history.
+The Explorer now labels the raw BE value without inferring a formula.
+
+## Run 113 at 3.75 initial central free-fall times
+
+    python3 -B nested_clock.py "$RUN108" "$BAND233" 195 204 205 > nested_target.csv
+    python3 -B nested_curvature.py "$RUN108" "$BAND233" 205 > nested_curvature.csv
+
+The 233-zone run stopped at the requested clock in step 205 with central
+temperature 278.35 K. Step 204 was only 2.16e-8 of a reference bracket
+past Run 108 step 204. The maximum relative differences in shell density
+and temperature were 3.03e-10 and 2.13e-10 at that time.
+
+The shortened final step lands 64.34% through the reference bracket.
+Linear interpolation gives peak absolute relative density and temperature
+differences of 8.55e-4 and 2.66e-4. Quadratic interpolation through the
+same two endpoints plus step 203 gives signed peaks of −8.06e-5 and
+−1.89e-5. Using step 206 instead gives +6.40e-5 and +7.85e-6. This
+sensitivity check cannot separate spatial differences from temporal
+errors. Compare against the native 209-zone control at its exact stop.

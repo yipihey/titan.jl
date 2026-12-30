@@ -38,3 +38,16 @@ class NestedClock(unittest.TestCase):
         profile=[(1.,1.,1.,2.,.3,.4)]*209
         with self.assertRaisesRegex(ValueError,"boundaries"):
             list(compare(profile,profile,[(2.,1.,1.,2.,.3,.4)]*209,.1))
+
+
+class Curvature(unittest.TestCase):
+    def test_asymmetric_brackets(self):
+        from nested_curvature import quadratic
+        def sample(t):
+            return [(10., 2*t*t-3*t+9, 4.)]
+        for g in (-1.7,1.8):
+            value, = quadratic(sample(0),sample(1),sample(g),.3,g)
+            self.assertAlmostEqual(value[1],sample(.3)[0][1])
+            self.assertEqual(value[2],4.)
+        with self.assertRaises(ValueError):
+            quadratic(sample(0),sample(1),sample(.5),.3,.5)
