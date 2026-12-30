@@ -644,3 +644,62 @@ B to Run 110. Include the local Julia subpackages and matching Manifest.
         julia -O0 --startup-file=no --gcthreads=1 --project=. --compiled-modules=existing \
         -e 'module BathRegression; include("test/test_thin_flux.jl"); end; include("test_optical_geometry.jl")')
     PYTHONPATH=scripts:"$p" python3 -B "$p/optical_ratio.py" "$B" > "$p/optical_ratio.csv"
+
+### Restart response of the optical patch
+
+The archived state at Run 110 step 3629 satisfies the original fully
+tied optical face constraints to 3.87e-13 solar luminosities. Applying
+the new reconstruction changes the assembled momentum row on 98 of 208
+interior faces. [The measured changes](optical_start/changes.csv) agree
+with the analytic changes within 4.9e-15 solar luminosities. Both
+snapshots used the same solver revision 9d4b9379 with and without the
+patch. Their stored state, angular moments, face weights and powers
+agree exactly in the fields checked. Both Julia probes independently
+checked the complete state against a fresh read of the parent.
+
+The row diagnostic multiplies the momentum residual by c/L_sun. For
+weight one it measures saved power minus the power required by the
+flux constraint. At fixed energy an increase in this row corresponds
+to an equal decrease in required power. The [shell diagnostic](optical_start/forcing.csv)
+therefore subtracts the inner decrease from the outer decrease to
+obtain the radiation energy rate shift. It covers only the 96 shells
+bounded by two fully constrained interior faces. It does not project
+fluxes onto a new state or alter the checkpoint.
+
+Shell 145 is at the transition from Δln r of 0.0646 to 0.2584. Its
+inner and outer decreases are 1.07944 and 3.89087 solar luminosities.
+The difference is 1.07622e34 erg/s compared with stored optical energy
+9.26077e36 erg, a response time of about 861 s. Multiplying the initial
+rate by the archived next step of 15443.58 s gives 17.95 times the
+stored energy. The same signed ratio is −0.00707 for shell 163.
+These are instantaneous sensitivities. They cannot predict the
+accepted step. A restart changing the flux rule excites its own
+transient, so this experiment cannot validate a continuous trajectory.
+
+The first full trial used Julia -O0, one thread and existing modules.
+It passed the unchanged-state check and reached the 600 s process
+limit without writing an accepted state. This includes compilation.
+No rejection or convergence conclusion can be drawn from that timeout.
+The stage logger now writes each solve on completion. The first -O1
+launch stopped before reading the state because the isolated copy
+lacked the molecular manifests. Include both as below. Exclude Run 112
+steps 159 and 161 from timing because the worker yielded its CPU slot.
+
+Use two fresh copies of the same integration revision, one with
+optical_geometry.patch applied. Keep the project manifest, scripts,
+subpackages, data and docs/verification/h2/{tables.toml,cia/tables.toml}.
+From the integration root with CONTROL and TRIAL pointing to the two
+copies, set B to Run 110 and LIT to the molecular data directory.
+OUT must be an existing directory with unused child names.
+
+    p=docs/verification/graded-transfer/options/cloud209/branch/front/streaming/pulse
+    driver="$PWD/$p/optical_start.jl"
+    export JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+    (cd "$CONTROL" && julia -O0 --project=. --startup-file=no --gcthreads=1 --compiled-modules=existing "$driver" "$LIT" "$B" "$OUT/control" probe)
+    (cd "$TRIAL" && julia -O0 --project=. --startup-file=no --gcthreads=1 --compiled-modules=existing "$driver" "$LIT" "$B" "$OUT/trial" probe)
+    PYTHONPATH=scripts:"$p" python3 -B "$p/optical_start.py" "$OUT/control" "$OUT/trial" "$OUT/audit"
+
+Omit probe to attempt one free step in a fresh output directory.
+For a matched control use the trial's dt_used in seconds in place
+of probe. A cap is an upper bound. Check both actual accepted clocks
+and modes before comparing any states.
