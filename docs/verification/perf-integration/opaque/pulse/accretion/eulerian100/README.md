@@ -489,3 +489,51 @@ Newton iterations per accepted step in both intervals. Reducing Newton
 iteration counts alone would leave most of the gap unexplained. This
 comparison is sensitive to resolution, physics and numerical controls
 as discussed above. The endpoint central temperatures differ by 32%.
+
+## Shell energy budget before the accretion shock
+
+Use the full IR matching experiment at commit 513e1db7 and its
+through7274 archive (steps 7200–7255, see matched/recurrence). Set D to
+this documentation directory, LIT to the input table directory and OUT
+to a new directory. Run the first command from the experiment checkout.
+
+    OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 julia -t1 --project=. "$D/shell_budget.jl" "$ARCHIVE" "$LIT" "$OUT" 7200 7255
+    python3 -B "$D/shell_summary.py" "$OUT" "$ARCHIVE" 7200 7255 > "$OUT/shell.csv"
+    PYTHONPATH=scripts python3 -B "$D/cold.py" "$ARCHIVE" 7200 7255 > "$OUT/mechanical.csv"
+
+The 56 snapshots cover 63,540.107 s. For each fixed shell 131–135,
+evaluate the gas and mass residuals at unchanged state, without a coupled
+line field. The specific power is (e R_mass − R_gas)/dm plus the signed
+H₂ heating read once from the Float32 frame (−h2_line_net/ρ).
+This tests the gas equation and uses the archived line source. It cannot
+independently verify the transfer calculation or the spectral content of IR.
+Each group includes its own Λ_line subtraction. The gas row must be
+separate from the radiation rows. Gravity includes the configured halo.
+Compare the reconstructed terms with this power at each endpoint. The
+maximum absolute gap divided by the sum of absolute powers was 5.6e-13
+or less. Against cold.py's independent mechanical reconstruction without
+halo, the largest difference for gravity, kinetic or viscous power divided
+by max(1 erg/g/s, absolute power) was below 3e-9.
+
+In shell.csv, T0 and T1 are kelvin. All columns from de onward are erg/g.
+Positive contributions increase specific internal energy. The temperature
+increment averages the two EOS evaluations changing T first and last.
+Other inputs vary together, including density, composition, radiation and
+columns. order_spread sums absolute differences between the two orderings.
+The integrated powers use endpoint trapezoids. The remainder includes
+quadrature and finite-step terms absent at unchanged state, including
+kinetic and binding corrections. It is not a global conservation error.
+
+Shell 133 falls from 14.989 to 4.9685 K. Of the 5.610e8 erg/g lost,
+5.436e8 is associated with temperature. Changing the order of EOS inputs
+shifts the split by at most 260 erg/g in aggregate. Gravity-work adjustment
+removes 5.767e9 erg/g. Advection restores 4.551e9 and the kinetic term
+restores 5.806e8. Both IR and H₂ heat at all 56 endpoints, contributing
+5.158e7 and 2.858e6 respectively. The remainder is 0.052% of the loss.
+The strong cancellation makes this shell sensitive to discretization of
+gravitational work even with accurate global energy conservation. The
+result is specific to the fixed mesh and trajectory tested here.
+
+The separate after7274 continuation yielded its core for this audit for
+117 seconds during step 7260. Exclude that step from wall comparisons.
+Run 110 continued uninterrupted.
