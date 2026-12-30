@@ -1022,3 +1022,36 @@ clocks, Newton and GMRES counts. Central temperatures differ by at most
 does not measure performance during collapse. Omit step 14 of 113 from
 wall comparisons because its worker yielded the core for this browser
 test. The run data and advancing clock were preserved.
+
+### Comparing physical shells
+
+In the Probe, Same radial shell uses the selected shell's inner and
+outer radii in every matched profile, regardless of horizontal axis.
+Within each contributing shell assume uniform density and temperature.
+Weight density by the intersecting volume and temperature by gas mass.
+The first interval starts at zero. Require complete coverage with strictly
+increasing outer radii up to the target. Missing values in the overlap,
+incompatible units and unresolved shells leave gaps. The comparison is
+Eulerian. Gas can cross both boundaries. For a moving mass coordinate
+use Track mass instead.
+
+Shell CSV includes each contributing run's source and provenance,
+step and two-word clock, signed offset in seconds from the selected
+frame, bounds in solar radii, inclusive one-based zone indices,
+mass-weighted temperature and volume-weighted density. Only resolved
+rows are included. A sparse comparison waits for the requested profile
+instead of drawing a different step with the selected label.
+
+    node test/explorer_shell_mean.cjs
+    node test/explorer_grid_pair.cjs "$URL"
+
+The first test covers partial volumes, unequal densities, zero inner
+radius, missing values, degenerate geometry, coverage and sparse loading.
+At step 10, Run 113 shell 144 samples part of Run 108 shell 130.
+In reverse, 108 shell 130 spans shells 143–144 of 113. The mobile
+test checks both directions, data identity and a zero time offset.
+The reverse temperature is 174.823562 K against 174.823530 K from the
+Float64 checkpoints. The density agrees within 3 parts per million,
+consistent with the rounding of stored log densities near −20.5.
+These are checks of the display and export only. Omit steps 22 and 24
+of Run 113 from timings because the worker yielded its core briefly.

@@ -352,6 +352,11 @@ td.lab { text-align: left; white-space: normal; min-width: 18em; color: var(--mu
       <button id="profileCSV">Profile CSV</button><button id="trackCSV">History CSV</button>
     </div>
     <p class="note" id="definition"></p>
+    <div id="shellCompare" hidden>
+      <div class="bar"><strong>Same radial shell</strong><button id="shellCSV">Shell CSV</button></div>
+      <p class="mono" id="shellValues" style="white-space:pre-line;overflow-wrap:anywhere"></p>
+      <p class="note">Each run covers the selected shell’s radial bounds. Temperature is weighted by gas mass and density by volume. Partial shells use uniform density and temperature. Float32 log radii limit accuracy. CSV includes available matches and their time offsets.</p>
+    </div>
     <div class="bar" id="massControl" hidden>
       <div class="ctl"><label for="massTarget">Enclosed mass (M☉)</label>
         <input id="massTarget" type="number" min="0" step="any" style="width:10em" aria-describedby="massHint"></div>
@@ -3861,12 +3866,8 @@ function drawProfiles() {
   const xl = xwin(xk, auto), zoom = xl !== auto;
   const rg = zoom ? rangesFor(ST.run, xk, xl) : rangesFor(ST.run, xk);
   const inx = (F, j, axis) => !zoom || (F.f[axis][j] >= xl[0] && F.f[axis][j] <= xl[1]);
-  const OV = overlayList(fr.s), ofrs = OV.filter(o => o.fr).map(o => {
-    const oR = RUNS[o.k];
-    if (!oR?.sparse || o.fr._loaded) return o;
-    const oIdx = o.fr._idx ?? oR.frames.indexOf(o.fr);
-    return { ...o, fr: profileFrame(oR, oIdx) };
-  }), multi = CMP.size > 0, ca = col(ST.run);
+  const OV = overlayList(fr.s).map(readyOverlay), ofrs = OV.filter(o => o.fr),
+        multi = CMP.size > 0, ca = col(ST.run);
   const bands = ofrs.filter(o => sameBands(R,RUNS[o.k]));
   PANELS.forEach((P, k) => {
     const card = $("pcard" + k), vis = present(R, P);
@@ -3949,6 +3950,7 @@ function drawProfiles() {
   $("key").innerHTML = `<span><i class="sw" style="background:${ca}"></i>${esc(ST.run)} frame ${ST.i + 1} of ${R.frames.length} (step ${reqFr.s.step}${fr !== reqFr ? " · loading profile, showing step " + fr.s.step + "…" : ""})</span>` +
     OV.map(o => {
       const mode = $("mtch").value;
+      if (o.loading) return `<span>${esc(o.k)} · loading profile…</span>`;
       if (!o.fr) return `<span>${esc(o.k)}: ${mode === "nH" ? esc(o.label) : mode === "time_s" ? "no identical saved time in seconds" : "no frame at this stage"}</span>`;
       const offset = o.k === ST.run || mode !== "time_s" && mode !== "time" ? elapsedOffset(o.fr.s,fr.s) : "";
       return `<span><i class="sw dash" style="color:${col(o.k)}"></i>${esc(o.k)} at step ${o.fr.s.step} (${esc(o.label)})${esc(offset)}</span>`;
@@ -4818,6 +4820,73 @@ function showWarnings() {
   if (epochs.size > 1) warnings.push("These ABN02 gas profiles start 9 Myr apart. Each clock measures time since its own start.");
   $("warning").textContent = warnings.join(" ");
 }
+// A sparse overlay must never inherit the label of a different saved step.
+function readyOverlay(o) {
+  const run=RUNS[o.k];
+  if (o.fr && run?.sparse && !o.fr._loaded) {
+    requestSparseWindow(run,o.fr._idx ?? run.frames.indexOf(o.fr));
+    return {...o,fr:null,loading:true};
+  }
+  return o;
+}
+// Integrate piecewise constant density and temperature over [lo,hi] in solar radii.
+function shellMean(f,lo,hi) {
+  if (!(lo>=0 && hi>lo && finite(hi))) return null;
+  const volume=(a,b)=>(b-a)*(a*a+a*b+b*b);
+  let inner=0, mass=0, weighted=0, first=0;
+  for (let j=0;j<f.logr_o.length;j++) {
+    const outer=10**f.logr_o[j];
+    if (!(outer>inner && finite(outer))) return null;
+    const a=Math.max(lo,inner), b=Math.min(hi,outer);
+    if (b>a) {
+      const rho=10**f.logrho[j], t=10**f.logT[j];
+      if (!(rho>0 && finite(rho) && t>0 && finite(t))) return null;
+      if (!first) first=j+1;
+      const dm=rho*volume(a,b);
+      mass+=dm;
+      weighted+=dm*t;
+    }
+    if (outer>=hi) {
+      const density=mass/volume(lo,hi), temperature=weighted/mass;
+      return first && finite(density) && finite(temperature) ? {first,last:j+1,density,temperature} : null;
+    }
+    inner=outer;
+  }
+  return null;
+}
+function compareShell(fr,z) {
+  const box=$("shellCompare"), button=$("shellCSV");
+  const list=overlayList(fr.s).map(readyOverlay);
+  box.hidden=!list.length || !Number.isInteger(z) || z<1 || z>fr.n || fr!==RUNS[ST.run].frames[ST.i] || !hasMass(RUNS[ST.run]);
+  button.onclick=null;
+  if (box.hidden) return;
+  const lo=z===1 ? 0 : 10**fr.f.logr_o[z-2], hi=10**fr.f.logr_o[z-1];
+  const lines=[fmt(lo)+"–"+fmt(hi)+" R☉"], rows=[], keys=[];
+  for (const o of [{k:ST.run,fr,label:"selected"},...list]) {
+    const run=RUNS[o.k], F=o.fr;
+    if (!F) {
+      lines.push(o.k+(o.loading ? " · loading profile" : " · no matching frame"));
+      continue;
+    }
+    const s=F.s;
+    const valid=hasMass(run) && run.desc.logrho?.includes("[g cm^-3]") && run.desc.logT?.includes("[K]");
+    const m=valid && shellMean(F.f,lo,hi);
+    const offset=clockDifference(s,fr.s);
+    const title=o.k+" · step "+s.step+" · "+o.label+(finite(offset) && offset!==0 ? " · Δt "+fmt(offset)+" s" : "");
+    if (!m) { lines.push(title+" · no complete radial coverage or compatible data"); continue; }
+    lines.push(title+" · "+(m.first===m.last ? "zone "+m.first : "zones "+m.first+"–"+m.last)+
+      " · "+fmt(m.temperature)+" K · "+fmt(m.density)+" g/cm³");
+    keys.push(o.k);
+    const source=solverSegment(run,s.step) || run.source;
+    rows.push([s.step,epoch(s),residual(s),offset,z,lo,hi,m.first,m.last,m.temperature,m.density,
+      source.commit ? "git_"+source.commit : null,source.provenance_id ? "sha256_"+source.provenance_id : null]);
+  }
+  $("shellValues").textContent=lines.join("\n");
+  button.disabled=rows.length<2 || keys[0]!==ST.run;
+  if (!button.disabled) button.onclick=()=>downloadCSV(RUNS[ST.run],
+    ["run","source_sha256","provenance_sha256","step","time_s","time_lo_s","offset_s","selected_zone","inner_Rsun","outer_Rsun","first_zone","last_zone","mass_mean_T_K","volume_mean_rho_g_cm3","segment_commit","segment_provenance"],
+    rows,"-shell-"+z,keys);
+}
 function probe() {
   const R = RUNS[ST.run], fr = profileFrame(R, ST.i);
   if (!fr) return;
@@ -4844,6 +4913,7 @@ function probe() {
       k==="step_accel" && finite(fr.f.step_accel_width?.[z-1]) ?
         " ± " + fr.f.step_accel_width[z-1].toExponential(2) : "") : "Unavailable";
   $("definition").textContent = R.desc[k];
+  compareShell(fr,z);
   const segment = solverSegment(R,fr.s.step);
   const e = segment ? {...R.source,...segment} : R.source;
   $("origin").textContent = [e.label, "step " + fr.s.step, fr.n + " zones",
