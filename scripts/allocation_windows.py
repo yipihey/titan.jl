@@ -30,13 +30,17 @@ def summarize(rows, first, last):
                    ("newton","gmres","h2_transfers","rejected_error","rejected_newton")})
 
 
-def main(root, log, windows):
+def validated_samples(root, log):
     # Use one immutable snapshot while the observer continues to append.
     stream = io.StringIO(log.read_text())
     source = hashlib.sha256((root/"provenance.json").read_bytes()).hexdigest()
     validate_history(root,stream,source)
     stream.seek(0)
-    rows = list(csv.DictReader(stream))
+    return list(csv.DictReader(stream))
+
+
+def main(root, log, windows):
+    rows = validated_samples(root, log)
     output = [summarize(rows,*map(int,w.split("-"))) for w in windows]
     writer = csv.DictWriter(sys.stdout,fieldnames=list(output[0]),lineterminator="\n")
     writer.writeheader()

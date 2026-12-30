@@ -2281,3 +2281,38 @@ At the original step 673 those values are 0.368335 solar radii, 33149.5 K
 and 15 cells. The separate late accretion pair above gives a temperature
 difference of 0.0452 K near 101591 K and a radius difference of
 4.13e-8 solar radii. Those late endpoints cannot bound the early error.
+
+## Grid cost and momentum balance through 3.75 initial free-fall times
+
+    PYTHONPATH=scripts python3 -B "$d/grid_windows.py" "$d/grid_samples" "$RUN112" "$RUN114" "$RUN113" > grid_windows.csv
+
+Inputs are the original 209-zone grid, the smoothed 209-zone transition,
+and the 233-zone refinement, in that order. The observer excerpts contain
+all measurements from steps 101–133, 176–189 and 195–205 inclusive. These
+windows start after crossing 1, 3.5 and 3.71 initial central gas free-fall
+times. They avoid startup compilation and known pauses, including Run 112
+steps 159 and 161 and Run 113 steps 192–194. Do not infer total elapsed
+cost from these disjoint windows. The script checks observer provenance
+and solver rows, compensated step clocks, both H₂ stages per step and
+the Explorer endpoint against the central checkpoint. Bytes per step
+include temporary allocations. Process peak RSS includes compilation.
+
+Through the end of step 205 all three clocks reach 134938237027785.12 s
+with zero low part. Central densities agree within 2.2e−9 relative and
+temperatures within 5.0e−7 K. The radius-weighted momentum budget uses
+all interior faces with both neighboring zones inside the first outward
+crossing of half the central density. Sum each signed momentum rate per
+mass weighted by dual mass times radius, then divide by the magnitude
+of the corresponding gravity moment. At step 205 gas and turbulent
+pressure supply 0.99558, advection −0.01416 and viscosity −0.00234.
+The net is −0.02092 including gravity and radiation. These ratios are
+instantaneous and the selected mass changes over time. They do not
+measure velocity acceleration or imply hydrostatic equilibrium.
+
+Steps 195–205 require 86 Newton iterations and 33 H₂ transfers on
+each grid. The 209-zone grids use 182 and 176 wall seconds versus
+223 on the 233-zone grid. Mean allocations are 407, 393 and 457 MB
+per step. Garbage collection takes below 0.24% of wall time in this
+window. Peak RSS ranges from 7.33 to 7.36 GB. Simultaneous jobs and
+machine load affect timings. Agreement at this early epoch provides
+no evidence of convergence during protostar formation.
