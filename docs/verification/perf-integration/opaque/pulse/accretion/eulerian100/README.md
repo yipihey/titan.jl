@@ -2099,3 +2099,55 @@ different orders. At these two faces density contributes 0.7759 versus
 0.7684 and temperature 0.2087 versus 0.2050. The explicit H2 particle
 term differs by less than 0.0002. This decomposition cannot separate
 the indirect effects of chemistry on temperature or density.
+
+## Resolving the molecular transition
+
+Run from the integration checkout with d pointing to this directory.
+Use the replacement nz100 launch identified by fresh_accretion.py.
+
+    PYTHONPATH=scripts python3 -B "$d/molecular_clock.py" "$FRESH100" "$RUN108" > molecular_clock.csv
+    PYTHONPATH=scripts python3 -B -m unittest discover -s "$d" -p 'test_*.py'
+
+x is the central fraction of H nuclei bound in H2. Start at the first
+density of at least 1e-8 g/cm³ to select depletion after formation.
+For each descending threshold report the first sampled crossing.
+The lower and upper durations respectively omit and include both
+straddling steps. These are sampling brackets assuming no missed
+recrossings, not bounds on integration error. The linear estimate
+assumes x linear in time within each crossing step. Count whole steps
+and wall cost after the lower-time crossing step through the final
+crossing step. The maximum change includes the initial crossing step.
+Run 108 uses Float32 exported fractions. The other run uses CSV values.
+
+From x=0.5 to 0.2 the fresh run takes four whole steps versus 27,
+with maximum changes 0.0723 versus 0.0130. The linear estimates differ
+by 14%, yet the 213–366 ks and 277–300 ks brackets overlap. Even
+at x=0.1 the density brackets overlap. The loose trajectory needs
+an independent timestep refinement before using this clock.
+
+Run 108 steps 343–590 cover the first central density crossings
+from 1e-12 to 1e-3 g/cm³. Recomputing each accepted maximum from
+before, stage and endpoint values with the logged weight and offset
+matches the controller and solver logs within 1e-9 relative (allowing
+roundoff in differences of logarithms). Density controls 234 steps,
+H2 nine and temperature five. This audits the winning terms only.
+Chemistry can affect density through pressure and cooling.
+
+### Controlled replay protocol
+
+Use the grid trial solver df80c158876a93648dc8861e3cf27f1845631fbe
+with its Julia environment and the integration driver in this checkout.
+
+    JULIA_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 \
+        julia --startup-file=no --gcthreads=1 --project="$SOLVER" --compiled-modules=existing \
+        "$d/molecular_replay.jl" "$LIT" "$RUN108" "$OUT"
+
+OUT must be absent. Start each trial independently from the same
+step 555 checkpoint and controller history. Retain all physics and
+vary only dterr_rtol from 0.0003125 through 0.00125, 0.005 and 0.02.
+Exclude the separate warmup and final restart verification from cost.
+The common target is the last whole second before step 590, roughly
+329511 s after step 555. Reject different clocks, non-TR-BDF2 steps,
+failed H2 closure or inexact restart. Compare endpoint profiles and
+energy budgets before interpreting throughput. These are experimental
+branches and provide no independent spatial convergence evidence.
