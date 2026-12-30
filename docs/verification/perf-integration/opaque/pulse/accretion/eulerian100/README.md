@@ -391,3 +391,44 @@ wall cost, giving 61.5 times the throughput. The 209-zone solver rejects
 zero attempts in all three windows. Check accuracy of accepted steps and
 cost per iteration before changing retry logic. The logs do not isolate
 the effects of resolution, solver version, CPU use or error tolerances.
+
+## Outward IR pulse following the accepted step 7214
+
+Use the screened root S and short replay TRIAL from the cold precursor
+section. The second command uses the thermal gravity-work controls.
+
+    python3 -B "$D/angular.py" "$S" > angular.csv
+    python3 -B "$D/angular.py" "$S" "$TRIAL" > angular_split.csv
+
+For each [accepted error maximum](precursor/angular.csv) at steps
+7215–7243, reconstruct the IR energy in the controlling shell from
+the checkpoint's four angular history columns. Integrate each half
+annulus using the volume inside the outer sphere minus that inside
+the inner sphere. Add the bath to each direction. Energy densities,
+their changes and individual contributions use erg/cm³. Side 1 means
+outward and 0 inward. Ring numbers start at one. Each ring turns
+in the corresponding shell. L130 is 4πr²F at shell 130's outer
+face in solar luminosities. T is in K. Steps and crossing times
+are in seconds. Changes refer to the same shell on consecutive steps.
+
+All 29 accepted maxima were group 1 radiation energy. The reconstructed
+energies agree to 1e−12 relative in these samples. The absolute net
+inward contribution never exceeds 0.145% of the absolute energy density
+change. The largest single directional contribution was outward in
+ring 129 in 24 samples, 127 in three and 126 in two. No single ring
+accounts for the entire pulse. The largest absolute H₂ fraction change
+in a controlling shell was 4.98e−8 or less. This does not exclude
+indirect chemical effects in other shells.
+
+The [matched endpoint comparison](precursor/angular_split.csv) localizes
+the initial redistribution. In 2.52225 s shell 130 loses 2.752e35 erg
+of IR energy while shells 131 and 132 gain 2.675e35 and 9.117e33 erg.
+The IR luminosity leaving shell 129 rises by just 0.337 solar luminosities
+while that leaving 130 rises by 26.40. Two half steps yield a rise of
+25.91 and a 4.36% smaller gain in 131. These are endpoint fluxes and
+changes in storage, not a time-integrated source budget. The half steps
+start from the same angular field after a 5182 s step. Neither replay
+tests convergence of that starting field. Refine the preceding step
+before attributing the pulse to physical emission or changing error
+weights. Exclude step 7224 from performance measurements because the
+screened worker yielded its core during the long split-work experiment.
