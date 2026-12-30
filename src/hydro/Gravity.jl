@@ -172,15 +172,30 @@ end
            G_NEWTON*dm/(2ro)
 end
 
-# Add the signed mismatch to the implicit internal energy residual.
-# Momentum still sees the original force, including at u = 0. A single
-# correction per interior face gives equal specific power to its two cells.
-function add_gravity_work!(R,L,r,m,u,dm,flux,h)
+# Partition the signed residual power D between momentum and gas energy.
+# Minimize force² + (heat/cs)² subject to u*force + heat = D. Use the
+# face inertia weights for cs². No division by u at a stationary face.
+@inline function split_work(gap,u,cs2)
+    scale = gap/(u*u+cs2)
+    return u*scale, cs2*scale
+end
+
+# The remaining thermal correction has equal specific power on both sides.
+function add_gravity_work!(R,L,r,m,u,dm,flux,h,cs=nothing,forces=nothing)
     @inbounds for j in 2:length(dm)
         M = (dm[j-1]+dm[j])/2
         enclosed = h === nothing ? m[j] : m[j]+halo_mass(h,r[j])
         g = grav_accel(r[j],enclosed,0.0,0.0,0.0,:newtonian,true)
         gap = flux[j]*potential_jump(r,m,j,M,h) - M*u[j]*g
+        if cs !== nothing
+            cs2 = (dm[j-1]*cs[j-1]^2 + dm[j]*cs[j]^2)/(2M)
+            force, gap = split_work(gap,u[j],cs2)
+            R[(j-1)*L.neqn+L.iu] += force
+            if forces !== nothing
+                forces.gravity[j-1] -= value(force/M)
+                forces.net[j-1] -= value(force/M)
+            end
+        end
         left = gap * (dm[j-1]/(dm[j-1]+dm[j]))
         R[(j-2)*L.neqn+L.it] += left
         R[(j-1)*L.neqn+L.it] += gap-left

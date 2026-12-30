@@ -25,6 +25,7 @@ Base.@kwdef struct HydroConfig
     cq2::Float64           = 1.0           # quadratic (compression) coefficient
     cqvis::Float64         = 4.0 / 3.0     # stress-tensor coefficient (TITAN start*.f: 4/3)
     gravity::Symbol        = :newtonian    # :none, :newtonian, :tov_1pn
+    split_gravity_work::Bool = false  # experimental distribution between force and heat
     compatible_gravity_work::Bool = false  # experimental, fixed spherical Newtonian grid
     compensated_density::Bool = false     # retain rounded increments in fixed-grid gas storage
     balanced_isotope_flux::Bool = false  # bounded nuclear faces preserving the donor baryon sum
@@ -139,6 +140,8 @@ function validate_config(cfg::TitanConfig)
     end
     cfg.hydro.compensated_density && cfg.mesh.mode !== :eulerian &&
         throw(ArgumentError("Density remainders require a fixed grid"))
+    cfg.hydro.split_gravity_work && !cfg.hydro.compatible_gravity_work &&
+        throw(ArgumentError("split_gravity_work requires compatible_gravity_work"))
     if cfg.hydro.compatible_gravity_work
         cfg.mesh.geometry == :spherical && cfg.mesh.mode == :eulerian &&
             cfg.mesh.regular_centre && cfg.mesh.inner_mass == 0 &&
@@ -245,7 +248,7 @@ function _struct_to_dict(s)
     for f in fieldnames(typeof(s))
         # Preserve the canonical bytes and hashes of historical inputs.
         s isa RadiationConfig && f === :ir_rings && s.ir_rings == 1 && continue
-        s isa HydroConfig && f in (:compensated_density,:balanced_isotope_flux) && !getfield(s,f) && continue
+        s isa HydroConfig && f in (:compensated_density,:balanced_isotope_flux,:split_gravity_work) && !getfield(s,f) && continue
         s isa SolverConfig && f === :isotope_projection && s.isotope_projection === :extended && continue
         s isa MicrophysicsConfig && f === :h2_spectrum && s.h2_spectrum === :dunham && continue
         s isa RadiationConfig && f in (:transient_ir, :matched_ir, :reconstruct_ir, :compensated_exchange) && !getfield(s,f) && continue

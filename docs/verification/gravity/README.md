@@ -248,3 +248,6 @@ Compare per-zone thermal work, entropy, radiation flux and accretion-shock
 structure before choosing a work distribution. Inspect the first-stage
 line search by zone and compare it with the unmodified solver. Do not
 infer a new valid timestep ceiling from these two trial intervals.
+
+The [experimental force and heat partition](split.md) tests a different
+distribution of the same spatial correction on cold inflow.

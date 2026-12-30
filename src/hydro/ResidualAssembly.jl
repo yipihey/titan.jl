@@ -1193,7 +1193,8 @@ end
     if cfg.hydro.compatible_gravity_work
         bc.outer_kind in (:wall,:inflow) && bc.inner_kind == :wall ||
             error("Compatible gravity work requires a closed centre and a wall or inflow exterior")
-        add_gravity_work!(R,L,rθ,mθ,uθ,dmθ,dmdt,bc.ext_halo)
+        add_gravity_work!(R,L,rθ,mθ,uθ,dmθ,dmdt,bc.ext_halo,
+                          cfg.hydro.split_gravity_work ? csθ : nothing, forces)
         # The flux work uses the gradient of binding energy at θ. For
         # quadratic Q the exact increment exceeds that linearization by
         # (1-2θ)Q(new-old). At θ=1 the old state can be the BDF2 history,

@@ -4,9 +4,9 @@ using Titan.Constants, Titan.MeshMotion, Titan.Residuals, Titan.EnergyLedger
 include("noh.jl")
 include("test_gravity_operator.jl")
 
-function ideal_config(enabled)
+function ideal_config(enabled; split=false)
     return TitanConfig(
-        hydro=HydroConfig(compatible_gravity_work=enabled,cq2=0.0),
+        hydro=HydroConfig(compatible_gravity_work=enabled,split_gravity_work=split,cq2=0.0),
         radiation=RadiationConfig(enabled=false),
         microphysics=MicrophysicsConfig(eos=:ideal,mu_ideal=1.0,kinetics=:none,
             include_deuterium=false,include_nucnet=false,include_neutrinos=false),
@@ -14,8 +14,8 @@ function ideal_config(enabled)
         solver=SolverConfig(newton_tol=1e-11,use_krylov=false))
 end
 
-function model(enabled)
-    cfg = ideal_config(enabled)
+function model(enabled; split=false)
+    cfg = ideal_config(enabled; split)
     n = 24
     s = SimState(n,cfg)
     s.r .= 1e10 .* range(0,1,length=n+1).^1.2
@@ -33,8 +33,8 @@ function model(enabled)
     s,cfg
 end
 
-function integrate(enabled,velocity; steps=1)
-    s,cfg = model(enabled)
+function integrate(enabled,velocity; steps=1, split=false)
+    s,cfg = model(enabled;split)
     L = EqLayout(cfg)
     nk = NKWorkspace(L.neqn,s.nz+1)
     bc = BoundarySpec()
@@ -53,8 +53,8 @@ end
 # Independent continuum check. A sphere with rho = rho_c sin(x)/x,
 # x = pi*r/R and P = 2G R² rho²/pi satisfies dP/dr = -rho Gm/r².
 # Truncate at 0.8R inside a wall to avoid introducing a vacuum boundary.
-function polytrope(n,enabled)
-    cfg = ideal_config(enabled)
+function polytrope(n,enabled;split=false)
+    cfg = ideal_config(enabled; split)
     s = SimState(n,cfg)
     radius = 1e10
     rho_c = 1.0
@@ -81,8 +81,8 @@ end
 
 @testset "Eulerian gravity work" begin
     @testset "Continuum pressure balance" begin
-        for enabled in (false,true)
-            drift = [polytrope(n,enabled) for n in (24,48,96)]
+        for (enabled,split) in ((false,false),(true,false),(true,true))
+            drift = [polytrope(n,enabled; split) for n in (24,48,96)]
             @test all(drift[2:end] .< drift[1:end-1]./3)
         end
     end
@@ -114,8 +114,29 @@ end
         end
         @test all(isnan(v[end]) for (k,v) in f if startswith(k,"mom_"))
     end
-    @testset "Stationary star" begin
-        s,b,r = integrate(true,0.0;steps=20)
+    @testset "Force and heat partition" begin
+        @test !HydroConfig().split_gravity_work
+        @test !haskey(Titan.Config.config_to_dict(ideal_config(true))["hydro"],"split_gravity_work")
+        cfg = ideal_config(true;split=true)
+        @test Titan.Config.config_from_dict(Titan.Config.config_to_dict(cfg)) == cfg
+        @test_throws ArgumentError Titan.Config.validate_config(ideal_config(false;split=true))
+        for u in (-1e8,-1.,0.,1.,1e8), gap in (-5.,0.,5.)
+            force, heat = Titan.Gravity.split_work(gap,u,4.)
+            @test u*force + heat ≈ gap
+            @test force*4 ≈ heat*u
+        end
+    end
+    @testset "Split force in the explorer" begin
+        s,cfg = model(true; split=true)
+        s.u .= -1e5 .* sinpi.(s.r./last(s.r))
+        frame = Titan.ExplorerFrame.explorer_frame(s,cfg;bc=BoundarySpec())
+        f = Dict(k=>v[1:end-1] for (k,_,v) in frame.fields if startswith(k,"mom_"))
+        @test f["mom_gravity"] != -G_NEWTON .* s.m[2:end-1] ./ s.r[2:end-1].^2
+        @test f["mom_net"] ≈ f["mom_gravity"] + f["mom_pressure"] +
+                               f["mom_viscosity"] + f["mom_advection"] + f["mom_radiation"]
+    end
+    @testset "Stationary star split=$split" for split in (false,true)
+        s,b,r = integrate(true,0.0;steps=20,split)
         @test maximum(abs,s.u) < 1e-5
         @test maximum(abs,s.T./b.T .- 1) < 1e-11
         @test r.rel_imbalance < 1e-12
@@ -130,8 +151,8 @@ end
         end
     end
     @testset "Time-centred binding work in a closed sphere" begin
-        for velocity in (-1e5,0.,1e5), backward in (false,true)
-            s,cfg = model(true)
+        for split in (false,true), velocity in (-1e5,0.,1e5), backward in (false,true)
+            s,cfg = model(true;split)
             s.u .= velocity .* sinpi.(s.r./last(s.r))
             a = copy(s)
             L,bc = EqLayout(cfg),BoundarySpec()
@@ -155,8 +176,8 @@ end
             @test s.m[end] ≈ a.m[end] rtol=1e-12
         end
     end
-    @testset "Coupled gravity Jacobian" begin
-        s,cfg = model(true)
+    @testset "Coupled gravity Jacobian split=$split" for split in (false,true)
+        s,cfg = model(true;split)
         s.u[2:end-1] .= -1e5 .* sinpi.(s.r[2:end-1]./s.r[end])
         old = build_old_stage(s,cfg)
         s.T .*= 1.001
@@ -176,6 +197,7 @@ end
     end
     @testset "Weak gravity spherical shock" begin
         check_noh(HydroConfig(compatible_gravity_work=true))
+        check_noh(HydroConfig(compatible_gravity_work=true,split_gravity_work=true))
     end
 end
 end

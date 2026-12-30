@@ -200,7 +200,9 @@ function explorer_frame(st::SimState, cfg::TitanConfig; bc::BoundarySpec, lines:
     add!("cv_delta", "TDC: delta = -dlnrho/dlnT|_P of the zone (TDC block)", has(:delta) ? sink[:delta] : nanv)
 
     for (key, label) in (
-        (:gravity, "gravity including any external halo"),
+        (:gravity, cfg.hydro.split_gravity_work ?
+            "gravity including any external halo and the experimental work correction" :
+            "gravity including any external halo"),
         (:pressure, "gas plus turbulent pressure gradient"),
         (:radiation, "radiation force from group fluxes"),
         (:viscosity, "artificial viscosity"),
