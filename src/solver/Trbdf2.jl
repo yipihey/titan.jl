@@ -366,6 +366,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
     nrej_newton = 0
     nrej_err = 0
     radiation_retry = false
+    secular_be_latched = false
 
     for attempt in 1:cfg.solver.max_retries
         stage1_ok = false
@@ -396,42 +397,50 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
         end
         use_be = (cfg.solver.integrator == :be) || (st.ctrl.be_fallback_left > 0)
         ug_step = _step_u_grid(st_n, cfg, bc, dt, u_grid_prescribed)
-        secular_be = false
-        if !use_be && st_g_out === nothing && cfg.solver.integrator == :trbdf2 &&
+        secular_be = secular_be_latched
+        if secular_be
+            use_be = true
+        elseif !use_be && st_g_out === nothing && cfg.solver.integrator == :trbdf2 &&
            cfg.convection.enabled && cfg.convection.fb_eps == 0.0 &&
-           st_n.ctrl.dt_prev > 0.0 && st_n.ctrl.err_prev > 0.0 && st_n.ctrl.err_prev <= 0.05
+           st_n.ctrl.dt_prev > 0.0 && st_n.ctrl.err_prev > 0.0
             # When the active convective core is deeply stiff relative to Stage-1 Crank–Nicolson
-            # (`z_eddy = γ Δt w / Δr >= 200 >> 2`, where R_CN(z) = (1 - z/2)/(1 + z/2) ≈ -1 reflects
-            # superadiabatic gradients across the non-smooth `fb_eps = 0` `w = 0` crease) AND hydrostatic
-            # (`|u| <= 1e-2 c_s`, advective Courant <= 0.05) with negligible 2nd-order dynamical curvature
-            # (`err_prev <= 0.05`), integrate directly with L-stable θ = 1 Backward Euler (R_BE(∞) = 0).
+            # (`z_eddy = γ Δt w / Δr >= 450 >> 2`, or an active nuclear-burning convective core `T_c >= 4e7 K`
+            # with `n_act_w >= 4` where Crank–Nicolson reflects across `fb_eps = 0` creases and Stage-1
+            # linear `xθ` pins outer H II LyC optical depth) AND hydrostatic across the convective core,
+            # integrate directly with L-stable θ = 1 Backward Euler (R_BE(∞) = 0).
             n_act_w   = 0
             j_top_w   = 0
+            j_act_top = 0
             z_eddy_mx = 0.0
             @inbounds for j in 2:st_n.nz
                 min(st_n.rho[j - 1], st_n.rho[j]) >= 1.0e-10 || continue
                 cs_j = sqrt(K_BOLTZ * max(st_n.T[j - 1], st_n.T[j], 1.0) / M_H)
                 if st_n.w[j] > 1.0e-7 * cs_j
-                    n_act_w += 1
-                    dr_j     = max(0.5 * (st_n.r[j + 1] - st_n.r[j - 1]), 1.0e-30)
-                    z_j      = GAMMA * dt * st_n.w[j] / dr_j
+                    n_act_w  += 1
+                    j_act_top = j
+                    dr_j      = max(0.5 * (st_n.r[j + 1] - st_n.r[j - 1]), 1.0e-30)
+                    z_j       = GAMMA * dt * st_n.w[j] / dr_j
                     z_j >= 2.0 && (j_top_w = j)
                     z_j > z_eddy_mx && (z_eddy_mx = z_j)
                 end
             end
-            if n_act_w >= 4 && j_top_w >= 2 && z_eddy_mx >= 450.0
-                j_chk = min(st_n.nz, j_top_w + 2)
-                hs_ok = true
+            is_nuc_core = st_n.T[1] >= 4.0e7 && n_act_w >= 4 && j_act_top >= 4
+            j_core_top  = j_top_w >= 2 ? j_top_w : (is_nuc_core ? j_act_top : 0)
+            if n_act_w >= 4 && j_core_top >= 2 && (z_eddy_mx >= 450.0 || is_nuc_core)
+                j_chk    = min(st_n.nz, j_core_top + 2)
+                mach_cap = (st_n.ctrl.err_prev <= 0.05 && z_eddy_mx >= 450.0) ? 1.0e-2 : 1.0e-3
+                hs_ok    = true
                 @inbounds for j in 2:j_chk
                     cs_j = sqrt(K_BOLTZ * max(st_n.T[j - 1], st_n.T[j], 1.0) / M_H)
-                    if abs(st_n.u[j]) > 1.0e-2 * cs_j
+                    if abs(st_n.u[j]) > mach_cap * cs_j
                         hs_ok = false
                         break
                     end
                 end
                 if hs_ok
-                    secular_be = true
-                    use_be     = true
+                    secular_be         = true
+                    secular_be_latched = true
+                    use_be             = true
                 end
             end
         end
@@ -597,7 +606,8 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
 
                 dt_bleach_cap = st_n.dt > 0.0 ? (2.0 * st_n.dt) : Inf
                 try_bleach_be = tdc_cn_ringing ||
-                                (nk.bleach_fold_detected && (nrej_newton >= 1 || dt <= dt_bleach_cap))
+                                (nk.bleach_fold_detected && (nrej_newton >= 1 || dt <= dt_bleach_cap)) ||
+                                (st_g_out === nothing && (nrej_newton >= 2 || (st_n.step == 0 && nrej_newton >= 1)))
                 if try_bleach_be
                     copyto!(st, st_n)
                     _predict_lagrangian!(st, st_n, cfg, bc, dt)
@@ -688,13 +698,13 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                         continue
                     end
                     _commit_step!(st,dt,clock)
-                    fac_be_max = nrej_newton > 0 ? 1.0 : (secular_be ? 1.80 : (used_be_fb ? 1.65 : 1.35))
+                    fac_be_max = nrej_newton > 0 ? 1.0 : (secular_be ? (res_be.niters >= 8 ? 1.35 : 1.80) : (used_be_fb ? 1.65 : 1.35))
                     fac_err = relchg > 0.0 ? (0.90 * rtol_be / relchg) : fac_be_max
                     fac_nl  = secular_be ? ((THETA_NL_TARGET / max(nk.last_stage_theta, 1.0e-3)) ^ 0.70) : Inf
                     fac = clamp(min(fac_err, fac_nl), secular_be ? 0.35 : 0.50, fac_be_max)
                     dt_phys_next = min(_lagrangian_dt_phys(st, cfg, bc),
-                                       _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n),
-                                       _convective_entrainment_dt_cap(st_n, st, cfg; dt = dt))
+                                       _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n, use_be = secular_be),
+                                       _convective_entrainment_dt_cap(st_n, st, cfg; dt = dt, secular_be = secular_be))
                     st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                     st.ctrl.dt_prev = dt
                     if secular_be

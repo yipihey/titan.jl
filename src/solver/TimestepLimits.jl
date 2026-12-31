@@ -16,11 +16,13 @@ const LAGRANGIAN_CVOL = 0.40
 end
 
 @noinline function _eulerian_ssp_mass_dt_cap(st_1::SimState, cfg::TitanConfig, dt::Float64;
-                                             st_0::Union{Nothing,SimState} = nothing)
+                                             st_0::Union{Nothing,SimState} = nothing,
+                                             use_be::Bool = false)
     (cfg.mesh.mode == :eulerian && dt > 0.0) || return Inf
     nz  = st_1.nz
     sph = is_spherical(cfg.mesh)
     rc1 = [0.5 * (st_1.r[m] + st_1.r[m + 1]) for m in 1:nz]
+    m_tot = max(st_1.m[nz + 1] - st_1.m[1], 1.0e-30)
     has_prev = st_0 !== nothing && st_0.nz == nz && st_0.nspecies == st_1.nspecies
     dt_c = Inf
     @inbounds for k in 1:nz
@@ -34,19 +36,38 @@ end
         AR = sph ? (4.0 * π * st_1.r[k + 1]^2) : 1.0
         fL = k > 1  ? AL * uL * graded_face(st_1.rho, st_1.r, rc1, uL, k,     nz) : 0.0
         fR = k < nz ? AR * uR * graded_face(st_1.rho, st_1.r, rc1, uR, k + 1, nz) : 0.0
+        dr_k = max(st_1.r[k + 1] - st_1.r[k], 0.0)
         dm_k = ρ1 * zone_volume(st_1.r[k], st_1.r[k + 1], sph)
+        is_vac_cav = use_be && (dm_k < 1.0e-7 * m_tot) && (ρ1 * dr_k < 1.0e-3)
         md_drain = fR - fL
-        if md_drain > 0.0
-            # Crank–Nicolson explicit half-step drains `0.5 * GAMMA * Δt * md_drain <= dm_k` (`2 / GAMMA ≈ 3.414`).
-            dt_dr = max(2.20 * dm_k / md_drain, 0.35 * dt)
+        if md_drain > 0.0 && !is_vac_cav
+            # Crank–Nicolson explicit half-step drains `0.5 * GAMMA * Δt * md_drain <= dm_k` (`2 / GAMMA ≈ 3.414`);
+            # Backward Euler (`θ = 1`) is unconditionally mass-positive and only paces non-vacuum shell crossing.
+            c_dr = use_be ? 3.50 : 2.20
+            dt_dr = max(c_dr * dm_k / md_drain, 0.35 * dt)
             dt_dr < dt_c && (dt_c = dt_dr)
+        elseif use_be && !is_vac_cav && dr_k > 0.0 && max(uL, uR) > 0.0
+            # Outward transonic/supersonic shock / D-type shell compression bound (`max(uL, uR, uL - uR) > 0.5 c_s`):
+            # completely inactive (`Inf`) in subsonic hydrostatic/expanding stars (`|u| < 0.5 c_s`) and steady
+            # inward accretion (`u <= 0`), while pacing supersonic outward shock collisions to `Δρ/ρ ~ O(1)` per step.
+            cs_k = sqrt((5.0 / 3.0) * K_BOLTZ * max(st_1.T[k], 1.0) / M_H)
+            u_out = max(uL, uR)
+            if max(u_out, uL - uR) > 0.50 * cs_k
+                md_fill = fL - fR
+                f_mag   = max(abs(fL), abs(fR), 1.0e-30)
+                if md_fill > 0.25 * f_mag
+                    dt_shk = max(min(1.25 * dr_k / u_out, 1.10 * dm_k / md_fill), 0.35 * dt)
+                    dt_shk < dt_c && (dt_c = dt_shk)
+                end
+            end
         end
         # Reaction-balanced SSP/Courant species-positivity bound on bounded simplex vertices `x_s ∈ [0, 1]`
         # when Eulerian flow advects an O(1) composition jump across cell `k` even at constant total `fR ≈ fL`.
         # Stationary reaction-balanced fronts (where `F_adv + F_react = 0` so `|Δx_s| ≪ 1` across `{k-1,k,k+1}`)
         # have `mdot_comp ≪ fs_drain` and never falsely cap quasi-steady stellar evolution.
-        if st_1.nspecies >= 4 && dm_k > 0.0
+        if st_1.nspecies >= 4 && dm_k > 0.0 && !is_vac_cav
             x_off = 0.05
+            c_sp = use_be ? 1.50 : 0.85
             m_lo = max(1, k - 1)
             m_hi = min(nz, k + 1)
             for sp_mode in 1:4
@@ -74,7 +95,7 @@ end
                         fs_eff = (1.0 - w_sat) * fs_unsat + w_sat * fs_drain
                     end
                     if fs_eff > 0.0
-                        dt_sp = max(0.85 * dm_k * (xk + x_off) / fs_eff, 0.20 * dt)
+                        dt_sp = max(c_sp * dm_k * (xk + x_off) / fs_eff, 0.20 * dt)
                         dt_sp < dt_c && (dt_c = dt_sp)
                     end
                 end
@@ -125,10 +146,11 @@ Convective front Courant pacing across active convective boundaries (`fb_eps == 
    cliff (`dx_ion >= 0.35`), leaving stationary radiation-balanced convective photospheres uncapped.
 """
 @noinline function _convective_entrainment_dt_cap(st_0::SimState, st_1::SimState, cfg::TitanConfig;
-                                                  dt::Float64 = 0.0)
+                                                  dt::Float64 = 0.0,
+                                                  secular_be::Bool = false)
     (cfg.convection.enabled && cfg.convection.fb_eps == 0.0 && st_0.nz == st_1.nz) || return Inf
     nz = st_1.nz
-    has_nuc = cfg.microphysics.include_nucnet && st_1.nnuc == NNUC_NS
+    has_nuc = !secular_be && cfg.microphysics.include_nucnet && st_1.nnuc == NNUC_NS
     has_ion = st_1.nspecies >= 4 && st_0.nspecies == st_1.nspecies
     (has_nuc || has_ion) || return Inf
     sph = is_spherical(cfg.mesh)

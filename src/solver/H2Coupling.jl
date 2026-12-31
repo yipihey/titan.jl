@@ -145,6 +145,59 @@ function _max_held_gas_ratio(rows,combined,dm,cs,L,dt)
 end
 _max_held_gas_ratio(s,L,dt) = _max_held_gas_ratio(s[:residual],s[:rad_therm],s[:dm],s[:cs],L,dt)
 
+function _max_held_gas_polish_ratio(sink, check, L::EqLayout, dt::Float64, tol::Float64)
+    check === nothing && return (_max_held_gas_ratio(sink, L, dt), false)
+    rows = sink[:residual]::Vector{Float64}
+    combined = sink[:rad_therm]::Vector{Bool}
+    check.combined == combined || return (_max_held_gas_ratio(sink, L, dt), false)
+    dm = sink[:dm]::Vector{Float64}
+    cs = sink[:cs]::Vector{Float64}
+    h2_vol_raw = get(sink, :h2_volume, nothing)
+    h2_loss_raw = get(sink, :h2_loss, nothing)
+    has_h2 = (h2_vol_raw isa Vector{Float64}) && (h2_loss_raw isa Vector{Float64})
+    h2_vol = has_h2 ? (h2_vol_raw::Vector{Float64}) : Float64[]
+    h2_loss = has_h2 ? (h2_loss_raw::Vector{Float64}) : Float64[]
+    scale = check.scale
+    peak = 0.0
+    all_radeq = true
+    for k in eachindex(dm)
+        energy = dm[k] * cs[k]^2
+        (isfinite(energy) && energy > 0.0) || return (Inf, false)
+        offset = (k - 1) * L.neqn
+        gas = rows[offset + L.it]
+        if combined[k]
+            gas -= sum(rows[offset + idx_E(L, g)] for g in 1:L.ng)
+        end
+        isfinite(gas) || return (Inf, false)
+        r_dm = abs(gas) * dt / energy
+        r_dm <= tol && continue
+        r_k = r_dm
+        if !combined[k]
+            s_it = scale[offset + L.it]
+            if !(has_h2 && abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy) &&
+               isfinite(s_it) && s_it > 0.0
+                r_k = min(r_dm, abs(gas) / s_it)
+            else
+                all_radeq = false
+            end
+        else
+            s_rad = scale[offset + L.it]
+            for g in 1:L.ng
+                s_rad = max(s_rad, scale[offset + idx_E(L, g)])
+            end
+            if !(has_h2 && (abs(h2_vol[k] * h2_loss[k]) > 1.0e-3 * s_rad ||
+                            abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy)) &&
+               isfinite(s_rad) && s_rad > 0.0
+                r_k = min(r_dm, abs(gas) / s_rad)
+            else
+                all_radeq = false
+            end
+        end
+        r_k > peak && (peak = r_k)
+    end
+    return (peak, all_radeq)
+end
+
 # In steady radiative-equilibrium H II / stellar-interior shells (`τ_cool = dm * cs² / P_rad << dt`)
 # where H₂ line power is negligible (`|P_H2| * dt <= 0.1 * tol * dm * cs²`), the PDE gas energy equation
 # is an algebraic heating-cooling balance on Jacobian throughput scale `check.scale`, so demanding
@@ -546,8 +599,10 @@ end
     if result.converged
         gm_stage  = nk.gmres_total - gm_start
         gm_per_it = Float64(gm_stage) / max(Float64(result.niters), 1.0)
-        theta_gm  = (gm_stage > 140 && gm_per_it > 18.0) ?
-                    clamp(0.23 * (gm_per_it - 16.0) / 12.0, 0.0, 0.45) : 0.0
+        s_d0_gm   = clamp(nk.last_stage_d0 / 0.25, 0.0, 1.0)
+        w_gm      = s_d0_gm * clamp((Float64(gm_stage) - 110.0) / 70.0, 0.0, 1.0)
+        theta_gm  = (w_gm > 0.0 && gm_per_it > 16.0) ?
+                    (w_gm * clamp(0.23 * (gm_per_it - 16.0) / 12.0, 0.0, 0.45)) : 0.0
         nk.last_stage_theta = max(nk.last_stage_theta, theta_gm)
     end
     if result.converged && old.ir !== nothing
@@ -580,6 +635,7 @@ end
     tol_next = 0.0
     polished_held = false
     n_held_polishes = 0
+    prev_check::Union{Nothing,StepCheck} = nothing
     best_bal = Inf
     theta_pde = 0.0
     d0_pde = 0.0
@@ -607,19 +663,42 @@ end
         ncauchy += result.ncauchy
         status = (;result...,niters,ncauchy)
         if !result.converged
-            nk.last_stage_d0 = have_d0 ? d0_pde : nk.last_stage_d0
-            nk.last_stage_theta = max(nk.last_stage_theta, 1.05)
-            if st_pre_polish !== nothing
-                copyto!(st, st_pre_polish)
-                return (;status..., converged = false)
+            if st_pre_polish !== nothing && result.trueres <= cfg.solver.newton_tol
+                sc_pol = compute_scales(st, cfg; dt = dt,
+                                        rad_therm_fixed = prev_check !== nothing ? prev_check.combined : nothing)
+                if _admissible_convection(st, L, cfg, sc_pol, cfg.solver.newton_tol)
+                    sink_pol = _line_snapshot(st, coupled, cfg, bc, L, dt, θ, u_grid_prescribed)
+                    rows_pol = sink_pol[:residual]::Vector{Float64}
+                    chk_ok = prev_check !== nothing &&
+                             _final_merit(st, L, prev_check.trace_weight, rows_pol, prev_check.scale) <= cfg.solver.newton_tol &&
+                             (_held_gas_closed(sink_pol, L, dt, cfg.solver.newton_tol) ||
+                              _held_gas_closed_radiative_eq(sink_pol, prev_check, L, dt, cfg.solver.newton_tol;
+                                                            polished = true, dmax = result.dmax))
+                    if chk_ok
+                        result = (converged = true, niters = result.niters,
+                                  dmax = min(result.dmax, 0.25 * cfg.solver.newton_tol),
+                                  trueres = result.trueres, ncauchy = result.ncauchy)
+                        status = (; result..., niters, ncauchy)
+                        nk.step_check = prev_check
+                    end
+                end
             end
-            return status
+            if !result.converged
+                nk.last_stage_d0 = have_d0 ? d0_pde : nk.last_stage_d0
+                nk.last_stage_theta = max(nk.last_stage_theta, 1.05)
+                if st_pre_polish !== nothing
+                    copyto!(st, st_pre_polish)
+                    return (;status..., converged = false)
+                end
+                return status
+            end
         end
         sink = _line_snapshot(st,coupled,cfg,bc,L,dt,θ,u_grid_prescribed)
         # Count the solve against the existing budget. Retry with this
         # same field before spending another transfer or updating secants.
         required = !_held_gas_closed(sink,L,dt,cfg.solver.newton_tol)
         check = nk.step_check
+        check !== nothing && (prev_check = check)
         pol_floor = min(1.0e-8, 1.0e-2 * cfg.solver.newton_tol)
         if required && check === nothing
             if n_held_polishes >= 2
@@ -628,11 +707,13 @@ end
                 nk.last_stage_d0    = d0_pde
                 return (;status..., converged = false)
             end
-            g_rat = _max_held_gas_ratio(sink,L,dt)
+            g_rat, all_radeq = _max_held_gas_polish_ratio(sink, prev_check, L, dt, cfg.solver.newton_tol)
+            flr_eff = all_radeq ? max(pol_floor, 0.15 * cfg.solver.newton_tol) : pol_floor
+            cap_eff = all_radeq ? 0.30 * cfg.solver.newton_tol : 0.05 * cfg.solver.newton_tol
             tol_target = (isfinite(g_rat) && g_rat > 0.0) ?
-                clamp(0.05 * cfg.solver.newton_tol * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), pol_floor, 0.05 * cfg.solver.newton_tol) :
-                0.05 * cfg.solver.newton_tol
-            tol_next = tol_next > 0.0 ? max(pol_floor, min(0.5 * tol_next, tol_target)) : tol_target
+                clamp(cap_eff * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), flr_eff, cap_eff) :
+                cap_eff
+            tol_next = tol_next > 0.0 ? max(flr_eff, min(0.5 * tol_next, tol_target)) : tol_target
             polished_held = true
             n_held_polishes += 1
             continue
@@ -656,11 +737,13 @@ end
         end
         if required
             if n_held_polishes < 2
-                g_rat = _max_held_gas_ratio(sink,L,dt)
+                g_rat, all_radeq = _max_held_gas_polish_ratio(sink, check, L, dt, cfg.solver.newton_tol)
+                flr_eff = all_radeq ? max(pol_floor, 0.15 * cfg.solver.newton_tol) : pol_floor
+                cap_eff = all_radeq ? 0.30 * cfg.solver.newton_tol : 0.05 * cfg.solver.newton_tol
                 tol_target = (isfinite(g_rat) && g_rat > 0.0) ?
-                    clamp(0.05 * cfg.solver.newton_tol * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), pol_floor, 0.05 * cfg.solver.newton_tol) :
-                    0.05 * cfg.solver.newton_tol
-                tol_next = tol_next > 0.0 ? max(pol_floor, min(0.5 * tol_next, tol_target)) : tol_target
+                    clamp(cap_eff * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), flr_eff, cap_eff) :
+                    cap_eff
+                tol_next = tol_next > 0.0 ? max(flr_eff, min(0.5 * tol_next, tol_target)) : tol_target
                 polished_held = true
                 n_held_polishes += 1
                 continue
@@ -706,8 +789,9 @@ end
             theta_it_tot = m_eff > 7.0 ? clamp(0.23 * (m_eff - 5.5) / 6.0, 0.0, 0.85) : 0.0
             gm_stage  = nk.gmres_total - gm_start
             gm_per_it = Float64(gm_stage) / max(Float64(niters), 1.0)
-            theta_gm  = (gm_stage > 140 && gm_per_it > 18.0) ?
-                        clamp(0.23 * (gm_per_it - 16.0) / 12.0, 0.0, 0.45) : 0.0
+            w_gm      = s_d0_tot * clamp((Float64(gm_stage) - 110.0) / 70.0, 0.0, 1.0)
+            theta_gm  = (w_gm > 0.0 && gm_per_it > 16.0) ?
+                        (w_gm * clamp(0.23 * (gm_per_it - 16.0) / 12.0, 0.0, 0.45)) : 0.0
             nk.last_stage_theta = max(theta_pde, theta_fp, theta_tot, theta_it_tot, theta_gm)
             nk.last_stage_d0    = d0_pde
             if θ == 1

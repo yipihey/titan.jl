@@ -226,6 +226,18 @@ function _measure_step_dmax(st::SimState, δ::Vector{Float64}, w_row::Vector{Flo
                     dj       = max(dj, dx_w)
                     dmax_exp = max(dmax_exp, log1p(dx_w))
                 end
+                if L.ns >= 2
+                    c0_H = 1.0 - st.x_chem[1, j] - st.x_chem[2, j]
+                    if c0_H > 1.0e-4 && sp_new.xH > 0.0
+                        dmax_exp = max(dmax_exp, w_H * min(abs(log(max(sp_new.xH, 1.0e-8) / c0_H)), 20.0))
+                    end
+                end
+                if L.ns >= 4
+                    c0_He = 1.0 - st.x_chem[3, j] - st.x_chem[4, j]
+                    if c0_He > 1.0e-4 && sp_new.xHe > 0.0
+                        dmax_exp = max(dmax_exp, w_He * min(abs(log(max(sp_new.xHe, 1.0e-8) / c0_He)), 20.0))
+                    end
+                end
             end
             if L.ny > 0
                 for i in 1:L.ny
