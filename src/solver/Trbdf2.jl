@@ -424,9 +424,9 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     z_j > z_eddy_mx && (z_eddy_mx = z_j)
                 end
             end
-            is_nuc_core = st_n.T[1] >= 4.0e7 && n_act_w >= 4 && j_act_top >= 4
+            is_nuc_core = st_n.T[1] >= 4.0e7 && ((n_act_w >= 4 && j_act_top >= 4) || (n_act_w >= 2 && z_eddy_mx >= 20.0))
             j_core_top  = j_top_w >= 2 ? j_top_w : (is_nuc_core ? j_act_top : 0)
-            if n_act_w >= 4 && j_core_top >= 2 && (z_eddy_mx >= 450.0 || is_nuc_core)
+            if n_act_w >= 2 && j_core_top >= 2 && (z_eddy_mx >= 450.0 || is_nuc_core)
                 j_chk    = min(st_n.nz, j_core_top + 2)
                 mach_cap = (st_n.ctrl.err_prev <= 0.05 && z_eddy_mx >= 450.0) ? 1.0e-2 : 1.0e-3
                 hs_ok    = true
@@ -517,7 +517,7 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                 end
                             end
                         end
-                        if n_act_w >= 4 && n_neg_w >= 2
+                        if ((n_act_w >= 4) || (st_n.T[1] >= 4.0e7 && n_act_w >= 2)) && n_neg_w >= 2
                             tdc_cn_ringing = true
                         end
                     end

@@ -1366,10 +1366,12 @@ end
     end
     use_lcache = trial_pre_cur !== nothing
 
-    have_band         = false
-    cross_stage_band  = false
-    did_wake_lift     = false
-    did_bleach_lift   = false
+    have_band           = false
+    cross_stage_band    = false
+    did_wake_lift       = false
+    n_bleach_lifts      = 0
+    last_bleach_lift_it = -10
+    bleach_lifted_mask  = zeros(UInt8, st.nz)
     reuse_cnt         = 0
     n_soc_fails       = 0
     force_reassemble  = true
@@ -1425,7 +1427,10 @@ end
     end
 
     sc_prev::Union{Nothing,NewtonScales} = nothing
-    for it in 1:maxit
+    maxit_eff = maxit
+    it = 0
+    while it < maxit_eff
+        it += 1
         if it > 1 && n_gs_lifts < 6 && _lift_gs_depletion_rws!(st, old, cfg, L, θ, underflow_guard)
             n_gs_lifts += 1
             force_reassemble = true
@@ -2200,12 +2205,14 @@ end
                 continue
             end
             is_polish_ls = tol_override > 0.0 && tol_override < cfg.solver.newton_tol
-            if !accepted && !did_bleach_lift && !wd.active && it >= 2 && !is_polish_ls && trueres > tol
+            if !accepted && n_bleach_lifts < 5 && it >= last_bleach_lift_it + 2 && !wd.active && it >= 2 && !is_polish_ls && trueres > tol
                 if _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
-                                                 sc_it, bc, δ_zero, u_grid_prescribed, row_mer, w_row, merit0)
-                    did_bleach_lift = true
-                    did_bleach_it   = true
-                    accepted        = true
+                                                 sc_it, bc, δ_zero, u_grid_prescribed, row_mer, w_row, merit0, bleach_lifted_mask)
+                    n_bleach_lifts     += 1
+                    last_bleach_lift_it = it
+                    n_bleach_lifts >= 2 && (maxit_eff = min(maxit + 6 * (n_bleach_lifts - 1), maxit + 18))
+                    did_bleach_it       = true
+                    accepted            = true
                     break
                 elseif nk.bleach_fold_detected
                     _record_stage_contraction!(nk, false, it, d_first_stage, dmax, α_min_stage, ncauchy, tol;
@@ -2352,16 +2359,20 @@ end
                             (!did_cauchy && it >= 3 && α_acc < 0.10 && prev_prev_alpha < 0.10 && prev_merit_ratio > 0.90))
         if is_creeping_fold
             is_polish_cf = tol_override > 0.0 && tol_override < cfg.solver.newton_tol
-            if !did_bleach_lift && it >= 2 && !is_polish_cf && trueres > tol
+            if n_bleach_lifts < 5 && it >= last_bleach_lift_it + 2 && it >= 2 && !is_polish_cf && trueres > tol
                 if _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
-                                                 sc_it, bc, δ_zero, u_grid_prescribed, row_mer, w_row, merit0 = merit1_acc)
-                    did_bleach_lift  = true
-                    force_reassemble = true
-                    n_stag_cauchy    = 0
-                    n_stag_fold      = 0
-                    best_merit       = Inf
-                    best_merit_it    = it
-                    warm_pre         = nothing
+                                                 sc_it, bc, δ_zero, u_grid_prescribed, row_mer, w_row, merit0 = merit1_acc, bleach_lifted_mask)
+                    n_bleach_lifts     += 1
+                    last_bleach_lift_it = it
+                    n_bleach_lifts >= 2 && (maxit_eff = min(maxit + 6 * (n_bleach_lifts - 1), maxit + 18))
+                    force_reassemble    = true
+                    n_stag_cauchy       = 0
+                    n_stag_fold         = 0
+                    best_merit          = Inf
+                    best_merit_it       = it
+                    merit_it3           = Inf
+                    merit_ref_it        = it + 2
+                    warm_pre            = nothing
                     if use_lcache
                         trial_pre_cur = LRespCache(st.nz)
                     end
@@ -2396,17 +2407,20 @@ end
                 (ncauchy > 0 && it >= 9 && (it - best_merit_it) >= 4 && trueres > max(1.0e3 * tol, 1.0e-3)) ||
                 (it >= 14 && (it - best_merit_it) >= 6 && trueres > max(5.0e3 * tol, 5.0e-3)) ||
                 (it >= 9 && (it - best_merit_it) >= 5 && α_acc < 1.0e-2 && trueres > max(5.0e4 * tol, 5.0e-2)))
-            if !did_bleach_lift && _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
-                                                                 sc_it, bc, δ_zero, u_grid_prescribed, row_mer, w_row, merit0 = merit1_acc)
-                did_bleach_lift  = true
-                force_reassemble = true
-                n_stag_cauchy    = 0
-                n_stag_fold      = 0
-                best_merit       = Inf
-                best_merit_it    = it
-                merit_it3        = Inf
-                merit_ref_it     = it + 2
-                warm_pre         = nothing
+            if n_bleach_lifts < 5 && it >= last_bleach_lift_it + 2 &&
+               _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
+                                             sc_it, bc, δ_zero, u_grid_prescribed, row_mer, w_row, merit0 = merit1_acc, bleach_lifted_mask)
+                n_bleach_lifts     += 1
+                last_bleach_lift_it = it
+                n_bleach_lifts >= 2 && (maxit_eff = min(maxit + 6 * (n_bleach_lifts - 1), maxit + 18))
+                force_reassemble    = true
+                n_stag_cauchy       = 0
+                n_stag_fold         = 0
+                best_merit          = Inf
+                best_merit_it       = it
+                merit_it3           = Inf
+                merit_ref_it        = it + 2
+                warm_pre            = nothing
                 if use_lcache
                     trial_pre_cur = LRespCache(st.nz)
                 end
@@ -2482,9 +2496,9 @@ end
         end
     end
     d_last = isfinite(prev_dmax) ? prev_dmax : dmax
-    _record_stage_contraction!(nk, false, maxit, d_first_stage, d_last, α_min_stage, ncauchy, tol;
+    _record_stage_contraction!(nk, false, maxit_eff, d_first_stage, d_last, α_min_stage, ncauchy, tol;
                                fail_reason = :max_iter, fail_row = worst_row)
-    return (converged = false, niters = maxit, dmax = d_last, trueres = trueres, ncauchy = ncauchy)
+    return (converged = false, niters = maxit_eff, dmax = d_last, trueres = trueres, ncauchy = ncauchy)
 end
 
 include("JacobianChecks.jl")

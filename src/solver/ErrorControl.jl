@@ -156,8 +156,13 @@ The component is zero for scalar fields.
         n_bl = 0
         n_rc = 0
         @inbounds for k in 2:nz
-            if st_1.x_chem[1, k - 1] > 0.99 && st_1.x_chem[1, k] > 0.999 && st_n.x_chem[1, k] < 0.999
-                if st_n.x_chem[1, k] < 0.99
+            cH_n_k = max(1.0 - st_n.x_chem[1, k] - st_n.x_chem[2, k], 0.0)
+            cH_1_k = max(1.0 - st_1.x_chem[1, k] - st_1.x_chem[2, k], 0.0)
+            lyc_bl = (ng >= 4 && st_1.x_chem[1, k - 1] > 0.99 && st_1.x_chem[1, k] > 0.999 &&
+                      cH_n_k > 5.0e-5 && cH_1_k < 0.25 * cH_n_k &&
+                      st_1.E[4, k] > 10.0 * max(st_n.E[4, k], 1.0e-30))
+            if (st_1.x_chem[1, k - 1] > 0.99 && st_1.x_chem[1, k] > 0.999 && st_n.x_chem[1, k] < 0.999) || lyc_bl
+                if st_n.x_chem[1, k] < 0.99 || lyc_bl
                     n_bl += 1
                     k_bleach_single = k
                 elseif k_bleach_single == 0

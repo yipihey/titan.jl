@@ -640,7 +640,7 @@ end
     theta_pde = 0.0
     d0_pde = 0.0
     have_d0 = false
-    max_cum_nit = max(round(Int, 1.40 * cfg.solver.newton_max_iter), cfg.solver.newton_max_iter)
+    max_cum_nit = max(round(Int, 1.65 * cfg.solver.newton_max_iter), cfg.solver.newton_max_iter)
     # The nonlinear iteration budget caps radiation refreshes as well.
     # Exhaustion rejects the stage through the standard timestep retry.
     for iteration in 1:cfg.solver.newton_max_iter

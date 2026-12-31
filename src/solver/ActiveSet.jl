@@ -508,23 +508,140 @@ function _lift_gs_depletion_rws!(st::SimState, old::OldStageData, cfg::TitanConf
     return lifted
 end
 
-"""
-Lift a zone stalled at a discrete Eulerian photoionization-bleaching S-curve fold (`α_acc ≪ 1`, `merit1 ≈ merit0`,
-while the exact GMRES Newton direction `nk.gdir` commands simultaneous `> 12×` ionizing-radiation + ionization jump
-from an already-ionized interior neighbor `k - 1`, AND the physical incoming ionizing photon supply across face `k`
-exceeds Case-B recombination + neutral-column ionization over `θ dt`) across the half-ionized opacity barrier onto
-the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `residual!` are untouched).
-"""
-@noinline function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWorkspace, cfg::TitanConfig,
-                                                 L::EqLayout, dt::Float64, θ::Float64, underflow_guard::Float64;
-                                                 sc_it::Union{Nothing,NewtonScales} = nothing,
-                                                 bc::Union{Nothing,BoundarySpec} = nothing,
-                                                 δ_zero::Union{Nothing,Vector{Float64}} = nothing,
-                                                 u_grid_prescribed = nothing,
-                                                 row_mer::Union{Nothing,Vector{Float64}} = nothing,
-                                                 w_row::Union{Nothing,Vector{Float64}} = nothing,
-                                                 merit0::Float64 = Inf)
-    (L.ng >= 3 && L.ns >= 4 && cfg.radiation.enabled && cfg.microphysics.kinetics == :primordial_coupled) || return false
+@noinline function _balmer_cascade_factor(st::SimState, k::Int, dr_m::Float64, T_m::Float64,
+                                          nH_m::Float64, nHe_m::Float64, ne_m::Float64,
+                                          g_hi::Int, g_he1::Int, g_he2::Int, sp::Int)::Float64
+    T_eff  = max(T_m, 1000.0)
+    T4_inv = sqrt(1.0e4 / T_eff)
+    if sp == 1
+        E_opt  = g_hi >= 3 ? max(st.E[2, k], 0.0) : 0.0
+        E_lw   = g_hi >= 4 ? max(st.E[3, k], 0.0) : 0.0
+        cH_bl  = max(1.0 - st.x_chem[I_HP, k] - st.x_chem[I_H2, k], 5.0e-6)
+        τ_lya  = 1.04e-13 * T4_inv * (cH_bl * nH_m * max(dr_m, 0.0))
+        R_down = 2.06 + 4.70e8 / (1.0 + 3.0 * τ_lya)
+        Γ_up   = 1.53e4 * E_opt + 3.02e2 * E_lw + 1.2e-7 * exp(-39455.0 / max(T_eff, 2000.0)) * ne_m
+        return clamp(R_down / max(R_down + Γ_up, 1.0e-30), 1.0e-4, 1.0)
+    elseif sp == 2
+        E_opt  = g_hi >= 3 ? max(st.E[2, k], 0.0) : 0.0
+        E_lw   = g_hi >= 4 ? max(st.E[3, k], 0.0) : 0.0
+        E_lyc  = g_he1 > g_hi ? max(st.E[g_hi, k], 0.0) : 0.0
+        cHe_bl = max(1.0 - st.x_chem[I_HEP, k] - st.x_chem[I_HEPP, k], 5.0e-6)
+        τ_584  = 1.15e-13 * T4_inv * (cHe_bl * nHe_m * max(dr_m, 0.0))
+        R_down = 12.8 + 4.50e8 / (1.0 + 3.0 * τ_584)
+        Γ_up   = 9.0e3 * E_opt + 1.2e3 * E_lw + 4.0e2 * E_lyc + 8.0e-8 * exp(-48740.0 / max(T_eff, 2000.0)) * ne_m
+        return clamp(R_down / max(R_down + Γ_up, 1.0e-30), 1.0e-4, 1.0)
+    else
+        E_lyc   = max(st.E[g_hi, k], 0.0)
+        E_he1   = g_he2 > g_he1 ? max(st.E[g_he1, k], 0.0) : 0.0
+        cHe2_bl = max(st.x_chem[I_HEP, k], 5.0e-6)
+        τ_304   = 5.2e-14 * T4_inv * (cHe2_bl * nHe_m * max(dr_m, 0.0))
+        R_down  = 131.8 + 7.52e9 / (1.0 + 3.0 * τ_304)
+        Γ_up    = 4.2e2 * E_lyc + 1.1e2 * E_he1
+        return clamp(R_down / max(R_down + Γ_up, 1.0e-30), 1.0e-4, 1.0)
+    end
+end
+
+@noinline function _bleach_photon_supply(st::SimState, cfg::TitanConfig, L::EqLayout,
+                                         k::Int, X_k::Float64, Y_k::Float64,
+                                         g_hi::Int, g_he1::Int, g_he2::Int,
+                                         h_in_ion::Bool, he_in_ion::Bool, he2_in_ion::Bool)::NTuple{4,Float64}
+    edges = cfg.radiation.edges_ev
+    sph   = is_spherical(cfg.mesh)
+    j_cav_lo = k
+    @inbounds while j_cav_lo > 2 && st.x_chem[I_HP, j_cav_lo - 1] > 0.99 &&
+                    st.rho[j_cav_lo - 1] * (st.r[j_cav_lo] - st.r[j_cav_lo - 1]) < 1.0
+        j_cav_lo -= 1
+    end
+    Ndot_in_H   = 0.0
+    Ndot_in_He  = 0.0
+    Ndot_in_He2 = 0.0
+    f_rt_H_m1   = 1.0
+    jm_rt       = (h_in_ion && k >= 3 && @inbounds(st.x_chem[I_HP, k - 2]) > 0.95) ? (k - 2) : 0
+    @inbounds if jm_rt >= 1
+        L_hi_m1 = face_area(st.r[jm_rt],     sph) * st.F[g_hi, jm_rt]
+        L_hi_k  = face_area(st.r[jm_rt + 1], sph) * st.F[g_hi, jm_rt + 1]
+        if L_hi_m1 > 0.0 && L_hi_k > 0.02 * L_hi_m1 && L_hi_m1 > L_hi_k
+            elo_h  = g_hi == 1 ? 13.6 : max(edges[g_hi - 1], 13.6)
+            ehi_h  = g_hi == L.ng ? 1.5 * elo_h : max(edges[g_hi], elo_h)
+            hnu_h  = sqrt(elo_h * ehi_h) * EV_ERG
+            dV_m1r = zone_volume(st.r[jm_rt], st.r[jm_rt + 1], sph)
+            T_m4r  = clamp(st.T[jm_rt], 6.0e3, 6.0e4) / 1.0e4
+            nHm1r  = st.rho[jm_rt] * X_k / M_H
+            nHem1r = st.rho[jm_rt] * Y_k / M_HE
+            nem1r  = nHm1r + (1.0 + st.x_chem[I_HEPP, jm_rt]) * nHem1r
+            rec_nb = 2.59e-13 * (T_m4r ^ (-0.80)) * nHm1r * nem1r * dV_m1r
+            if rec_nb > 0.0
+                f_rt_H_m1 = clamp(((L_hi_m1 - L_hi_k) / hnu_h) / rec_nb, 1.0e-4, 1.0)
+            end
+        end
+    end
+    @inbounds for g in g_hi:L.ng
+        elo_g = g == 1 ? 13.6 : max(edges[g - 1], 13.6)
+        ehi_g = g == L.ng ? 1.5 * elo_g : max(edges[g], elo_g)
+        hnu_g = sqrt(elo_g * ehi_g) * EV_ERG
+        sp_g  = g >= g_he2 ? 3 : (g >= g_he1 ? 2 : 1)
+        nd_ub = 0.0
+        for jc in j_cav_lo:k
+            (g >= g_he2 && jc < k && st.x_chem[I_HEPP, jc] < 0.90) && continue
+            (g >= g_he1 && g < g_he2 && jc < k && (st.x_chem[I_HEP, jc] + st.x_chem[I_HEPP, jc]) < 0.90) && continue
+            L_jc = face_area(st.r[jc], sph) * st.F[g, jc]
+            L_jc > 0.0 || continue
+            nd_jc = L_jc / hnu_g
+            if jc < k
+                for jm in jc:(k - 1)
+                    dr_jm = st.r[jm + 1] - st.r[jm]
+                    dVm   = zone_volume(st.r[jm], st.r[jm + 1], sph)
+                    T_m4  = clamp(st.T[jm], 6.0e3, 6.0e4) / 1.0e4
+                    nHm   = st.rho[jm] * X_k / M_H
+                    nHem  = st.rho[jm] * Y_k / M_HE
+                    nem   = nHm + (1.0 + st.x_chem[I_HEPP, jm]) * nHem
+                    fc_m  = _balmer_cascade_factor(st, jm, dr_jm, st.T[jm], nHm, nHem, nem, g_hi, g_he1, g_he2, sp_g)
+                    rec_m = fc_m * (g >= g_he2 ? (1.54e-12 * (T_m4 ^ (-0.80)) * nHem * nem * dVm) :
+                                   (g >= g_he1 ? (2.72e-13 * (T_m4 ^ (-0.78)) * nHem * nem * dVm) :
+                                                 (2.59e-13 * (T_m4 ^ (-0.80)) * nHm  * nem * dVm)))
+                    nd_jc -= rec_m
+                end
+            end
+            nd_jc > nd_ub && (nd_ub = nd_jc)
+        end
+        if h_in_ion && (g < g_he1 || (g < g_he2 ? he_in_ion : he2_in_ion))
+            L_adj = 0.95 * face_area(st.r[k - 1], sph) * st.F[g, k - 1]
+            if L_adj > 0.0
+                dr_m1 = st.r[k] - st.r[k - 1]
+                dV_m1 = zone_volume(st.r[k - 1], st.r[k], sph)
+                T_m4  = clamp(st.T[k - 1], 6.0e3, 6.0e4) / 1.0e4
+                nHm1  = st.rho[k - 1] * X_k / M_H
+                nHem1 = st.rho[k - 1] * Y_k / M_HE
+                nem1  = nHm1 + (1.0 + st.x_chem[I_HEPP, k - 1]) * nHem1
+                fc_m1 = _balmer_cascade_factor(st, k - 1, dr_m1, st.T[k - 1], nHm1, nHem1, nem1, g_hi, g_he1, g_he2, sp_g)
+                sp_g == 1 && (fc_m1 = min(fc_m1, max(1.1 * f_rt_H_m1, 1.0e-4)))
+                rec1  = fc_m1 * (g >= g_he2 ? (1.54e-12 * (T_m4 ^ (-0.80)) * nHem1 * nem1 * dV_m1) :
+                                (g >= g_he1 ? (2.72e-13 * (T_m4 ^ (-0.78)) * nHem1 * nem1 * dV_m1) :
+                                              (2.59e-13 * (T_m4 ^ (-0.80)) * nHm1  * nem1 * dV_m1)))
+                nd_adj = L_adj / hnu_g - rec1
+                nd_adj > nd_ub && (nd_ub = nd_adj)
+            end
+        end
+        nd_ub > 0.0 || continue
+        Ndot_in_H += nd_ub
+        g >= g_he1 && (Ndot_in_He  += nd_ub)
+        g >= g_he2 && (Ndot_in_He2 += nd_ub)
+    end
+    return (Ndot_in_H, Ndot_in_He, Ndot_in_He2, f_rt_H_m1)
+end
+
+@noinline function _lift_bleaching_ifront_scan!(st::SimState, old::OldStageData, nk::NKWorkspace, cfg::TitanConfig,
+                                                L::EqLayout, dt::Float64, θ::Float64, underflow_guard::Float64,
+                                                rho_outer_bc::Float64,
+                                                row_mer::Union{Nothing,Vector{Float64}},
+                                                w_row::Union{Nothing,Vector{Float64}},
+                                                bleach_lifted_mask::Union{Nothing,Vector{UInt8}},
+                                                lifted_h_zones::Vector{Int},
+                                                cH_pre_lift::Vector{Float64},
+                                                he1_also_lifted::Vector{Bool},
+                                                rate_H_adv_zs::Vector{Float64},
+                                                rate_out_adv_zs::Vector{Float64},
+                                                lifted_he_zones::Vector{Tuple{Int,Bool,Float64,Float64,Float64}})
     edges = cfg.radiation.edges_ev
     g_lw  = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 12.0) + 1, 1, L.ng)
     g_hi  = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 15.0) + 1, 1, L.ng)
@@ -539,14 +656,8 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
     lifted    = false
     fold_seen = false
     st_pre_lift::Union{Nothing,SimState} = nothing
-    lifted_h_zones   = Int[]
-    cH_pre_lift      = Float64[]
-    he1_also_lifted  = Bool[]
-    rate_H_adv_zs    = Float64[]
-    rate_out_adv_zs  = Float64[]
-    lifted_he_zones  = Tuple{Int,Bool,Float64,Float64,Float64}[]
     @inbounds for k in 2:st.nz
-        h_ion_already = st.x_chem[I_HP, k - 1] > 0.99 && (1.0 - st.x_chem[I_HP, k] - st.x_chem[I_H2, k]) <= 1.0e-4
+        h_ion_already = st.x_chem[I_HP, k - 1] > 0.99 && (1.0 - st.x_chem[I_HP, k] - st.x_chem[I_H2, k]) <= 2.0e-2
         t_cap = h_ion_already ? 6.5e4 : 3.5e4
         dr_k  = st.r[k + 1] - st.r[k]
         (st.T[k] < t_cap && dr_k > 0.0 && st.rho[k] * dr_k < 25.0) || continue
@@ -560,22 +671,35 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
         d_xhe   = nk.gdir[off + L.ix0 + I_HEP]
         d_ehe2  = nk.gdir[off + eq_ehe2]
         d_xhe2  = nk.gdir[off + L.ix0 + I_HEPP]
-        r_eh    = nk.R0[off + eq_eh]
         r_xh    = nk.R0[off + L.ix0 + I_HP]
-        r_ehe   = nk.R0[off + eq_ehe]
         r_xhe   = nk.R0[off + L.ix0 + I_HEP]
-        r_ehe2  = nk.R0[off + eq_ehe2]
         r_xhe2  = nk.R0[off + L.ix0 + I_HEPP]
 
         cH_cur   = max(1.0 - st.x_chem[I_HP, k]  - st.x_chem[I_H2, k],   0.0)
-        cH_old   = max(1.0 - old.x_chem[I_HP, k] - old.x_chem[I_H2, k],   0.0)
+        cH_old   = clamp(1.0 - old.x_chem[I_HP, k] - old.x_chem[I_H2, k], 0.0, 1.0)
         cH_in    = max(1.0 - st.x_chem[I_HP, k - 1] - st.x_chem[I_H2, k - 1], 0.0)
         cHe_cur  = max(1.0 - st.x_chem[I_HEP, k] - st.x_chem[I_HEPP, k], 0.0)
         cHe2_cur = max(1.0 - st.x_chem[I_HEPP, k], 0.0)
+        cHe_in0  = max(1.0 - st.x_chem[I_HEP, k - 1] - st.x_chem[I_HEPP, k - 1], 0.0)
+        cHe2_in0 = max(1.0 - st.x_chem[I_HEPP, k - 1], 0.0)
 
-        h_in_ion   = st.x_chem[I_HP, k - 1] > 0.95 && cH_in < 5.0e-2
-        he_in_ion  = (st.x_chem[I_HEP, k - 1] + st.x_chem[I_HEPP, k - 1]) > 0.90
-        he2_in_ion = st.x_chem[I_HEPP, k - 1] > 0.90
+        Yk = has_nuc ? view(st.Y_nuc, :, k) : nothing
+        _, _, X_k, Y_k = comp_moments(cfg, Yk)
+        nH_0  = max(st.rho[k] * X_k / M_H,  1.0e-30)
+        nHe_0 = max(st.rho[k] * Y_k / M_HE, 1.0e-30)
+        h_unbleached   = cH_cur   > 1.0e-4 || (cH_cur   * nH_0  * dr_k * 6.3e-18  > 2.0 && cH_cur   > 3.0 * max(cH_in,    1.0e-9))
+        he_unbleached  = cHe_cur  > 1.0e-4 || (cHe_cur  * nHe_0 * dr_k * 7.4e-18  > 2.0 && cHe_cur  > 3.0 * max(cHe_in0,  1.0e-9))
+        he2_unbleached = cHe2_cur > 1.0e-4 || (cHe2_cur * nHe_0 * dr_k * 1.58e-18 > 2.0 && cHe2_cur > 3.0 * max(cHe2_in0, 1.0e-9))
+
+        dr_m1      = max(st.r[k] - st.r[k - 1], 0.0)
+        nH_m1      = max(st.rho[k - 1] * X_k / M_H,  1.0e-30)
+        nHe_m1     = max(st.rho[k - 1] * Y_k / M_HE, 1.0e-30)
+        h_in_ion   = st.x_chem[I_HP, k - 1] > 0.95 &&
+                     (cH_in   < 5.0e-3 || cH_in   * nH_m1  * dr_m1 * 6.3e-18  < 2.0)
+        he_in_ion  = (st.x_chem[I_HEP, k - 1] + st.x_chem[I_HEPP, k - 1]) > 0.90 &&
+                     (cHe_in0  < 5.0e-3 || cHe_in0  * nHe_m1 * dr_m1 * 7.4e-18  < 2.0)
+        he2_in_ion = st.x_chem[I_HEPP, k - 1] > 0.90 &&
+                     (cHe2_in0 < 5.0e-3 || cHe2_in0 * nHe_m1 * dr_m1 * 1.58e-18 < 2.0)
 
         d_he1_net = (d_xhe > 0.05 || d_xhe2 > 0.05)
         d_he1_inv = (d_xhe < -0.05 || d_xhe2 < -0.05)
@@ -583,7 +707,8 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
         d_he2_net = (cHe_cur <= 1.0e-3) ? (d_xhe2 - d_xhe) : d_xhe2
         r_he2_ion = (r_xhe2 < 0.0) || (cHe_cur <= 1.0e-3 && r_xhe > 0.0)
 
-        h_cand = h_in_ion && cH_cur > 1.0e-4 && (
+        m_k      = (bleach_lifted_mask !== nothing && k <= length(bleach_lifted_mask)) ? bleach_lifted_mask[k] : 0x00
+        h_cand   = (m_k & 0x01) == 0x00 && h_in_ion && h_unbleached && (
             (st.E[g_hi, k - 1] > 10.0 * max(st.E[g_hi, k], 1.0e-300) && (
                 (d_eh > 0.15 && d_xh > 0.05) ||
                 (d_eh < -0.05 && d_xh < -0.05 && st.E[g_hi, k - 1] > 25.0 * max(st.E[g_hi, k], 1.0e-300) && r_xh < 0.0)
@@ -591,7 +716,7 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             (cH_cur <= 0.25 && st.E[g_hi, k - 1] > 2.0 * max(st.E[g_hi, k], 1.0e-300) &&
              ((d_eh > 0.15 && d_xh > 0.05) || (d_xh < -0.05 && r_xh < 0.0)))
         )
-        he_cand = he_in_ion && cHe_cur > 1.0e-4 && (
+        he_cand  = (m_k & 0x02) == 0x00 && he_in_ion && he_unbleached && (
             (st.E[g_he1, k - 1] > 10.0 * max(st.E[g_he1, k], 1.0e-300) && (
                 (d_ehe > 0.15 && d_he1_net) ||
                 (d_ehe < -0.05 && d_he1_inv && st.E[g_he1, k - 1] > 25.0 * max(st.E[g_he1, k], 1.0e-300) && r_he1_ion)
@@ -599,12 +724,12 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             (cHe_cur <= 0.25 && st.E[g_he1, k - 1] > 2.0 * max(st.E[g_he1, k], 1.0e-300) &&
              ((d_ehe > 0.15 && d_he1_net) || (d_he1_inv && r_he1_ion)))
         )
-        he2_cand = he2_in_ion && cHe2_cur > 1.0e-4 && g_he2 > g_he1 && (
+        he2_cand = (m_k & 0x04) == 0x00 && he2_in_ion && he2_unbleached && g_he2 > g_he1 && (
             (st.E[g_he2, k - 1] > 10.0 * max(st.E[g_he2, k], 1.0e-300) && (
                 (d_ehe2 > 0.15 && d_he2_net > 0.05) ||
                 (d_ehe2 < -0.05 && d_he2_net < -0.05 && st.E[g_he2, k - 1] > 25.0 * max(st.E[g_he2, k], 1.0e-300) && r_he2_ion)
             )) ||
-            (cH_cur <= 1.0e-4 && cHe_cur <= 1.0e-3 && cHe2_cur <= 0.35 &&
+            (cH_cur <= 2.0e-2 && cHe_cur <= 1.0e-3 && cHe2_cur <= 0.35 &&
              st.E[g_he2, k - 1] > 2.0 * max(st.E[g_he2, k], 1.0e-300) &&
              ((d_ehe2 > 0.15 && d_he2_net > 0.05) || (d_he2_net < -0.05 && r_he2_ion)))
         )
@@ -621,11 +746,8 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             z_res > 0.5 * cfg.solver.newton_tol || continue
         end
 
-        # Physical incoming ionizing photon-budget & ModelAtom two-step Balmer/LyC bleaching gate
         Ak  = face_area(st.r[k], sph)
         dVk = zone_volume(st.r[k], st.r[k + 1], sph)
-        Yk  = has_nuc ? view(st.Y_nuc, :, k) : nothing
-        _, _, X_k, Y_k = comp_moments(cfg, Yk)
         rho_eff = st.rho[k]
         if sph && st.u[k + 1] > 0.0
             Ahi = face_area(st.r[k + 1], sph)
@@ -634,19 +756,17 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
                 rho_eff = max(st.rho[k] - (dmdt_net * dt_s) / max(dVk, 1.0e-30), 0.25 * st.rho[k])
             end
         end
-        dm_eff  = rho_eff * dVk
+        dm_eff   = rho_eff * dVk
         md_in_hi = 0.0
         md_in_lo = 0.0
         md_out   = 0.0
         cH_hi    = cH_cur
         cHe_hi   = cHe_cur
         cHe2_hi  = cHe2_cur
-        cHe_in   = max(1.0 - st.x_chem[I_HEP, k - 1] - st.x_chem[I_HEPP, k - 1], 0.0)
-        cHe2_in  = max(1.0 - st.x_chem[I_HEPP, k - 1], 0.0)
         if cfg.mesh.mode == :eulerian
             Ahi_e = face_area(st.r[k + 1], sph)
             if st.u[k + 1] < 0.0
-                rho_hi = k < st.nz ? st.rho[k + 1] : (bc !== nothing && bc.rho_outer > 0.0 ? bc.rho_outer : st.rho[k])
+                rho_hi = k < st.nz ? st.rho[k + 1] : (rho_outer_bc > 0.0 ? rho_outer_bc : st.rho[k])
                 md_in_hi = Ahi_e * (-st.u[k + 1]) * rho_hi
                 if k < st.nz
                     cH_hi   = max(1.0 - st.x_chem[I_HP, k + 1]  - st.x_chem[I_H2, k + 1],   0.0)
@@ -662,95 +782,45 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
                 md_out += Ak * (-st.u[k]) * st.rho[k]
             end
         end
-        dN_H_adv     = (md_in_hi * cH_hi   + md_in_lo * cH_in)   * (X_k / M_H)
-        dN_He_adv    = (md_in_hi * cHe_hi  + md_in_lo * cHe_in)  * (Y_k / M_HE)
-        dN_He2_adv   = (md_in_hi * cHe2_hi + md_in_lo * cHe2_in) * (Y_k / M_HE)
+        dN_H_adv     = (md_in_hi * cH_hi   + md_in_lo * cH_in)    * (X_k / M_H)
+        dN_He_adv    = (md_in_hi * cHe_hi  + md_in_lo * cHe_in0)  * (Y_k / M_HE)
+        dN_He2_adv   = (md_in_hi * cHe2_hi + md_in_lo * cHe2_in0) * (Y_k / M_HE)
         inv_dm_eff   = 1.0 / max(dm_eff, 1.0e-30)
-        rate_H_adv   = (md_in_hi * cH_hi   + md_in_lo * cH_in)   * inv_dm_eff
-        rate_He_adv  = (md_in_hi * cHe_hi  + md_in_lo * cHe_in)  * inv_dm_eff
-        rate_He2_adv = (md_in_hi * cHe2_hi + md_in_lo * cHe2_in) * inv_dm_eff
+        rate_H_adv   = (md_in_hi * cH_hi   + md_in_lo * cH_in)    * inv_dm_eff
+        rate_He_adv  = (md_in_hi * cHe_hi  + md_in_lo * cHe_in0)  * inv_dm_eff
+        rate_He2_adv = (md_in_hi * cHe2_hi + md_in_lo * cHe2_in0) * inv_dm_eff
         rate_out_adv = md_out * inv_dm_eff
         nH_k    = max(rho_eff * X_k / M_H,  1.0e-30)
         nHe_k   = max(rho_eff * Y_k / M_HE, 1.0e-30)
-        nH_0    = max(st.rho[k] * X_k / M_H,  1.0e-30)
-        nHe_0   = max(st.rho[k] * Y_k / M_HE, 1.0e-30)
         ne_full = nH_k + 2.0 * nHe_k
 
         cr = has_rws ? rws.cr_trips[k] : nothing
         has_cr = cr !== nothing && abs(rws.dn[k] - st.rho[k]) <= 5.0e-2 * max(st.rho[k], 1.0e-300)
 
-        j_cav_lo = k
-        while j_cav_lo > 2 && st.x_chem[I_HP, j_cav_lo - 1] > 0.99 &&
-              st.rho[j_cav_lo - 1] * (st.r[j_cav_lo] - st.r[j_cav_lo - 1]) < 1.0
-            j_cav_lo -= 1
-        end
-        Ndot_in_H   = 0.0
-        Ndot_in_He  = 0.0
-        Ndot_in_He2 = 0.0
-        for g in g_hi:L.ng
-            elo_g = g == 1 ? 13.6 : max(edges[g - 1], 13.6)
-            ehi_g = g == L.ng ? 1.5 * elo_g : max(edges[g], elo_g)
-            hnu_g = sqrt(elo_g * ehi_g) * EV_ERG
-            nd_ub = 0.0
-            for jc in j_cav_lo:k
-                (g >= g_he2 && jc < k && st.x_chem[I_HEPP, jc] < 0.90) && continue
-                (g >= g_he1 && g < g_he2 && jc < k && (st.x_chem[I_HEP, jc] + st.x_chem[I_HEPP, jc]) < 0.90) && continue
-                L_jc = face_area(st.r[jc], sph) * st.F[g, jc]
-                L_jc > 0.0 || continue
-                nd_jc = L_jc / hnu_g
-                if jc < k
-                    for jm in jc:(k - 1)
-                        dVm  = zone_volume(st.r[jm], st.r[jm + 1], sph)
-                        T_m4 = clamp(st.T[jm], 6.0e3, 6.0e4) / 1.0e4
-                        nHm  = st.rho[jm] * X_k / M_H
-                        nHem = st.rho[jm] * Y_k / M_HE
-                        nem  = nHm + (1.0 + st.x_chem[I_HEPP, jm]) * nHem
-                        rec_m = g >= g_he2 ? (1.54e-12 * (T_m4 ^ (-0.80)) * nHem * nem * dVm) :
-                                (g >= g_he1 ? (2.72e-13 * (T_m4 ^ (-0.78)) * nHem * nem * dVm) :
-                                              (2.59e-13 * (T_m4 ^ (-0.80)) * nHm  * nem * dVm))
-                        nd_jc -= rec_m
-                    end
-                end
-                nd_jc > nd_ub && (nd_ub = nd_jc)
-            end
-            if h_in_ion && (g < g_he2 || st.x_chem[I_HEPP, k - 1] >= 0.90)
-                L_adj = 0.95 * face_area(st.r[k - 1], sph) * st.F[g, k - 1]
-                if L_adj > 0.0
-                    dV_m1 = zone_volume(st.r[k - 1], st.r[k], sph)
-                    T_m4  = clamp(st.T[k - 1], 6.0e3, 6.0e4) / 1.0e4
-                    nHm1  = st.rho[k - 1] * X_k / M_H
-                    nHem1 = st.rho[k - 1] * Y_k / M_HE
-                    nem1  = nHm1 + (1.0 + st.x_chem[I_HEPP, k - 1]) * nHem1
-                    rec1  = g >= g_he2 ? (1.54e-12 * (T_m4 ^ (-0.80)) * nHem1 * nem1 * dV_m1) :
-                            (g >= g_he1 ? (2.72e-13 * (T_m4 ^ (-0.78)) * nHem1 * nem1 * dV_m1) :
-                                          (2.59e-13 * (T_m4 ^ (-0.80)) * nHm1  * nem1 * dV_m1))
-                    nd_adj = L_adj / hnu_g - rec1
-                    nd_adj > nd_ub && (nd_ub = nd_adj)
-                end
-            end
-            nd_ub > 0.0 || continue
-            nd_g = nd_ub
-            Ndot_in_H += nd_g
-            g >= g_he1 && (Ndot_in_He  += nd_g)
-            g >= g_he2 && (Ndot_in_He2 += nd_g)
-        end
-        dN_H_st   = max(dm_eff - old.dm[k] * old.x_chem[I_HP, k], 0.0) * (X_k / M_H) / dt_s
-        dN_He_st  = max(dm_eff - old.dm[k] * (old.x_chem[I_HEP, k] + old.x_chem[I_HEPP, k]), 0.0) * (Y_k / M_HE) / dt_s
-        dN_He2_st = max(dm_eff - old.dm[k] * old.x_chem[I_HEPP, k], 0.0) * (Y_k / M_HE) / dt_s
+        Ndot_in_H, Ndot_in_He, Ndot_in_He2, f_rt_H_m1 =
+            _bleach_photon_supply(st, cfg, L, k, X_k, Y_k, g_hi, g_he1, g_he2, h_in_ion, he_in_ion, he2_in_ion)
 
-        T_b4   = clamp(st.T[k - 1], 6.0e3, 4.5e4) / 1.0e4
-        aB_H   = 2.59e-13 * (T_b4 ^ (-0.80))
-        aB_He1 = 2.72e-13 * (T_b4 ^ (-0.78))
-        aB_He2 = 1.54e-12 * (T_b4 ^ (-0.80))
+        old_dm_k   = old.dm[k] > 0.0 ? old.dm[k] : dm_eff
+        old_xHp_k  = clamp(old.x_chem[I_HP, k], 0.0, 1.0)
+        old_xHep_k = clamp(old.x_chem[I_HEP, k], 0.0, 1.0)
+        old_xHe2_k = clamp(old.x_chem[I_HEPP, k], 0.0, 1.0)
+        dN_H_st   = max(dm_eff - old_dm_k * old_xHp_k, 0.0) * (X_k / M_H) / dt_s
+        dN_He_st  = max(dm_eff - old_dm_k * min(old_xHep_k + old_xHe2_k, 1.0), 0.0) * (Y_k / M_HE) / dt_s
+        dN_He2_st = max(dm_eff - old_dm_k * old_xHe2_k, 0.0) * (Y_k / M_HE) / dt_s
+
+        T_b_est  = max(st.T[k], 0.88 * st.T[k - 1])
+        T_b4     = clamp(T_b_est, 6.0e3, 4.5e4) / 1.0e4
+        fc_H_k   = min(_balmer_cascade_factor(st, k, dr_k, T_b_est, nH_k, nHe_k, nH_k + nHe_k, g_hi, g_he1, g_he2, 1),
+                       max(2.5 * f_rt_H_m1, 1.0e-4))
+        fc_He1_k = _balmer_cascade_factor(st, k, dr_k, T_b_est, nH_k, nHe_k, nH_k + nHe_k, g_hi, g_he1, g_he2, 2)
+        fc_He2_k = _balmer_cascade_factor(st, k, dr_k, T_b_est, nH_k, nHe_k, ne_full,      g_hi, g_he1, g_he2, 3)
+        aB_H     = fc_H_k   * 2.59e-13 * (T_b4 ^ (-0.80))
+        aB_He1   = fc_He1_k * 2.72e-13 * (T_b4 ^ (-0.78))
+        aB_He2   = fc_He2_k * 1.54e-12 * (T_b4 ^ (-0.80))
         Ndot_req_H   = θ * (aB_H   * nH_k  * (nH_k + nHe_k) * dVk + dN_H_adv)   + dN_H_st
         Ndot_req_He  = θ * (aB_He1 * nHe_k * (nH_k + nHe_k) * dVk + dN_He_adv)  + dN_He_st
         Ndot_req_He2 = θ * (aB_He2 * nHe_k * ne_full        * dVk + dN_He2_adv) + dN_He2_st
 
-        # ModelAtom two-step Balmer + LyC photon-budget gate:
-        # `Ndot_req_H` already uses Case-B recombination `α_B` (on-the-spot ground-state diffuse LyC cancelled).
-        # Non-LyC two-step Balmer + collisional ionization `S_non_lyc = max(S_eff - Γ_1, 0)` can supplement
-        # incoming LyC photons by at most its upper-branch bleached rate `θ * S_non_lyc * cH_bleach * nH_k * dVk`,
-        # never bypassing Case-B Strömgren recombination balance in an equilibrium outer H II boundary.
         cH_bleach_tar = min(5.0e-4, 0.25 * max(cH_cur, 1.0e-12))
         S_non_lyc_k   = has_cr ? max(cr.H.S_eff - cr.H.Γ_1, 0.0) : 0.0
         Ndot_bal_H    = θ * S_non_lyc_k * (cH_bleach_tar * nH_k) * dVk
@@ -758,32 +828,48 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
         h_bleach   = h_cand   && ((Ndot_in_H + Ndot_bal_H) > Ndot_req_H)
         he_bleach  = he_cand  && (Ndot_in_He  > Ndot_req_He)
         he2_bleach = he2_cand && (Ndot_in_He2 > Ndot_req_He2)
-        do_h   = h_bleach  || (h_in_ion  && (cH_cur  <= 1.0e-4 || Ndot_in_H  > Ndot_req_H))
-        do_he1 = do_h && (he_bleach  || (he_in_ion  && (cHe_cur  <= 1.0e-4 || Ndot_in_He  > Ndot_req_He)))
-        do_he2 = do_he1 && g_he2 > g_he1 && (he2_bleach || (he2_in_ion && (cHe2_cur <= 1.0e-4 || Ndot_in_He2 > Ndot_req_He2)))
-        (do_h && (h_bleach || he_bleach || he2_bleach)) || continue
+        h_already_ion   = h_in_ion  && (!h_unbleached  || cH_cur  <= 2.0e-2)
+        he1_already_ion = he_in_ion && (!he_unbleached || cHe_cur <= 2.0e-2)
+        do_h   = h_bleach
+        do_he1 = (do_h || h_already_ion) && (he_bleach || (he2_bleach && he_in_ion && Ndot_in_He > Ndot_req_He))
+        do_he2 = (do_he1 || (h_already_ion && he1_already_ion)) && g_he2 > g_he1 && he2_bleach
+        (do_h || do_he1 || do_he2) || continue
 
-        # Under linear stage chemistry (`xθ = θ * xn + (1 - θ) * x_old`, shared by both VEF and M1),
-        # Stage 1 (`θ < 1`) pins `cH_θ >= (1 - θ) * cH_old`. When that midpoint neutral column remains
-        # optically thick in LyC while ionizing photons genuinely exceed Case-B Strömgren demand
-        # (`> 1.25 * Ndot_req_H`), no bleached root exists at `θ < 1`; signal `Trbdf2` to cross via `θ = 1` BE.
-        if θ < 1.0 && h_bleach
-            tau_lock = (1.0 - θ) * cH_old * nH_0 * dr_k * 6.3e-18
-            if tau_lock > 2.0
-                if cH_old <= 0.25 && (Ndot_in_H + Ndot_bal_H) > 1.25 * Ndot_req_H
-                    fold_seen = true
+        if θ < 1.0
+            Ndot_req_H_be   = (aB_H   * nH_k  * (nH_k + nHe_k) * dVk + dN_H_adv)   + dN_H_st
+            Ndot_req_He_be  = (aB_He1 * nHe_k * (nH_k + nHe_k) * dVk + dN_He_adv)  + dN_He_st
+            Ndot_req_He2_be = (aB_He2 * nHe_k * ne_full        * dVk + dN_He2_adv) + dN_He2_st
+            Ndot_bal_H_be   = S_non_lyc_k * (cH_bleach_tar * nH_k) * dVk
+            if do_h && (1.0 - θ) * cH_old * nH_0 * dr_k * 6.3e-18 > 2.0
+                (Ndot_in_H + Ndot_bal_H_be) > 1.15 * Ndot_req_H_be && (fold_seen = true)
+                do_h = false
+                if !h_already_ion
+                    do_he1 = false
+                    do_he2 = false
                 end
-                continue
             end
+            if do_he1
+                cHe_old_k = clamp(1.0 - old_xHep_k - old_xHe2_k, 0.0, 1.0)
+                if (1.0 - θ) * cHe_old_k * nHe_0 * dr_k * 7.4e-18 > 2.0
+                    Ndot_in_He > 1.15 * Ndot_req_He_be && (fold_seen = true)
+                    do_he1 = false
+                    !he1_already_ion && (do_he2 = false)
+                end
+            end
+            if do_he2 && (1.0 - θ) * (1.0 - old_xHe2_k) * nHe_0 * dr_k * 1.58e-18 > 2.0
+                Ndot_in_He2 > 1.15 * Ndot_req_He2_be && (fold_seen = true)
+                do_he2 = false
+            end
+            (do_h || do_he1 || do_he2) || continue
         end
 
         st_pre_lift === nothing && (st_pre_lift = copy(st))
-        rk_m1   = st.r[k - 1]
-        rk      = st.r[k]
-        rk1     = max(st.r[k + 1], 1.0e-30)
-        dil_in  = (sph && rk_m1 > 0.0 && rk > 0.0) ? clamp((rk_m1 / rk)^2, 0.1, 1.0) : 1.0
-        dil     = (sph && rk > 0.0) ? clamp((rk / rk1)^2, 0.1, 1.0) : 0.5
-        if do_h && (h_bleach || cH_cur > 1.0e-4)
+        rk_m1  = st.r[k - 1]
+        rk     = st.r[k]
+        rk1    = max(st.r[k + 1], 1.0e-30)
+        dil_in = (sph && rk_m1 > 0.0 && rk > 0.0) ? clamp((rk_m1 / rk)^2, 0.1, 1.0) : 1.0
+        dil    = (sph && rk > 0.0) ? clamp((rk / rk1)^2, 0.1, 1.0) : 0.5
+        if do_h
             for g in g_lw:min(g_he1 - 1, L.ng)
                 if g < g_hi
                     st.E[g, k] = max(st.E[g, k], 0.85 * dil * st.E[g, k - 1])
@@ -806,7 +892,7 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
                 end
             end
         end
-        if do_he1 && (he_bleach || cHe_cur > 1.0e-4)
+        if do_he1
             g_top1 = g_he2 > g_he1 ? (g_he2 - 1) : L.ng
             for g in g_he1:g_top1
                 F_orig_k = st.F[g, k]
@@ -854,8 +940,9 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             else
                 (aB_bH * ne_b + rate_H_adv) / max(Gam_HI + rate_out_adv, 1.0e-30)
             end
-            cH_up = clamp(cH_eq, 1.0e-12, min(1.0e-4, 0.25 * max(cH_cur, 1.0e-12)))
-            if cH_up < cH_cur && cH_eq < min(5.0e-4, 0.25 * max(cH_cur, 1.0e-12))
+            cH_frac_cap = cH_cur < 1.0e-3 ? 0.50 : 0.25
+            cH_up = clamp(cH_eq, 1.0e-12, min(5.0e-4, cH_frac_cap * max(cH_cur, 1.0e-12)))
+            if cH_up < cH_cur && cH_eq < min(2.5e-3, cH_frac_cap * max(cH_cur, 1.0e-12))
                 xH2_up = min(st.x_chem[I_H2, k], 1.0e-20)
                 st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - xH2_up - cH_up, xH2_up, ug)
                 if L.ns >= 6
@@ -886,19 +973,218 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             end
         end
         st.T[k] = max(st.T[k], T_b)
-        if h_bleach && cH_cur > 1.0e-4
+        if do_h
             push!(lifted_h_zones, k)
             push!(cH_pre_lift, cH_cur)
             push!(he1_also_lifted, do_he1 || do_he2)
             push!(rate_H_adv_zs, rate_H_adv)
             push!(rate_out_adv_zs, rate_out_adv)
-        elseif do_he2
+        end
+        if do_he2
             push!(lifted_he_zones, (k, true, cHe2_cur, rate_He2_adv, rate_out_adv))
         elseif do_he1
             push!(lifted_he_zones, (k, false, cHe_cur, rate_He_adv, rate_out_adv))
         end
         lifted = true
     end
+    return (lifted, fold_seen, st_pre_lift)
+end
+
+@noinline function _refine_bleaching_ifront_qss!(st::SimState, old::OldStageData, L::EqLayout,
+                                                 dt::Float64, θ::Float64, underflow_guard::Float64,
+                                                 lifted_h_zones::Vector{Int},
+                                                 cH_pre_lift::Vector{Float64},
+                                                 he1_also_lifted::Vector{Bool},
+                                                 rate_H_adv_zs::Vector{Float64},
+                                                 rate_out_adv_zs::Vector{Float64},
+                                                 lifted_he_zones::Vector{Tuple{Int,Bool,Float64,Float64,Float64}})::Tuple{Bool,Bool}
+    (isempty(lifted_h_zones) && isempty(lifted_he_zones)) && return (true, false)
+    has_nuc = L.ny == NNUC_NS && st.nnuc == NNUC_NS
+    rws     = _resid_ws(Float64, st.nz, L.ng, L.ns, has_nuc ? NNUC_NS : 0)
+    length(rws.cr_trips) == st.nz || return (true, false)
+    ug          = max(underflow_guard, 1.0e-300)
+    dt_s        = max(dt, 1.0e-30)
+    θ_dt        = max(θ, 1.0e-6) * dt_s
+    refined_qss = false
+    @inbounds for idx_z in eachindex(lifted_h_zones)
+        k    = lifted_h_zones[idx_z]
+        cr_b = rws.cr_trips[k]
+        cr_b === nothing && continue
+        r_adv_h = rate_H_adv_zs[idx_z]
+        r_out_k = rate_out_adv_zs[idx_z]
+        if cr_b.H.S_eff > 0.0
+            cH_old_k  = clamp(1.0 - old.x_chem[I_HP, k] - old.x_chem[I_H2, k], 0.0, 1.0)
+            α_b       = max(cr_b.H.α_eff_ne, 0.0)
+            cH_b      = (cH_old_k + θ_dt * (α_b + r_adv_h)) / (1.0 + θ_dt * (cr_b.H.S_eff + α_b + r_out_k))
+            cH_pre_z  = cH_pre_lift[idx_z]
+            cH_fcap_z = cH_pre_z < 1.0e-3 ? 0.50 : 0.25
+            if !(cH_b < min(2.5e-3, cH_fcap_z * max(cH_pre_z, 1.0e-12)))
+                return (false, false)
+            end
+            if θ == 1.0
+                cH_up  = clamp(cH_b, 1.0e-12, 2.0e-3)
+                xH2_up = min(st.x_chem[I_H2, k], 1.0e-20)
+                st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - xH2_up - cH_up, xH2_up, ug)
+                if L.ns >= 6
+                    xHD_up = min(st.x_chem[I_HD, k], 1.0e-20)
+                    st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(1.0 - xHD_up - cH_up, xHD_up, ug)
+                end
+                refined_qss = true
+            end
+        end
+        if θ == 1.0 && !he1_also_lifted[idx_z] && cr_b.He1.S_eff > 0.0 && st.x_chem[I_HEPP, k] < 1.0e-4
+            xHep_old_k = clamp(old.x_chem[I_HEP, k], 0.0, 1.0)
+            α_he_b     = max(cr_b.He1.α_eff_ne, 0.0)
+            xHep_b     = (xHep_old_k + dt_s * cr_b.He1.S_eff) / (1.0 + dt_s * (cr_b.He1.S_eff + α_he_b + r_out_k))
+            xHepp_cur  = min(st.x_chem[I_HEPP, k], 0.5)
+            st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(clamp(xHep_b, ug, 1.0 - xHepp_cur - ug), xHepp_cur, ug)
+            refined_qss = true
+        end
+    end
+    @inbounds for (k, is_he2, c_pre, r_adv_he, r_out_k) in lifted_he_zones
+        cr_b = rws.cr_trips[k]
+        cr_b === nothing && continue
+        if is_he2 && cr_b.He2.S_eff > 0.0
+            cHe2_old_k = clamp(1.0 - old.x_chem[I_HEPP, k], 0.0, 1.0)
+            α_2        = max(cr_b.He2.α_eff_ne, 0.0)
+            cHe2_b     = (cHe2_old_k + θ_dt * (α_2 + r_adv_he)) / (1.0 + θ_dt * (cr_b.He2.S_eff + α_2 + r_out_k))
+            if !(cHe2_b < min(5.0e-3, 0.35 * max(c_pre, 1.0e-12)))
+                return (false, false)
+            end
+            if θ == 1.0
+                xHep_up = clamp(cHe2_b, 1.0e-11, 2.0e-3)
+                cHe1_r  = cr_b.He1.S_eff > 0.0 ? clamp(max(cr_b.He1.α_eff_ne, 0.0) / cr_b.He1.S_eff, 1.0e-14, 1.0e-4) : 1.0e-12
+                cHe_up  = clamp(cHe1_r * xHep_up, 1.0e-14, 1.0e-5)
+                st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(xHep_up, 1.0 - xHep_up - cHe_up, ug)
+                refined_qss = true
+            end
+        elseif !is_he2 && cr_b.He1.S_eff > 0.0
+            cHe_old_k = clamp(1.0 - old.x_chem[I_HEP, k] - old.x_chem[I_HEPP, k], 0.0, 1.0)
+            α_1       = max(cr_b.He1.α_eff_ne, 0.0)
+            cHe_b     = (cHe_old_k + θ_dt * (α_1 + r_adv_he)) / (1.0 + θ_dt * (cr_b.He1.S_eff + α_1 + r_out_k))
+            if !(cHe_b < min(2.0e-3, 0.35 * max(c_pre, 1.0e-12)))
+                return (false, false)
+            end
+            if θ == 1.0
+                cHe_up    = clamp(cHe_b, 1.0e-12, 1.0e-3)
+                xHepp_cur = min(st.x_chem[I_HEPP, k], 1.0 - 2.0 * cHe_up)
+                st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(1.0 - xHepp_cur - cHe_up, xHepp_cur, ug)
+                refined_qss = true
+            end
+        end
+    end
+    return (true, refined_qss)
+end
+
+@noinline function _check_bleaching_ifront_merit(nk::NKWorkspace, L::EqLayout,
+                                                 lifted_h_zones::Vector{Int},
+                                                 lifted_he_zones::Vector{Tuple{Int,Bool,Float64,Float64,Float64}},
+                                                 row_mer::Vector{Float64}, w_row::Vector{Float64},
+                                                 merit0::Float64)::Bool
+    skip_kb = falses(nk.nb)
+    for kz in lifted_h_zones
+        skip_kb[kz] = true
+        kz + 1 <= nk.nb && (skip_kb[kz + 1] = true)
+        kz > 1 && (skip_kb[kz - 1] = true)
+        kz > 2 && (skip_kb[kz - 2] = true)
+    end
+    for (kz, _, _, _, _) in lifted_he_zones
+        skip_kb[kz] = true
+        kz + 1 <= nk.nb && (skip_kb[kz + 1] = true)
+        kz > 1 && (skip_kb[kz - 1] = true)
+        kz > 2 && (skip_kb[kz - 2] = true)
+    end
+    m2_lift = 0.0
+    @inbounds for kb in 1:nk.nb
+        skip_kb[kb] && continue
+        r0 = (kb - 1) * L.neqn
+        for eq in 1:L.neqn
+            i = r0 + eq
+            s = row_mer[i]
+            r_sc = w_row[i] * (s > 0.0 ? nk.R_try[i] / s : nk.R_try[i])
+            m2_lift += r_sc * r_sc
+        end
+    end
+    merit_lift = sqrt(m2_lift)
+    return isfinite(merit_lift) && merit_lift <= max(10.0 * merit0, 0.25)
+end
+
+@noinline function _lift_recomb_ifront_scan!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, L::EqLayout,
+                                             underflow_guard::Float64,
+                                             row_mer::Union{Nothing,Vector{Float64}},
+                                             w_row::Union{Nothing,Vector{Float64}})
+    edges = cfg.radiation.edges_ev
+    g_hi  = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 15.0) + 1, 1, L.ng)
+    ug    = max(underflow_guard, 1.0e-300)
+    lifted = false
+    st_pre_lift::Union{Nothing,SimState} = nothing
+    @inbounds for k in 2:st.nz
+        if st.x_chem[I_HP, k] > 0.50 && st.x_chem[I_HP, k - 1] < 0.20 &&
+           st.T[k - 1] < 8500.0 && st.T[k] < 3.5e4 && st.rho[k] * (st.r[k + 1] - st.r[k]) < 1.0e3
+            off   = (k - 1) * L.neqn
+            eq_eh = L.iE0 + 2 * g_hi - 1
+            if row_mer !== nothing && w_row !== nothing
+                z_res = 0.0
+                for eq_z in (L.it, eq_eh, L.ix0 + I_HP)
+                    idx_z = off + eq_z
+                    sz = row_mer[idx_z]
+                    vz = (sz > 0.0 ? abs(nk.R0[idx_z]) / sz : abs(nk.R0[idx_z])) * w_row[idx_z]
+                    vz > z_res && (z_res = vz)
+                end
+                z_res > 1.0e-3 || continue
+            end
+            d_eh  = nk.gdir[off + eq_eh]
+            d_xh  = nk.gdir[off + L.ix0 + I_HP]
+            if d_xh < -0.50 || d_eh < -1.50
+                st_pre_lift === nothing && (st_pre_lift = copy(st))
+                T_rec = clamp(st.T[k - 1], 3500.0, 6500.0)
+                st.T[k] = min(st.T[k], T_rec)
+                st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_H2, k], 1.0e-6), ug)
+                st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(1.0e-8, 1.0e-16, ug)
+                if L.ns >= 6
+                    st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_HD, k], 1.0e-6), ug)
+                end
+                for g in g_hi:L.ng
+                    st.E[g, k] = min(st.E[g, k], max(st.E[g, k - 1], ug))
+                    g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
+                end
+                lifted = true
+            end
+        end
+    end
+    return (lifted, st_pre_lift)
+end
+
+"""
+Lift a zone stalled at a discrete Eulerian photoionization-bleaching S-curve fold (`α_acc ≪ 1`, `merit1 ≈ merit0`,
+while the exact GMRES Newton direction `nk.gdir` commands simultaneous `> 12×` ionizing-radiation + ionization jump
+from an already-ionized interior neighbor `k - 1`, AND the physical incoming ionizing photon supply across face `k`
+exceeds Case-B recombination + neutral-column ionization over `θ dt`) across the half-ionized opacity barrier onto
+the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `residual!` are untouched).
+"""
+@noinline function _lift_bleaching_ifront_guess!(st::SimState, old::OldStageData, nk::NKWorkspace, cfg::TitanConfig,
+                                                 L::EqLayout, dt::Float64, θ::Float64, underflow_guard::Float64;
+                                                 sc_it::Union{Nothing,NewtonScales} = nothing,
+                                                 bc::Union{Nothing,BoundarySpec} = nothing,
+                                                 δ_zero::Union{Nothing,Vector{Float64}} = nothing,
+                                                 u_grid_prescribed = nothing,
+                                                 row_mer::Union{Nothing,Vector{Float64}} = nothing,
+                                                 w_row::Union{Nothing,Vector{Float64}} = nothing,
+                                                 merit0::Float64 = Inf,
+                                                 bleach_lifted_mask::Union{Nothing,Vector{UInt8}} = nothing)
+    (L.ng >= 3 && L.ns >= 4 && cfg.radiation.enabled && cfg.microphysics.kinetics == :primordial_coupled) || return false
+    rho_outer_bc    = (bc !== nothing && bc.rho_outer > 0.0) ? bc.rho_outer : 0.0
+    lifted_h_zones  = Int[]
+    cH_pre_lift     = Float64[]
+    he1_also_lifted = Bool[]
+    rate_H_adv_zs   = Float64[]
+    rate_out_adv_zs = Float64[]
+    lifted_he_zones = Tuple{Int,Bool,Float64,Float64,Float64}[]
+
+    lifted, fold_seen, st_pre_lift = _lift_bleaching_ifront_scan!(
+        st, old, nk, cfg, L, dt, θ, underflow_guard, rho_outer_bc, row_mer, w_row, bleach_lifted_mask,
+        lifted_h_zones, cH_pre_lift, he1_also_lifted, rate_H_adv_zs, rate_out_adv_zs, lifted_he_zones)
+
     if lifted && sc_it !== nothing && bc !== nothing && δ_zero !== nothing
         ok_qss = try
             residual!(nk.R_try, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed)
@@ -910,165 +1196,55 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
             st_pre_lift !== nothing && copyto!(st, st_pre_lift)
             return false
         end
-        refined_qss = false
-        if (!isempty(lifted_h_zones) || !isempty(lifted_he_zones)) && has_rws
-            θ_dt = max(θ, 1.0e-6) * dt_s
-            @inbounds for idx_z in eachindex(lifted_h_zones)
-                k    = lifted_h_zones[idx_z]
-                cr_b = rws.cr_trips[k]
-                cr_b === nothing && continue
-                r_adv_h = rate_H_adv_zs[idx_z]
-                r_out_k = rate_out_adv_zs[idx_z]
-                if cr_b.H.S_eff > 0.0
-                    cH_old_k = clamp(1.0 - old.x_chem[I_HP, k] - old.x_chem[I_H2, k], 0.0, 1.0)
-                    α_b      = max(cr_b.H.α_eff_ne, 0.0)
-                    cH_b     = (cH_old_k + θ_dt * (α_b + r_adv_h)) / (1.0 + θ_dt * (cr_b.H.S_eff + α_b + r_out_k))
-                    if !(cH_b < min(5.0e-4, 0.25 * max(cH_pre_lift[idx_z], 1.0e-12)))
-                        st_pre_lift !== nothing && copyto!(st, st_pre_lift)
-                        return false
-                    end
-                    if θ == 1.0
-                        cH_up  = clamp(cH_b, 1.0e-12, 5.0e-4)
-                        xH2_up = min(st.x_chem[I_H2, k], 1.0e-20)
-                        st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0 - xH2_up - cH_up, xH2_up, ug)
-                        if L.ns >= 6
-                            xHD_up = min(st.x_chem[I_HD, k], 1.0e-20)
-                            st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(1.0 - xHD_up - cH_up, xHD_up, ug)
-                        end
-                        refined_qss = true
-                    end
-                end
-                if θ == 1.0 && !he1_also_lifted[idx_z] && cr_b.He1.S_eff > 0.0 && st.x_chem[I_HEPP, k] < 1.0e-4
-                    xHep_old_k = clamp(old.x_chem[I_HEP, k], 0.0, 1.0)
-                    α_he_b     = max(cr_b.He1.α_eff_ne, 0.0)
-                    xHep_b     = (xHep_old_k + dt_s * cr_b.He1.S_eff) / (1.0 + dt_s * (cr_b.He1.S_eff + α_he_b + r_out_k))
-                    xHepp_cur  = min(st.x_chem[I_HEPP, k], 0.5)
-                    st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(clamp(xHep_b, ug, 1.0 - xHepp_cur - ug), xHepp_cur, ug)
-                    refined_qss = true
-                end
-            end
-            @inbounds for (k, is_he2, c_pre, r_adv_he, r_out_k) in lifted_he_zones
-                cr_b = rws.cr_trips[k]
-                cr_b === nothing && continue
-                if is_he2 && cr_b.He2.S_eff > 0.0
-                    cHe2_old_k = clamp(1.0 - old.x_chem[I_HEPP, k], 0.0, 1.0)
-                    α_2        = max(cr_b.He2.α_eff_ne, 0.0)
-                    cHe2_b     = (cHe2_old_k + θ_dt * (α_2 + r_adv_he)) / (1.0 + θ_dt * (cr_b.He2.S_eff + α_2 + r_out_k))
-                    if !(cHe2_b < min(5.0e-3, 0.35 * max(c_pre, 1.0e-12)))
-                        st_pre_lift !== nothing && copyto!(st, st_pre_lift)
-                        return false
-                    end
-                    if θ == 1.0
-                        xHep_up = clamp(cHe2_b, 1.0e-11, 2.0e-3)
-                        cHe1_r  = cr_b.He1.S_eff > 0.0 ? clamp(max(cr_b.He1.α_eff_ne, 0.0) / cr_b.He1.S_eff, 1.0e-14, 1.0e-4) : 1.0e-12
-                        cHe_up  = clamp(cHe1_r * xHep_up, 1.0e-14, 1.0e-5)
-                        st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(xHep_up, 1.0 - xHep_up - cHe_up, ug)
-                        refined_qss = true
-                    end
-                elseif !is_he2 && cr_b.He1.S_eff > 0.0
-                    cHe_old_k = clamp(1.0 - old.x_chem[I_HEP, k] - old.x_chem[I_HEPP, k], 0.0, 1.0)
-                    α_1       = max(cr_b.He1.α_eff_ne, 0.0)
-                    cHe_b     = (cHe_old_k + θ_dt * (α_1 + r_adv_he)) / (1.0 + θ_dt * (cr_b.He1.S_eff + α_1 + r_out_k))
-                    if !(cHe_b < min(2.0e-3, 0.35 * max(c_pre, 1.0e-12)))
-                        st_pre_lift !== nothing && copyto!(st, st_pre_lift)
-                        return false
-                    end
-                    if θ == 1.0
-                        cHe_up    = clamp(cHe_b, 1.0e-12, 1.0e-3)
-                        xHepp_cur = min(st.x_chem[I_HEPP, k], 1.0 - 2.0 * cHe_up)
-                        st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(1.0 - xHepp_cur - cHe_up, xHepp_cur, ug)
-                        refined_qss = true
-                    end
-                end
-            end
-            if refined_qss
-                ok_qss = try
-                    residual!(nk.R_try, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed)
-                    all(isfinite, nk.R_try)
-                catch e
-                    e isa EOSConvergenceError ? false : rethrow()
-                end
-                if !ok_qss
-                    st_pre_lift !== nothing && copyto!(st, st_pre_lift)
-                    return false
-                end
-            end
+        keep_ok, refined_qss = _refine_bleaching_ifront_qss!(
+            st, old, L, dt, θ, underflow_guard,
+            lifted_h_zones, cH_pre_lift, he1_also_lifted, rate_H_adv_zs, rate_out_adv_zs, lifted_he_zones)
+        if !keep_ok
+            st_pre_lift !== nothing && copyto!(st, st_pre_lift)
+            return false
         end
-        if row_mer !== nothing && w_row !== nothing && isfinite(merit0) && merit0 > 0.0
-            skip_kb = falses(nk.nb)
-            for kz in lifted_h_zones
-                skip_kb[kz] = true
-                kz + 1 <= nk.nb && (skip_kb[kz + 1] = true)
-                kz > 1 && (skip_kb[kz - 1] = true)
-            end
-            for (kz, _, _, _, _) in lifted_he_zones
-                skip_kb[kz] = true
-                kz + 1 <= nk.nb && (skip_kb[kz + 1] = true)
-                kz > 1 && (skip_kb[kz - 1] = true)
-            end
-            m2_lift = 0.0
-            @inbounds for kb in 1:nk.nb
-                skip_kb[kb] && continue
-                r0 = (kb - 1) * L.neqn
-                for eq in 1:L.neqn
-                    i = r0 + eq
-                    s = row_mer[i]
-                    r_sc = w_row[i] * (s > 0.0 ? nk.R_try[i] / s : nk.R_try[i])
-                    m2_lift += r_sc * r_sc
-                end
-            end
-            merit_lift = sqrt(m2_lift)
-            if !isfinite(merit_lift) || merit_lift > max(10.0 * merit0, 0.25)
-                st_pre_lift !== nothing && copyto!(st, st_pre_lift)
-                return false
-            end
-        end
-    end
-    if !lifted
-        @inbounds for k in 2:st.nz
-            if st.x_chem[I_HP, k] > 0.50 && st.x_chem[I_HP, k - 1] < 0.20 &&
-               st.T[k - 1] < 8500.0 && st.T[k] < 3.5e4 && st.rho[k] * (st.r[k + 1] - st.r[k]) < 1.0e3
-                off   = (k - 1) * L.neqn
-                eq_eh = L.iE0 + 2 * g_hi - 1
-                if row_mer !== nothing && w_row !== nothing
-                    z_res = 0.0
-                    for eq_z in (L.it, eq_eh, L.ix0 + I_HP)
-                        idx_z = off + eq_z
-                        sz = row_mer[idx_z]
-                        vz = (sz > 0.0 ? abs(nk.R0[idx_z]) / sz : abs(nk.R0[idx_z])) * w_row[idx_z]
-                        vz > z_res && (z_res = vz)
-                    end
-                    z_res > 1.0e-3 || continue
-                end
-                d_eh  = nk.gdir[off + eq_eh]
-                d_xh  = nk.gdir[off + L.ix0 + I_HP]
-                if d_xh < -0.50 || d_eh < -1.50
-                    st_pre_lift === nothing && (st_pre_lift = copy(st))
-                    T_rec = clamp(st.T[k - 1], 3500.0, 6500.0)
-                    st.T[k] = min(st.T[k], T_rec)
-                    st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_H2, k], 1.0e-6), ug)
-                    st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(1.0e-8, 1.0e-16, ug)
-                    if L.ns >= 6
-                        st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_HD, k], 1.0e-6), ug)
-                    end
-                    for g in g_hi:L.ng
-                        st.E[g, k] = min(st.E[g, k], max(st.E[g, k - 1], ug))
-                        g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
-                    end
-                    lifted = true
-                end
-            end
-        end
-        if lifted && sc_it !== nothing && bc !== nothing && δ_zero !== nothing
-            ok_rec = try
+        if refined_qss
+            ok_qss = try
                 residual!(nk.R_try, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed)
                 all(isfinite, nk.R_try)
             catch e
                 e isa EOSConvergenceError ? false : rethrow()
             end
-            if !ok_rec
+            if !ok_qss
                 st_pre_lift !== nothing && copyto!(st, st_pre_lift)
                 return false
+            end
+        end
+        if row_mer !== nothing && w_row !== nothing && isfinite(merit0) && merit0 > 0.0
+            if !_check_bleaching_ifront_merit(nk, L, lifted_h_zones, lifted_he_zones, row_mer, w_row, merit0)
+                st_pre_lift !== nothing && copyto!(st, st_pre_lift)
+                return false
+            end
+        end
+    end
+    if lifted && bleach_lifted_mask !== nothing
+        @inbounds for kz in lifted_h_zones
+            kz <= length(bleach_lifted_mask) && (bleach_lifted_mask[kz] |= 0x01)
+        end
+        @inbounds for (kz, is_he2, _, _, _) in lifted_he_zones
+            kz <= length(bleach_lifted_mask) && (bleach_lifted_mask[kz] |= (is_he2 ? 0x04 : 0x02))
+        end
+    end
+    if !lifted
+        lifted_rec, st_pre_rec = _lift_recomb_ifront_scan!(st, nk, cfg, L, underflow_guard, row_mer, w_row)
+        if lifted_rec
+            lifted = true
+            if sc_it !== nothing && bc !== nothing && δ_zero !== nothing
+                ok_rec = try
+                    residual!(nk.R_try, δ_zero, st, old, sc_it, cfg, bc, L, dt, θ; u_grid_prescribed)
+                    all(isfinite, nk.R_try)
+                catch e
+                    e isa EOSConvergenceError ? false : rethrow()
+                end
+                if !ok_rec
+                    st_pre_rec !== nothing && copyto!(st, st_pre_rec)
+                    return false
+                end
             end
         end
     end
@@ -1077,3 +1253,12 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
     end
     return lifted
 end
+
+precompile(_balmer_cascade_factor, (SimState, Int, Float64, Float64, Float64, Float64, Float64, Int, Int, Int, Int))
+precompile(_bleach_photon_supply, (SimState, TitanConfig, EqLayout, Int, Float64, Float64, Int, Int, Int, Bool, Bool, Bool))
+precompile(_lift_bleaching_ifront_scan!, (SimState, OldStageData, NKWorkspace, TitanConfig, EqLayout, Float64, Float64, Float64, Float64, Vector{Float64}, Vector{Float64}, Vector{UInt8}, Vector{Int}, Vector{Float64}, Vector{Bool}, Vector{Float64}, Vector{Float64}, Vector{Tuple{Int,Bool,Float64,Float64,Float64}}))
+precompile(_lift_bleaching_ifront_scan!, (SimState, OldStageData, NKWorkspace, TitanConfig, EqLayout, Float64, Float64, Float64, Float64, Nothing, Nothing, Nothing, Vector{Int}, Vector{Float64}, Vector{Bool}, Vector{Float64}, Vector{Float64}, Vector{Tuple{Int,Bool,Float64,Float64,Float64}}))
+precompile(_refine_bleaching_ifront_qss!, (SimState, OldStageData, EqLayout, Float64, Float64, Float64, Vector{Int}, Vector{Float64}, Vector{Bool}, Vector{Float64}, Vector{Float64}, Vector{Tuple{Int,Bool,Float64,Float64,Float64}}))
+precompile(_check_bleaching_ifront_merit, (NKWorkspace, EqLayout, Vector{Int}, Vector{Tuple{Int,Bool,Float64,Float64,Float64}}, Vector{Float64}, Vector{Float64}, Float64))
+precompile(_lift_recomb_ifront_scan!, (SimState, NKWorkspace, TitanConfig, EqLayout, Float64, Vector{Float64}, Vector{Float64}))
+precompile(_lift_recomb_ifront_scan!, (SimState, NKWorkspace, TitanConfig, EqLayout, Float64, Nothing, Nothing))
