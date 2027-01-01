@@ -110,10 +110,10 @@ end
 @inline _loss(w,a,U) = 2.0 * U * w / a
 @inline _contrast(w,a,U,sup) = sup - _loss(w,a,U)
 
-@inline function tdc_local(w, a, U, sup, ℓ, par::TDCPar, inv_cs2 = zero(w))
+@inline function tdc_local(w, a, U, sup, ℓ, par::TDCPar, inv_cs2 = zero(w), vflow = zero(w))
     w2   = w * w
     m2   = w2 * inv_cs2
-    drag = par.A_d * w2 * (1.0 + par.α_lp * (m2 * m2 * m2))
+    drag = par.A_d * (w2 * (1.0 + par.α_lp * (m2 * m2 * m2)) + vflow * w)
     return (par.A_s * a * a * _contrast(w,a,U,sup) - drag) / ℓ
 end
 
@@ -168,7 +168,7 @@ struct TDCGeom{Vr,VA,Vm,Vmo,Vdm,VdV}
     dVdt::VdV   # zone volume rate of change (A_{k+1} u_{k+1} - A_k u_k) (nz)
 end
 
-struct TDCBack{Va,VU,Vsup,Vell,Vrho,Vellz,Vics2}
+struct TDCBack{Va,VU,Vsup,Vell,Vrho,Vellz,Vics2,Vvfl}
     a::Va          # interface (nz + 1)
     U::VU          # interface (nz + 1)
     sup::Vsup      # interface (nz + 1)
@@ -176,10 +176,13 @@ struct TDCBack{Va,VU,Vsup,Vell,Vrho,Vellz,Vics2}
     rhoz::Vrho     # zone (nz)
     ellz::Vellz    # zone (nz)
     inv_cs2::Vics2 # interface ρ_j / P_{gas,j} = 1 / c_{T,gas}² (nz + 1)
+    vflow::Vvfl    # interface transonic/supersonic bulk-flow eddy destruction speed [cm s⁻¹] (nz + 1)
 end
 
 TDCBack(a, U, sup, ell, rhoz, ellz) =
-    TDCBack(a, U, sup, ell, rhoz, ellz, zeros(eltype(a), length(a)))
+    TDCBack(a, U, sup, ell, rhoz, ellz, zeros(eltype(a), length(a)), zeros(eltype(a), length(a)))
+TDCBack(a, U, sup, ell, rhoz, ellz, inv_cs2) =
+    TDCBack(a, U, sup, ell, rhoz, ellz, inv_cs2, zeros(eltype(a), length(a)))
 
 """
 Upwinded face value of `w` at zone centre `k` between interfaces `k` (`wlo`) and `k+1` (`whi`).
@@ -230,7 +233,7 @@ function tdc_F!(F, w, wo, G::TDCGeom, B::TDCBack, dt::Float64, par::TDCPar; cen:
         Hh = _diffusion_factor(k, wθ, G, B, par)
         dif = (wθ[k+1]*Hh - wθ[k-1]*Hl) / mθ
         Hl = Hh
-        F[k] = adv - dt * dif - dt * tdc_local(wθ[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par, B.inv_cs2[k])
+        F[k] = adv - dt * dif - dt * tdc_local(wθ[k], B.a[k], B.U[k], B.sup[k], B.ell[k], par, B.inv_cs2[k], B.vflow[k])
     end
     return F
 end

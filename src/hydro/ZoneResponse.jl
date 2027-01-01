@@ -1193,9 +1193,11 @@ end
             kapR_k = χk
             kap_z[k] = lcond ? one(T) / (one(T) / χk + inv_kappa_cond(kcond[k])) : χk
         end
-        # Smooth C∞ optical-depth photon-trapping weight w_rad(τ) = τ² / (1 + τ²) across the parcel gas scale height
-        # H_{P,gas} (Spiegel 1957, ApJ 126, 202; Mihalas & Mihalas 1984 §97): photons free-stream out of optically thin
-        # displaced parcels (τ ≪ 1 => w_rad -> 0) and remain trapped inside optically thick interiors (τ ≫ 1 => w_rad -> 1).
+        # Smooth C∞ dynamic radiative Péclet photon-trapping weight w_rad(Pe_rad) = Pe_rad² / (1 + Pe_rad²) across
+        # the parcel gas scale height H_{P,gas} (Mihalas & Mihalas 1984 §97; Blaes & Socrates 2003): photons remain
+        # trapped inside a moving gas parcel iff t_diff = τ_rad H_{P,gas} / c ≫ t_sound = H_{P,gas} / c_{T,gas}, i.e.,
+        # Pe_rad = τ_rad (c_{T,gas} / c) ≫ 1 (stellar interiors: Pe_rad ~ 10⁵–10⁹ ⟹ w_rad -> 1; leaky radiation-dominated
+        # halos/winds where τ_rad ~ 1–100 but Pe_rad ~ 10⁻⁴ ≪ 1: photons stream out 10⁴× faster than parcel motion ⟹ w_rad -> 0).
         m_ck = 0.5 * (mθ[k] + mθ[k + 1])
         rad_wt_k = if lrad
             rc_k  = rcθ[k]
@@ -1208,8 +1210,12 @@ end
                 rθ[k + 1] - rθ[k]
             end
             τ_rad_k = kapR_k * dθ[k] * hp_gk
-            τ2_k    = τ_rad_k * τ_rad_k
-            τ2_k / (one(T) + τ2_k)
+            pe2_k   = if pval(pθ[k]) > 0.0 && pval(dθ[k]) > 0.0
+                (τ_rad_k * τ_rad_k) * (pθ[k] / (dθ[k] * (C_LIGHT * C_LIGHT)))
+            else
+                zero(T)
+            end
+            pe2_k / (one(T) + pe2_k)
         else
             zero(T)
         end
@@ -1265,6 +1271,7 @@ end
     ell_if     = rws === nothing ? zeros(T, nb) : (fill!(rws.ell_if, zero(T)); rws.ell_if)
     eps_if     = rws === nothing ? zeros(T, nb) : (fill!(rws.eps_if, zero(T)); rws.eps_if)
     inv_cs2_if = rws === nothing ? zeros(T, nb) : (fill!(rws.inv_cs2_if, zero(T)); rws.inv_cs2_if)
+    vflow_if   = rws === nothing ? zeros(T, nb) : (fill!(rws.vflow_if, zero(T)); rws.vflow_if)
     has_g      = rws === nothing ? fill(false, nb) : (fill!(rws.has_g_tdc, false); rws.has_g_tdc)
     fill!(D_if, zero(T))
 
@@ -1296,23 +1303,51 @@ end
         ell_j  = cfg.convection.alpha_mlt * HP_j
         ell_if[j] = ell_j
 
-        inv_cs2_j = (dθ[j - 1] + dθ[j]) / (pθ[j - 1] + pθ[j])
-        f_sub_j = if !cfg.hydro.hydrostatic && cfg.mesh.mode != :lagrangian
-            u_rel_j = rws === nothing ? uθ[j] : rws.ur[j]
-            m2_b = (u_rel_j * u_rel_j) * inv_cs2_j
-            one(T) / (one(T) + m2_b * m2_b * m2_b)
-        else
-            one(T)
-        end
-        sup_j = sup_j * f_sub_j
         a_j, U_j = tdc_ay(ell_j, g_raw, del_j, HP_j, cp_j, rho_j, kap_j, T_j)
+        inv_cs2_j = (dθ[j - 1] + dθ[j]) / (pθ[j - 1] + pθ[j])
+        f_mix_j = one(T)
+        vflow_j = zero(T)
+        if !cfg.hydro.hydrostatic
+            # Equivalence-Principle buoyant pressure-support transform (C∞ analytic):
+            # Archimedean buoyancy acts only through inward-increasing parcel-coupled pressure
+            # g_P = A_j (P_lo - P_hi) / M_j. In hydrostatic equilibrium q_hs = g_P / g_raw ≈ 1;
+            # in free-fall (Du/Dt ≈ -g ⟹ q_hs -> 0) or outward pressure inversions (q_hs <= 0)
+            # effective restoring gravity vanishes/reverses (-N_BV² <= 0).
+            Mj_θ = 0.5 * (dmθ[j - 1] + dmθ[j])
+            if pval(Mj_θ) > 0.0 && pval(Aθ[j]) > 0.0 && pval(P_lo_j) > 0.0 && pval(P_hi_j) > 0.0
+                P_reg = 0.125 * Aθ[j] * (P_lo_j + P_hi_j)
+                q_hs  = (Aθ[j] * (P_lo_j - P_hi_j) + P_reg) / (Mj_θ * g_raw + P_reg)
+                dq_hi = 1.05 - q_hs
+                q_cap = 1.05 - 0.5 * (dq_hi + sqrt(dq_hi * dq_hi + 2.5e-3))
+                q_rad = sqrt(q_cap * q_cap + 2.5e-3)
+                q_pos = 0.5 * (q_cap + q_rad)
+                q_neg = 0.5 * (q_cap - q_rad)
+                s_ab0 = (sup_j * sup_j) / (sqrt(sup_j * sup_j + 1.0e-8) + 1.0e-4)
+                sup_j = q_pos * sup_j + q_neg * s_ab0
+                f_mix_j = q_pos
+            end
+            # Coordinate-invariant bulk-flow Mach suppression, pole-free Foglizzo advective residence
+            # threshold (a_gas² sup_eff > u_b²/(1 + Ma_b²) with a_gas² = (α_MLT²/8) c_{T,gas}²), & eddy destruction:
+            u_b_j = uθ[j]
+            u2_b  = u_b_j * u_b_j
+            if pval(inv_cs2_j) > 0.0
+                m2_b    = u2_b * inv_cs2_j
+                f_sub_j = one(T) / (one(T) + m2_b * m2_b * m2_b)
+                aml2    = max(cfg.convection.alpha_mlt * cfg.convection.alpha_mlt, 1.0e-12)
+                sup_adv = (8.0 / (tdc_par.A_s * aml2)) * (m2_b / (one(T) + m2_b))
+                sup_j   = sup_j * f_sub_j - sup_adv
+                f_mix_j = f_mix_j * f_sub_j
+                vflow_j = (m2_b * u2_b * sqrt(inv_cs2_j)) / sqrt(one(T) + m2_b)
+            end
+        end
         a_if[j]       = a_j
         U_if[j]       = U_j
         sup_if[j]     = sup_j
         eps_if[j]     = cfg.convection.fb_eps * cs_j
         inv_cs2_if[j] = inv_cs2_j
+        vflow_if[j]   = vflow_j
         F_conv[j] = tdc_flux(wθ[j], a_j, U_j, sup_j, ell_j, rho_j, cp_j, T_j, HP_j, tdc_par)
-        D_if[j] = f_sub_j * tdc_dmix(wθ[j], ell_j, cs_j, tdc_par)
+        D_if[j] = f_mix_j * tdc_dmix(wθ[j], ell_j, cs_j, tdc_par)
     end
 
     ell_z = rws === nothing ? Vector{T}(undef, nz) : rws.ell_z
@@ -1332,7 +1367,7 @@ end
         dVdt[k] = Aθ[k + 1] * uθ[k + 1] - Aθ[k] * uθ[k]
     end
     G_tdc = TDCGeom(nz, rθ, Azθ, dmn, dm_old, dmdt, dVdt)
-    B_tdc = TDCBack(a_if, U_if, sup_if, ell_if, dθ, ell_z, inv_cs2_if)
+    B_tdc = TDCBack(a_if, U_if, sup_if, ell_if, dθ, ell_z, inv_cs2_if, vflow_if)
     F_tdc = rws === nothing ? Vector{T}(undef, nb) : rws.F_tdc
     tdc_F!(F_tdc, wn, w_old, G_tdc, B_tdc, dt, tdc_par; wθ, dmθ)
     if lcache !== nothing && length(lcache.f_pos) == nb && (T === Float64 || !lcache.f_pos_valid)
@@ -1781,7 +1816,7 @@ struct _ResidWS{T}
     F_conv::Vector{T}; Q_gas::Vector{T}; R_tdc::Vector{T}; D_if::Vector{T}; C_mix::Vector{T}; F_cond::Vector{T}
     gam1_z::Vector{T}; del_z::Vector{T}; cp_z::Vector{T}; Pambient_z::Vector{T}; cs_z::Vector{T}; kap_z::Vector{T}
     ell_z::Vector{T}; dVdt_tdc::Vector{T}
-    a_if::Vector{T}; U_if::Vector{T}; sup_if::Vector{T}; ell_if::Vector{T}; eps_if::Vector{T}; inv_cs2_if::Vector{T}; F_tdc::Vector{T}
+    a_if::Vector{T}; U_if::Vector{T}; sup_if::Vector{T}; ell_if::Vector{T}; eps_if::Vector{T}; inv_cs2_if::Vector{T}; vflow_if::Vector{T}; F_tdc::Vector{T}
     has_g_tdc::Vector{Bool}
     row_z::Vector{T}; row_f1::Vector{T}; row_f2::Vector{T}
     p_eos_θ::Vector{T}; u_eos_θ::Vector{T}
@@ -1825,7 +1860,7 @@ function _ResidWS(::Type{T}, nz::Int, ng::Int, ns::Int, ny_eff::Int) where {T}
         Vector{T}(undef, nb), Vector{T}(undef, nz), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz), Vector{T}(undef, nz),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
-        Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
+        Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{Bool}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nb), Vector{T}(undef, nb),
         Vector{T}(undef, nz), Vector{T}(undef, nz),
