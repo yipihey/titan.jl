@@ -17,14 +17,14 @@ Base.Experimental.@optlevel 1
 using LinearAlgebra
 using ForwardDiff
 using ForwardDiff: Dual, value, partials
-using ..Constants: C_LIGHT, EV_ERG, M_H, M_HE,
+using ..Constants: C_LIGHT, EV_ERG, M_H, M_HE, G_NEWTON, A_RAD,
                    _NKJvTag, _NKBandTag, _BAND_CHUNK, _NKJvDual, _NKBandDual
 using ..Config: TitanConfig
 using ..State: SimState
 using ..MeshMotion: is_spherical, face_area, zone_volume
 using ..BlockSolver: PentaSolver, factorize!, solve!
 using ..FreeEnergyEOS: EOSConvergenceError
-using ..NucNet: NS as NNUC_NS, I_P, I_D, I_HE3, I_HE4
+using ..NucNet: NS as NNUC_NS, ZZ as NUC_ZZ, AA as NUC_AA, I_P, I_D, I_HE3, I_HE4
 using ..PrimordialNet: I_HP, I_H2, I_HEP, I_HEPP, I_DP, I_HD, unpack_species_softmax
 using ..LinearResponse: LRespCache
 using ..Residuals: fixed_radius, inner_velocity, outer_velocity, NUCLEAR_MIN_T,
@@ -53,6 +53,8 @@ mutable struct NKWorkspace
     δ::Vector{Float64}
     E::NTuple{5,Array{Float64,3}}
     Fjmax::Vector{Float64}   # max_c |∂F_tdc[j]/∂δ_c| (TDC operator inside the FB row j), from the band assembly
+    F0_tdc::Vector{Float64}  # primal TDC operator F_tdc[j] at δ = 0, from the band assembly
+    EF_tdc::NTuple{5,Matrix{Float64}} # banded ∂F_tdc[j]/∂δ_c rows (neqn × nb), from the band assembly
     penta::PentaSolver
     # GMRES Arnoldi buffers
     V::Matrix{Float64}
@@ -73,6 +75,7 @@ mutable struct NKWorkspace
     # Jv is preallocated; unified 25-wide band buffers grow on first use and reuse across iterations.
     δd_jv::Vector{_NKJvDual}
     Rd_jv::Vector{_NKJvDual}
+    Fd_jv::Vector{_NKJvDual}
     δd_band::Vector{_NKBandDual}
     Rd_band::Vector{_NKBandDual}
     Fd_band::Vector{_NKBandDual}
@@ -115,16 +118,17 @@ const NCAUCHY_TOTAL = Threads.Atomic{Int}(0)
 function NKWorkspace(neqn::Int, nb::Int; max_gmres::Int = 40)
     n = neqn * nb
     E = ntuple(_ -> zeros(Float64, neqn, neqn, nb), 5)
+    EF_tdc = ntuple(_ -> zeros(Float64, neqn, nb), 5)
     return NKWorkspace(
         neqn, nb, n,
         zeros(n), zeros(n), zeros(n),
-        E, zeros(nb), PentaSolver(neqn, nb),
+        E, zeros(nb), zeros(nb), EF_tdc, PentaSolver(neqn, nb),
         zeros(n, max_gmres + 1), zeros(n, max_gmres),
         zeros(max_gmres + 1, max_gmres),
         zeros(max_gmres), zeros(max_gmres),
         zeros(max_gmres + 1), zeros(n), zeros(max_gmres),
         zeros(n), zeros(n), zeros(n), zeros(n), zeros(n), zeros(n),
-        Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, n),
+        Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, n), Vector{_NKJvDual}(undef, nb),
         _NKBandDual[], _NKBandDual[], _NKBandDual[],
         ones(n), ones(n), ones(n), ones(n), zeros(n), zeros(n), zeros(UInt8, nb), zeros(nb),
         Vector{Bool}(falses(max(nb - 1, 0))),
@@ -144,17 +148,29 @@ function jv_ad!(Jv::AbstractVector{Float64}, v::AbstractVector{Float64},
                 eos_nuc_pre = nothing,
                 lresp_mode::Int = 2,
                 freeze_nonlocal::Bool = false,
-                nk::Union{Nothing,NKWorkspace} = nothing)
+                nk::Union{Nothing,NKWorkspace} = nothing,
+                act_tdc_mask::Union{Nothing,BitVector} = nothing)
     n = length(v)
+    nb = st.nz + 1
     D = Dual{ForwardDiff.Tag{_NKJvTag,Float64},Float64,1}
     δd = (nk !== nothing && length(nk.δd_jv) == n) ? (nk.δd_jv::Vector{D}) : Vector{D}(undef, n)
     @inbounds for i in 1:n
         δd[i] = D(0.0, ForwardDiff.Partials((v[i],)))
     end
     Rd = (nk !== nothing && length(nk.Rd_jv) == n) ? (nk.Rd_jv::Vector{D}) : Vector{D}(undef, n)
-    residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ; u_grid_prescribed, eos_nuc_pre, lresp_mode, freeze_nonlocal)
+    has_act_tdc = act_tdc_mask !== nothing && L.iw > 0 && length(act_tdc_mask) == nb && any(act_tdc_mask)
+    Fd_jv = has_act_tdc ? ((nk !== nothing && length(nk.Fd_jv) == nb) ? (nk.Fd_jv::Vector{D}) : Vector{D}(undef, nb)) : nothing
+    residual!(Rd, δd, st, old, sc, cfg, bc, L, dt, θ;
+              u_grid_prescribed, eos_nuc_pre, lresp_mode, freeze_nonlocal, tdc_F_out = Fd_jv)
     @inbounds for i in 1:n
         Jv[i] = partials(Rd[i], 1)
+    end
+    if has_act_tdc && Fd_jv !== nothing
+        @inbounds for j in 2:st.nz
+            if act_tdc_mask[j]
+                Jv[(j - 1) * L.neqn + L.iw] = partials(Fd_jv[j], 1)
+            end
+        end
     end
     return Jv
 end
@@ -318,8 +334,8 @@ end
             end
             st_pol_keep::Union{Nothing,SimState} = nothing
             R_pol_keep = Float64[]
-            if tr_ls == 1 && isfinite(merit_pol) &&
-               merit_pol <= min(5.0, max(100.0 * merit0, 5.0e-2))
+            if tr_ls <= 4 && isfinite(merit_pol) &&
+               merit_pol <= min(5.0, max(400.0 * merit0, 5.0e-2))
                 st_pol_keep = copy(st_try)
                 R_pol_keep  = copy(nk.R_try)
             end
@@ -368,8 +384,8 @@ once `m_{k+1} <= ls_thr`.
         copyto!(R_k, R_pm1)
         m_k = merit_pm1
     end
-    if α_1 == 1.0 && st_pol1 !== nothing && !isempty(R_pol1) && isfinite(merit_pol1) &&
-       merit_pol1 <= max(m_k, 10.0 * merit0)
+    if st_pol1 !== nothing && !isempty(R_pol1) && isfinite(merit_pol1) &&
+       merit_pol1 <= max(m_k, 20.0 * merit0)
         copyto!(st_k, st_pol1)
         copyto!(R_k, R_pol1)
         m_k = merit_pol1
@@ -378,8 +394,8 @@ once `m_{k+1} <= ls_thr`.
     if !isfinite(merit0) || merit0 >= 1.0e-1
         return (ok = false, iters = 0, merit = merit1, dmax_tot = dmax, dmax_qs_tot = dmax, used_pol = false)
     end
-    soc_thr_max = if α_1 >= 1.0
-        used_pol ? min(1.5, max(100.0 * merit0, 0.15)) : min(1.0, max(100.0 * merit0, 0.15))
+    soc_thr_max = if α_1 >= 1.0 || used_pol
+        used_pol ? min(1.5, max(200.0 * merit0, 0.15)) : min(1.0, max(100.0 * merit0, 0.15))
     else
         min(0.25, max(40.0 * merit0, 5.0e-3))
     end
@@ -404,7 +420,7 @@ once `m_{k+1} <= ls_thr`.
     R_best_k  = similar(R_k)
     gm_it_tot = 0
 
-    for ks in 1:3
+    for ks in 1:4
         sc_k = compute_scales(st_k, cfg; dt = dt, rad_therm_fixed = sc_it.rad_therm)
         epre_k = precomp_nuc_eos(st_k, old, cfg, θ)
         _pack_scale_vec!(nk.s_cur, st_k, sc_k, L, nk.nb)
@@ -456,6 +472,20 @@ once `m_{k+1} <= ls_thr`.
         end
         if !all(isfinite, δ_k) || !isfinite(gres_k.relres) || gres_k.relres >= 0.5
             break
+        end
+        if has_ny_pm
+            q_uf = underflow_guard > 0.0 ? 1.01 * underflow_guard : -1.0
+            @inbounds for kz in 1:st_k.nz
+                off_y = (kz - 1) * L.neqn + L.iy0
+                for yi in 1:L.ny
+                    idx_y = off_y + yi
+                    if st_k.Y_nuc[yi, kz] <= q_uf && (R_k[idx_y] >= 0.0 || δ_k[idx_y] < 0.0)
+                        δ_k[idx_y] = 0.0
+                    elseif w_row[idx_y] <= 1.0e-4 && abs(δ_k[idx_y]) > 2.0
+                        δ_k[idx_y] = clamp(δ_k[idx_y], -2.0, 2.0)
+                    end
+                end
+            end
         end
 
         α_ftb = 1.0
@@ -595,7 +625,7 @@ once `m_{k+1} <= ls_thr`.
             end
         end
 
-        if ks < 3 && isfinite(m_best_k) && m_best_k < 0.50 * m_k
+        if ks < 4 && isfinite(m_best_k) && m_best_k < 0.85 * m_k
             copyto!(st_k, st_best_k)
             copyto!(R_k, R_best_k)
             m_k       = m_best_k
@@ -627,12 +657,12 @@ end
     R_b  = R_try
     m_b  = merit1
     used_soc = did_twostep_soc
-    if !isfinite(m_b) || m_b > 0.5
+    if !used_soc
         if st_pm1 !== nothing && !isempty(R_pm1) && isfinite(merit_pm1) && merit_pm1 < m_b
-            st_b = st_pm1; R_b = R_pm1; m_b = merit_pm1; used_soc = false
+            st_b = st_pm1; R_b = R_pm1; m_b = merit_pm1
         end
-        if (!isfinite(m_b) || m_b > 0.5) && st_pol1 !== nothing && !isempty(R_pol1) && isfinite(merit_pol1) && merit_pol1 < m_b
-            st_b = st_pol1; R_b = R_pol1; m_b = merit_pol1; used_soc = false
+        if st_pol1 !== nothing && !isempty(R_pol1) && isfinite(merit_pol1) && merit_pol1 < m_b
+            st_b = st_pol1; R_b = R_pol1; m_b = merit_pol1
         end
     end
     if !isfinite(m_b)
@@ -667,8 +697,11 @@ end
         idx_w = (j - 1) * L.neqn + L.iw
         fmask[idx_w] && continue
         dwj = sc.s_w[j] * gdir[idx_w]
-        if min(st.rho[j - 1], st.rho[j]) >= 1.0e-10 &&
-           st.w[j] >= 0.05 * sc.s_w[j] && α_w * dwj < -0.80 * st.w[j]
+        ρ_min_j = min(st.rho[j - 1], st.rho[j])
+        w_ftb_flr = (ρ_min_j >= 1.0e-4 && max(st.T[j - 1], st.T[j]) >= 1.0e7) ?
+                    min(0.05 * sc.s_w[j], 50.0) : (0.05 * sc.s_w[j])
+        if ρ_min_j >= 1.0e-10 &&
+           st.w[j] >= w_ftb_flr && α_w * dwj < -0.80 * st.w[j]
             α_w = min(α_w, 0.80 * st.w[j] / (-dwj))
         elseif allow_wake_cap && dwj > 0.0
             dw_cap = max(3.0 * max(st.w[j], 0.0), 0.25 * sc.s_w[j])
@@ -1372,6 +1405,10 @@ end
     n_bleach_lifts      = 0
     last_bleach_lift_it = -10
     bleach_lifted_mask  = zeros(UInt8, st.nz)
+    n_ledoux_lifts      = 0
+    ledoux_lifted_mask  = (L.iw > 0 && cfg.convection.enabled) ? falses(st.nz + 1) : BitVector()
+    act_tdc_mask        = (L.iw > 0 && cfg.convection.enabled) ? falses(st.nz + 1) : BitVector()
+    w_prev_it           = (L.iw > 0 && cfg.convection.enabled) ? copy(st.w) : Float64[]
     reuse_cnt         = 0
     n_soc_fails       = 0
     force_reassemble  = true
@@ -1678,12 +1715,62 @@ end
                     used_reuse ? min(gm_base, 5.0e-4) : gm_base
                 end
                 rtol_mer = max(rtol_gm, trueres < 1.0e-2 ? clamp(0.05 * trueres, min(1.0e-6, gm_flr), 1.0e-3) : (used_reuse ? 5.0e-4 : 1.0e-3))
+                # Primal-Dual Active Set (Hintermüller, Ito & Kunisch 2002) for active convective interfaces:
+                # When `Fjmax >> s_w` (by `10⁹×` on long thermal/nuclear steps), any tiny thermal overshoot
+                # `0 < F_tdc[j] <= 1e-4 Fjmax[j]` on an active convective face (`w_j > 0`) makes `(1 - w/r) s_w >> s_w |∂F/∂w|`,
+                # rotating unscaled `fb_smooth(w, F_tdc, 0)` onto the `w = 0` tangent (`Δw < 0`) instead of taking the
+                # `10⁻⁹` thermal adjustment `F_tdc + DF·δ = 0`. Linearize all `0 < F_tdc <= 1e-4 Fjmax` active faces
+                # on `F_tdc + DF·δ = 0` (dropping back to FB on any face where `w + Δw <= 0`), while evaluating Armijo
+                # and convergence on the 100% unmodified `fb_smooth` residual.
+                !isempty(act_tdc_mask) && fill!(act_tdc_mask, false)
+                has_act_tdc = false
+                if !used_reuse && L.iw > 0 && cfg.convection.enabled && cfg.convection.fb_eps == 0.0
+                    @inbounds for j in 2:st.nz
+                        idx_w = (j - 1) * L.neqn + L.iw
+                        if !nk.floor_mask[idx_w] &&
+                           st.w[j] >= max(250.0, 0.05 * sc_it.s_w[j]) &&
+                           nk.EF_tdc[3][L.iw, j] >= 0.0 &&
+                           nk.Fjmax[j] > 0.0 &&
+                           nk.F0_tdc[j] > 0.0 &&
+                           nk.F0_tdc[j] <= 1.0e-4 * nk.Fjmax[j]
+                            act_tdc_mask[j] = true
+                            has_act_tdc = true
+                        end
+                    end
+                end
+                E_iw_bak  = has_act_tdc ? ntuple(m -> copy(view(nk.E[m], L.iw, :, :)), 5) : nothing
+                rj_iw_bak = has_act_tdc ? Float64[row_jmax[(j - 1) * L.neqn + L.iw] for j in 1:nk.nb] : Float64[]
+                rhs_gm    = has_act_tdc ? copy(nk.R0) : nk.R0
+                if has_act_tdc && E_iw_bak !== nothing
+                    @inbounds for j in 2:st.nz
+                        act_tdc_mask[j] || continue
+                        idx_w = (j - 1) * L.neqn + L.iw
+                        rhs_gm[idx_w]   = nk.F0_tdc[j]
+                        row_jmax[idx_w] = max(rj_iw_bak[j], nk.Fjmax[j])
+                        for o in -2:2
+                            cb = j + o
+                            (1 <= cb <= nk.nb) || continue
+                            c0 = (cb - 1) * L.neqn
+                            for col in 1:L.neqn
+                                nk.E[o + 3][L.iw, col, j] = nk.floor_mask[c0 + col] ? 0.0 : nk.EF_tdc[o + 3][col, j]
+                            end
+                        end
+                    end
+                    if !factorize!(nk.penta, nk.E)
+                        fill!(act_tdc_mask, false)
+                        has_act_tdc = false
+                        for m in 1:5; copyto!(view(nk.E[m], L.iw, :, :), E_iw_bak[m]); end
+                        @inbounds for j in 1:nk.nb; row_jmax[(j - 1) * L.neqn + L.iw] = rj_iw_bak[j]; end
+                        copyto!(rhs_gm, nk.R0)
+                        factorize!(nk.penta, nk.E)
+                    end
+                end
                 ω_gmres = nk.ωg
                 has_fm_r = any(nk.floor_mask)
                 norm_mer2 = 0.0
                 @inbounds for i in 1:n
                     if !(has_fm_r && nk.floor_mask[i])
-                        rm = ω_mer[i] * nk.R0[i]
+                        rm = ω_mer[i] * rhs_gm[i]
                         norm_mer2 += rm * rm
                     end
                 end
@@ -1695,14 +1782,14 @@ end
                     ωg_i = w_row[i] / (sj > 0.0 ? sj : 1.0)
                     if ωg_i > ωm_i
                         ωg_i = min(ωg_i, 100.0 * ωm_i)
-                        ri_a = abs(nk.R0[i])
+                        ri_a = abs(rhs_gm[i])
                         if ri_a > 0.0 && norm_mer > 0.0 && ωg_i * ri_a > max(ωm_i * ri_a, 2.0 * norm_mer)
                             ωg_i = max(ωm_i, 2.0 * norm_mer / ri_a)
                         end
                     end
                     ω_gmres[i] = ωg_i
                     if !(has_fm_r && nk.floor_mask[i])
-                        rg = ωg_i * nk.R0[i]
+                        rg = ωg_i * rhs_gm[i]
                         norm_gm2 += rg * rg
                     end
                 end
@@ -1716,8 +1803,87 @@ end
                                     row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
                                     rtol_override = rtol_gm, ω_mer = ω_mer, mer_abs_tol = mer_abs_t,
                                     angular_response = response,
-                                    u_grid_prescribed, eos_nuc_pre)
+                                    u_grid_prescribed, eos_nuc_pre,
+                                    rhs = rhs_gm, act_tdc_mask = has_act_tdc ? act_tdc_mask : nothing)
+                if has_act_tdc && E_iw_bak !== nothing
+                    dropped_act = false
+                    if !gres.ok
+                        fill!(act_tdc_mask, false)
+                        dropped_act = true
+                    else
+                        @inbounds for j in 2:st.nz
+                            if act_tdc_mask[j] && (st.w[j] + sc_it.s_w[j] * nk.δ[(j - 1) * L.neqn + L.iw] <= 0.0)
+                                act_tdc_mask[j] = false
+                                dropped_act = true
+                            end
+                        end
+                    end
+                    if dropped_act
+                        has_act_tdc = any(act_tdc_mask)
+                        for m in 1:5; copyto!(view(nk.E[m], L.iw, :, :), E_iw_bak[m]); end
+                        @inbounds for j in 1:nk.nb; row_jmax[(j - 1) * L.neqn + L.iw] = rj_iw_bak[j]; end
+                        copyto!(rhs_gm, nk.R0)
+                        if has_act_tdc
+                            @inbounds for j in 2:st.nz
+                                act_tdc_mask[j] || continue
+                                idx_w = (j - 1) * L.neqn + L.iw
+                                rhs_gm[idx_w]   = nk.F0_tdc[j]
+                                row_jmax[idx_w] = max(rj_iw_bak[j], nk.Fjmax[j])
+                                for o in -2:2
+                                    cb = j + o
+                                    (1 <= cb <= nk.nb) || continue
+                                    c0 = (cb - 1) * L.neqn
+                                    for col in 1:L.neqn
+                                        nk.E[o + 3][L.iw, col, j] = nk.floor_mask[c0 + col] ? 0.0 : nk.EF_tdc[o + 3][col, j]
+                                    end
+                                end
+                            end
+                        end
+                        factorize!(nk.penta, nk.E)
+                        norm_mer2 = 0.0
+                        @inbounds for i in 1:n
+                            if !(has_fm_r && nk.floor_mask[i])
+                                rm = ω_mer[i] * rhs_gm[i]
+                                norm_mer2 += rm * rm
+                            end
+                        end
+                        norm_mer = sqrt(norm_mer2)
+                        norm_gm2 = 0.0
+                        @inbounds for i in 1:n
+                            sj   = row_jmax[i]
+                            ωm_i = ω_mer[i]
+                            ωg_i = w_row[i] / (sj > 0.0 ? sj : 1.0)
+                            if ωg_i > ωm_i
+                                ωg_i = min(ωg_i, 100.0 * ωm_i)
+                                ri_a = abs(rhs_gm[i])
+                                if ri_a > 0.0 && norm_mer > 0.0 && ωg_i * ri_a > max(ωm_i * ri_a, 2.0 * norm_mer)
+                                    ωg_i = max(ωm_i, 2.0 * norm_mer / ri_a)
+                                end
+                            end
+                            ω_gmres[i] = ωg_i
+                            if !(has_fm_r && nk.floor_mask[i])
+                                rg = ωg_i * rhs_gm[i]
+                                norm_gm2 += rg * rg
+                            end
+                        end
+                        mer_abs_t = (norm_gm2 > norm_mer2 && norm_mer2 > 0.0) ? (rtol_mer * sqrt(norm_mer2)) : 0.0
+                        gres2 = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
+                                             reuse_limit,
+                                             row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
+                                             rtol_override = rtol_gm, ω_mer = ω_mer, mer_abs_tol = mer_abs_t,
+                                             angular_response = response,
+                                             u_grid_prescribed, eos_nuc_pre,
+                                             rhs = rhs_gm, act_tdc_mask = has_act_tdc ? act_tdc_mask : nothing)
+                        gres = (; gres2..., iters = gres.iters + gres2.iters)
+                    end
+                end
                 if !gres.ok
+                    if E_iw_bak !== nothing
+                        for m in 1:5; copyto!(view(nk.E[m], L.iw, :, :), E_iw_bak[m]); end
+                        @inbounds for j in 1:nk.nb; row_jmax[(j - 1) * L.neqn + L.iw] = rj_iw_bak[j]; end
+                        nk.have_saved_band = false
+                        have_band = false
+                    end
                     used_reuse && continue
                     _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
                                                fail_reason = :gmres_fail, fail_row = worst_row)
@@ -1734,6 +1900,10 @@ end
                     _decouple_floor_mask_band!(nk, L)
                     ok_lu = factorize!(nk.penta, nk.E; warm = true, fmask = nk.floor_mask)
                     if !ok_lu
+                        if E_iw_bak !== nothing
+                            for m in 1:5; copyto!(view(nk.E[m], L.iw, :, :), E_iw_bak[m]); end
+                            @inbounds for j in 1:nk.nb; row_jmax[(j - 1) * L.neqn + L.iw] = rj_iw_bak[j]; end
+                        end
                         nk.have_saved_band = false
                         _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
                                                    fail_reason = :aug_lu_fail, fail_row = worst_row)
@@ -1744,7 +1914,7 @@ end
                     norm_gm2  = 0.0
                     @inbounds for i in 1:n
                         if !nk.floor_mask[i]
-                            ri = nk.R0[i]
+                            ri = rhs_gm[i]
                             rm = ω_mer[i] * ri
                             rg = ω_gmres[i] * ri
                             norm_mer2 += rm * rm
@@ -1755,11 +1925,25 @@ end
                     gres = gmres_solve!(nk.δ, nk, st, old, sc_it, cfg, bc, L, dt, θ, ω_gmres;
                                         row_mer = row_jmax, precond_scale = p_scale, row_precond_scale = r_scale,
                                         rtol_override = rtol_gm, ω_mer = ω_mer, mer_abs_tol = mer_abs_t,
-                                        u_grid_prescribed, eos_nuc_pre)
+                                        u_grid_prescribed, eos_nuc_pre,
+                                        rhs = rhs_gm, act_tdc_mask = has_act_tdc ? act_tdc_mask : nothing)
                     if !gres.ok
+                        if E_iw_bak !== nothing
+                            for m in 1:5; copyto!(view(nk.E[m], L.iw, :, :), E_iw_bak[m]); end
+                            @inbounds for j in 1:nk.nb; row_jmax[(j - 1) * L.neqn + L.iw] = rj_iw_bak[j]; end
+                            nk.have_saved_band = false
+                        end
                         _record_stage_contraction!(nk, false, it, d_first_stage, Inf, α_min_stage, ncauchy, tol;
                                                    fail_reason = :aug_gmres_fail, fail_row = worst_row)
                         return (converged = false, niters = it, dmax = Inf, trueres = trueres, ncauchy = ncauchy)
+                    end
+                end
+                if E_iw_bak !== nothing
+                    for m in 1:5; copyto!(view(nk.E[m], L.iw, :, :), E_iw_bak[m]); end
+                    @inbounds for j in 1:nk.nb; row_jmax[(j - 1) * L.neqn + L.iw] = rj_iw_bak[j]; end
+                    if has_act_tdc
+                        nk.have_saved_band = false
+                        have_band = false
                     end
                 end
                 if used_reuse && (gres.relres > rtol_gm || !gres.mer_ok || gres.iters > reuse_limit)
@@ -1862,9 +2046,24 @@ end
             merit0 = sqrt(merit0)
             if !used_reuse
                 copyto!(wd.st_pre_it, st)
-                if wd.active && (merit0 <= (1.0 - 1.0e-4) * wd.merit_ref || trueres <= min(tol, 0.5 * wd.trueres_ref))
+                if wd.active && (merit0 <= (1.0 - 1.0e-4) * wd.merit_ref || trueres <= min(0.25 * tol, 0.5 * wd.trueres_ref))
                     wd.active = false
                     wd.steps_left = 0
+                end
+                is_polish_pre = tol_override > 0.0 && tol_override < cfg.solver.newton_tol
+                if it >= 2 && !wd.active && !is_polish_pre && n_ledoux_lifts < 5 && trueres > tol &&
+                   L.iw > 0 && cfg.convection.enabled && L.ny == NNUC_NS && cfg.microphysics.include_nucnet
+                    if _lift_ledoux_conv_fold!(st_try, st, old, nk, sc_it, cfg, bc, L, dt, θ,
+                                               underflow_guard, trace_x_weight, δ_zero, u_grid_prescribed, tpre_it,
+                                               row_mer, w_row, ω_mer, merit0, w_prev_it, ledoux_lifted_mask, true)
+                        copyto!(st, st_try)
+                        !isempty(w_prev_it) && copyto!(w_prev_it, st.w)
+                        n_ledoux_lifts += 1
+                        maxit_eff       = max(maxit_eff, min(it + 12, maxit + 8))
+                        did_bleach_it   = true
+                        accepted        = true
+                        break
+                    end
                 end
             end
 
@@ -1960,6 +2159,9 @@ end
                               (trueres <= max(0.5 * tol, 1.0e-10) && merit1 <= 2.0 * max(polish_flr, merit0) &&
                                _final_merit(st_try, L, trace_x_weight, nk.R_try, row_mer) <= max(tol, 2.0 * trueres)))) ||
                              (dmax <= 0.25   && merit0 <= noise_flr  && merit1 <= 2.0 * noise_flr))
+                st_pol_cur::Union{Nothing,SimState} = nothing
+                R_pol_cur  = Float64[]
+                merit_pol_cur = Inf
                 if !used_reuse && tr_ls <= 10 && n_ynuc_pol < 3 && (!did_pm_remap || tried_raw_alpha1) &&
                    !(isfinite(merit1) && (merit1 <= ls_thr || polish_ok || (merit0 > noise_flr && merit1 <= noise_flr) || dmax <= tol)) &&
                    isfinite(merit1) && has_ny_pm && cfg.microphysics.include_nucnet && α > 0.0
@@ -1973,9 +2175,14 @@ end
                             merit_last = pol_res.merit
                             did_ynuc_polish = true
                         elseif pol_res.st_pol !== nothing
-                            merit_pol1 = pol_res.merit
-                            st_pol1    = pol_res.st_pol
-                            R_pol1     = pol_res.R_pol
+                            merit_pol_cur = pol_res.merit
+                            st_pol_cur    = pol_res.st_pol
+                            R_pol_cur     = pol_res.R_pol
+                            if tr_ls == 1
+                                merit_pol1 = pol_res.merit
+                                st_pol1    = pol_res.st_pol
+                                R_pol1     = pol_res.R_pol
+                            end
                         end
                     end
                 end
@@ -1985,7 +2192,7 @@ end
                     soc_res = _try_twostep_soc!(st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
                                                 merit0, merit1, ls_thr, dmax, trace_x_weight, underflow_guard,
                                                 u_grid_prescribed, tpre_it, row_mer, row_jmax, w_row, ω_mer, r_scale,
-                                                st_pol1, R_pol1, merit_pol1, st_pm1, R_pm1, merit_pm1;
+                                                st_pol_cur, R_pol_cur, merit_pol_cur, st_pm1, R_pm1, merit_pm1;
                                                 α_1 = α)
                     if soc_res.iters > 0
                         tried_soc = true
@@ -2205,6 +2412,22 @@ end
                 continue
             end
             is_polish_ls = tol_override > 0.0 && tol_override < cfg.solver.newton_tol
+            α_ls_cur = α_acc / max(α_init_it, 1.0e-30)
+            if it >= 2 && !wd.active && !is_polish_ls && n_ledoux_lifts < 5 && trueres > tol &&
+               (!accepted || (min(α_acc, α_ls_cur) <= 0.125 && merit1_acc > 0.90 * merit0)) &&
+               L.iw > 0 && cfg.convection.enabled && L.ny == NNUC_NS && cfg.microphysics.include_nucnet
+                if _lift_ledoux_conv_fold!(st_try, wd.st_pre_it, old, nk, sc_it, cfg, bc, L, dt, θ,
+                                           underflow_guard, trace_x_weight, δ_zero, u_grid_prescribed, tpre_it,
+                                           row_mer, w_row, ω_mer, merit0, w_prev_it, ledoux_lifted_mask, false)
+                    copyto!(st, st_try)
+                    !isempty(w_prev_it) && copyto!(w_prev_it, st.w)
+                    n_ledoux_lifts += 1
+                    maxit_eff       = max(maxit_eff, min(it + 12, maxit + 8))
+                    did_bleach_it   = true
+                    accepted        = true
+                    break
+                end
+            end
             if !accepted && n_bleach_lifts < 5 && it >= last_bleach_lift_it + 2 && !wd.active && it >= 2 && !is_polish_ls && trueres > tol
                 if _lift_bleaching_ifront_guess!(st, old, nk, cfg, L, dt, θ, underflow_guard;
                                                  sc_it, bc, δ_zero, u_grid_prescribed, row_mer, w_row, merit0, bleach_lifted_mask)
@@ -2230,7 +2453,6 @@ end
                 return (converged = true, niters = it, dmax = d_ret, trueres = trueres, ncauchy = ncauchy)
             end
             # Chamberlain-Powell-Lemaréchal-Pedersen (1982) Nonmonotone Watchdog for curved Maratos valleys:
-            α_ls_cur = α_acc / max(α_init_it, 1.0e-30)
             if cfg.solver.use_krylov && !is_polish_ls && !did_crease && ncauchy == 0
                 if wd.active && (!accepted || (α_ls_cur <= 0.25 && merit1_acc > 0.90 * merit0))
                     if _eval_ftb_wd_cand!(wd, st_try, st, nk, δ_zero, sc_it, old, cfg, bc, L, dt, θ,
@@ -2254,8 +2476,8 @@ end
                                           tpre_it, row_mer, w_row) &&
                        wd.m_cand <= min(5.0e-1, 400.0 * merit0)
                         copyto!(wd.st_wd, wd.st_pre_it)
-                        wd.merit_ref   = max(merit0, 2.0 * tol)
-                        wd.trueres_ref = max(trueres, tol)
+                        wd.merit_ref   = merit0
+                        wd.trueres_ref = trueres
                         wd.active      = true
                         wd.steps_left  = 6
                         copyto!(st, wd.st_cand)
@@ -2339,6 +2561,7 @@ end
             warm_pre, trial_pre_cur = trial_pre_cur, (eos_nuc_pre::LRespCache)
         end
 
+        !isempty(w_prev_it) && copyto!(w_prev_it, wd.st_pre_it.w)
         prev_prev_dmax    = (it == 1) ? Inf : prev_dmax
         prev_prev_dmax_qs = (it == 1) ? Inf : prev_dmax_qs
         prev_prev_alpha   = (it == 1) ? 1.0 : prev_alpha
@@ -2352,6 +2575,7 @@ end
         prev_merit_ratio  = merit1_acc / max(merit0, 1.0e-300)
         prev_merit1       = merit1_acc
         prev_gmres_iters  = gmres_it
+        !did_wd_step && prev_merit_ratio < 0.5 && (n_soc_fails = 0)
         force_reassemble  = did_cauchy || did_crease || did_ynuc_polish || did_twostep_soc || wd.active || did_wd_step
         is_creeping_fold = !wd.active && !did_crease && trueres > max(tol, 1.0e-10) &&
                            ((did_cauchy  && (dmax_acc < 1.0e-3 || prev_merit_ratio > 0.985)) ||
@@ -2449,7 +2673,7 @@ end
                      (qs_conv  ? (is_polish_conv ? max(0.25 * tol, 1.0e-14) : max(0.25 * tol, 1.0e-12)) :
                      (fast_res_conv ? min(0.02 * tol, 1.0e-8) : _rescue_limit(tol)))
             if wd.active
-                tr_cap = min(tr_cap, is_polish_conv ? max(0.25 * tol, 1.0e-14) : max(0.25 * tol, 1.0e-12))
+                tr_cap = min(tr_cap, wd.trueres_ref, is_polish_conv ? max(0.25 * tol, 1.0e-14) : max(0.25 * tol, 1.0e-12))
             end
             if tr_f <= tr_cap
                 if _admissible_convection(st, L, cfg, sc_it, tol)

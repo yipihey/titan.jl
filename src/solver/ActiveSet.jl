@@ -1262,3 +1262,243 @@ precompile(_refine_bleaching_ifront_qss!, (SimState, OldStageData, EqLayout, Flo
 precompile(_check_bleaching_ifront_merit, (NKWorkspace, EqLayout, Vector{Int}, Vector{Tuple{Int,Bool,Float64,Float64,Float64}}, Vector{Float64}, Vector{Float64}, Float64))
 precompile(_lift_recomb_ifront_scan!, (SimState, NKWorkspace, TitanConfig, EqLayout, Float64, Vector{Float64}, Vector{Float64}))
 precompile(_lift_recomb_ifront_scan!, (SimState, NKWorkspace, TitanConfig, EqLayout, Float64, Nothing, Nothing))
+
+@inline function _nuc_inv_mu(Y::AbstractMatrix{Float64}, k::Int)::Float64
+    s = 0.0
+    @inbounds for i in 1:NNUC_NS
+        s += (1.0 + NUC_ZZ[i]) * Y[i, k]
+    end
+    return s
+end
+
+@noinline function _scan_ledoux_conv_fold(st_base::SimState, old::OldStageData, nk::NKWorkspace,
+                                          sc_it::NewtonScales, cfg::TitanConfig, L::EqLayout,
+                                          dt::Float64, θ::Float64,
+                                          w_prev_it::Vector{Float64},
+                                          ledoux_lifted_mask::BitVector,
+                                          schur_only::Bool,
+                                          j_start::Int = 2)::Tuple{Int,Float64,Float64,Bool}
+    (L.iw > 0 && cfg.convection.enabled && L.ny == NNUC_NS && st_base.nnuc == NNUC_NS &&
+     cfg.microphysics.include_nucnet && dt > 0.0 && θ > 0.0) || return (0, 0.0, 0.0, true)
+    sph = is_spherical(cfg.mesh)
+    nz  = st_base.nz
+    @inbounds for j in max(2, j_start):nz
+        (j <= length(ledoux_lifted_mask) && ledoux_lifted_mask[j]) && continue
+        idx_w = (j - 1) * L.neqn + L.iw
+        nk.floor_mask[idx_w] && continue
+        sw_j = max(sc_it.s_w[j], 1.0e-10)
+        wj   = st_base.w[j]
+
+        T_lo = θ * st_base.T[j - 1] + (1.0 - θ) * old.T[j - 1]
+        T_hi = θ * st_base.T[j]     + (1.0 - θ) * old.T[j]
+        ρ_lo = θ * st_base.rho[j - 1] + (1.0 - θ) * old.rho[j - 1]
+        ρ_hi = θ * st_base.rho[j]     + (1.0 - θ) * old.rho[j]
+        (max(T_lo, T_hi) >= 1.0e7 && min(ρ_lo, ρ_hi) >= 1.0e-4) || continue
+
+        # Stabilizing nuclear molecular-weight barrier `∇_μ > 0` (`1/μ_hi > 1/μ_lo`).
+        imu_lo_n = _nuc_inv_mu(st_base.Y_nuc, j - 1)
+        imu_hi_n = _nuc_inv_mu(st_base.Y_nuc, j)
+        imu_lo_o = _nuc_inv_mu(old.Y_nuc, j - 1)
+        imu_hi_o = _nuc_inv_mu(old.Y_nuc, j)
+        d_imu_θ  = θ * (imu_hi_n - imu_lo_n) + (1.0 - θ) * (imu_hi_o - imu_lo_o)
+        d_imu_o  = imu_hi_o - imu_lo_o
+        max(d_imu_θ, d_imu_o) >= 2.0e-7 || continue
+
+        w_core_in  = 0.0
+        w_core_out = 0.0
+        w_adj_in   = j > 2  ? max(st_base.w[j - 1], old.w[j - 1]) : 0.0
+        w_adj_out  = j < nz ? max(st_base.w[j + 1], old.w[j + 1]) : 0.0
+        if w_adj_in > 0.0
+            for ji in (j - 1):-1:max(2, j - 14)
+                max(st_base.T[ji - 1], st_base.T[ji]) >= 1.0e7 || break
+                w_ji = max(st_base.w[ji], old.w[ji])
+                w_ji <= 0.0 && break
+                w_ji > w_core_in && (w_core_in = w_ji)
+            end
+        end
+        if w_adj_out > 0.0
+            for jo in (j + 1):min(nz, j + 14)
+                max(st_base.T[jo - 1], st_base.T[jo]) >= 1.0e7 || break
+                w_jo = max(st_base.w[jo], old.w[jo])
+                w_jo <= 0.0 && break
+                w_jo > w_core_out && (w_core_out = w_jo)
+            end
+        end
+        w_core  = max(w_core_in, w_core_out)
+        from_in = w_core_in >= w_core_out
+        w_core >= max(10.0, 1.0e-3 * sw_j) || continue
+
+        # Fischer-Burmeister `fb_smooth(w, F_tdc, 0) < 0` for `w >= 0` iff `F_tdc < 0` (net positive drive).
+        # On a line-search stall (`!schur_only`), also check core-adjacent faces trapped on the unstable
+        # subcritical Ledoux middle root (`0 < wj < 0.35 w_core`, `|R0| <= 0.25 w_core`).
+        f_neg = nk.R0[idx_w] < -1.0e-12 * max(abs(wj), 1.0e-6 * sw_j)
+        is_subcrit_mid = !schur_only && wj > 0.0 && wj < 0.35 * w_core &&
+                         max(w_adj_in, w_adj_out) >= 0.25 * w_core &&
+                         nk.R0[idx_w] <= 0.25 * w_core
+        (f_neg || is_subcrit_mid) || continue
+
+        # Dimensionless implicit turbulent species mixing number `N_mix = θ dt C_mix / m_h`.
+        rθ_m1 = θ * st_base.r[j - 1] + (1.0 - θ) * old.r[j - 1]
+        rθ_j  = θ * st_base.r[j]     + (1.0 - θ) * old.r[j]
+        rθ_p1 = θ * st_base.r[j + 1] + (1.0 - θ) * old.r[j + 1]
+        A_j   = face_area(rθ_j, sph)
+        drc_j = max(0.5 * (rθ_p1 - rθ_m1), 1.0e-30)
+        dm_lo = θ * (st_base.rho[j - 1] * zone_volume(st_base.r[j - 1], st_base.r[j], sph)) + (1.0 - θ) * old.dm[j - 1]
+        dm_hi = θ * (st_base.rho[j]     * zone_volume(st_base.r[j], st_base.r[j + 1], sph)) + (1.0 - θ) * old.dm[j]
+        m_h   = (dm_lo * dm_hi) / max(dm_lo + dm_hi, 1.0e-30)
+        P_lo  = old.p_gas[j - 1] * (ρ_lo / max(old.rho[j - 1], 1.0e-30)) * (T_lo / max(old.T[j - 1], 1.0e-30)) +
+                (A_RAD / 3.0) * (T_lo * T_lo)^2
+        P_hi  = old.p_gas[j]     * (ρ_hi / max(old.rho[j],     1.0e-30)) * (T_hi / max(old.T[j],     1.0e-30)) +
+                (A_RAD / 3.0) * (T_hi * T_hi)^2
+        P_j   = 0.5 * (P_lo + P_hi)
+        ρ_f   = 0.5 * (ρ_lo + ρ_hi)
+        mθ_j  = θ * st_base.m[j] + (1.0 - θ) * old.m[j]
+        g_j   = (sph && cfg.hydro.gravity != :none && rθ_j > 0.0 && mθ_j > 0.0) ? (G_NEWTON * mθ_j / (rθ_j * rθ_j)) : 0.0
+        HP_j  = if g_j > 0.0
+            hp_r = P_j / max(ρ_f * g_j, 1.0e-30)
+            sph ? (hp_r * rθ_j / (hp_r + rθ_j)) : hp_r
+        else
+            drc_j
+        end
+        ell_j = cfg.convection.alpha_mlt * HP_j
+        cs_j  = sqrt((4.0 / 3.0) * P_j / max(ρ_f, 1.0e-30))
+        K_j   = θ * dt * A_j * ρ_f * (cfg.convection.alpha_d / 3.0) * ell_j / drc_j
+        K_j > 0.0 || continue
+
+        w0_j    = 1.0e-5 * cs_j
+        w_ref   = θ * max(w_core, 0.15 * sw_j)
+        spd_ref = (w_ref * w_ref) / sqrt(w_ref * w_ref + w0_j * w0_j)
+        (K_j * spd_ref / max(m_h, 1.0e-30)) >= 1.0 || continue
+
+        # Analytical `tdc_dmix` inverse for `θ dt C_mix(wθ_hom) / m_h = 4.0` (80% μ-barrier homogenization).
+        σ_req  = 4.0 * m_h / K_j
+        wθ_hom = sqrt(0.5 * (σ_req * σ_req + σ_req * sqrt(σ_req * σ_req + 4.0 * w0_j * w0_j)))
+        w_hom4 = max((wθ_hom - (1.0 - θ) * old.w[j]) / θ, 0.0)
+        wj < 0.65 * max(w_core, w_hom4) || continue
+
+        dw_j  = sw_j * nk.gdir[idx_w]
+        w_prv = (j <= length(w_prev_it)) ? w_prev_it[j] : wj
+        is_schur_inv = (wj > 0.0 && dw_j < -0.10 * wj) ||
+                       (wj <= 1.0e-4 * sw_j && w_prv > max(1.0, 5.0 * max(wj, 0.0)))
+        if schur_only
+            (f_neg && is_schur_inv) || continue
+        else
+            (is_schur_inv || is_subcrit_mid || dw_j > 0.05 * max(wj, 1.0)) || continue
+        end
+
+        w_lo_t = max(2.0 * max(wj, 0.0), 0.50 * w_core, 25.0)
+        w_hi_t = min(max(1.25 * w_core, 1.15 * w_hom4), 0.05 * cs_j)
+        w_tar  = clamp(max(0.90 * w_core, w_hom4), w_lo_t, max(w_lo_t, w_hi_t))
+        w_tar > max(wj, 0.0) || continue
+        return (j, w_tar, w_core, from_in)
+    end
+    return (0, 0.0, 0.0, true)
+end
+
+"""
+Lift a nuclear convective boundary stalled in a subcritical Ledoux mixing S-curve fold (`F_tdc < 0`
+while the `Y_nuc`-coupled Schur slope `dF_tdc/dw < 0` reverses the Newton step `Δw < 0` or crushes
+line-search `α`, when implicit turbulent species diffusion `θ dt C_mix / m_h >= 1` erases the stabilizing
+`∇_μ` barrier faster than convective heat flux flattens `∇_T`) onto the homogenized upper branch, followed
+by exact tridiagonal `6g-nuc` `polish_ynuc_at_trial!` equilibration and full 43-equation verification.
+Modifies only the Newton iterate (`old::OldStageData` and `residual!` are 100% untouched).
+"""
+@noinline function _lift_ledoux_conv_fold!(st_cand::SimState, st_base::SimState, old::OldStageData,
+                                           nk::NKWorkspace, sc_it::NewtonScales,
+                                           cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
+                                           dt::Float64, θ::Float64,
+                                           underflow_guard::Float64, trace_x_weight::Float64,
+                                           δ_zero::Vector{Float64}, u_grid_prescribed, tpre_it,
+                                           row_mer::Vector{Float64}, w_row::Vector{Float64},
+                                           ω_mer::Vector{Float64}, merit0::Float64,
+                                           w_prev_it::Vector{Float64},
+                                           ledoux_lifted_mask::BitVector,
+                                           schur_only::Bool)::Bool
+    j_next = 2
+    for _ in 1:4
+        j_b, w_tar, w_core, from_in = _scan_ledoux_conv_fold(
+            st_base, old, nk, sc_it, cfg, L, dt, θ, w_prev_it, ledoux_lifted_mask, schur_only, j_next)
+        j_b > 0 || return false
+        j_next = j_b + 1
+
+        copyto!(st_cand, st_base)
+        st_cand.w[j_b] = w_tar
+        if from_in
+            @inbounds for ji in 2:(j_b - 1)
+                if max(st_cand.T[ji - 1], st_cand.T[ji]) >= 1.0e7 &&
+                   old.w[ji] > 0.25 * w_core && st_cand.w[ji] < 0.35 * old.w[ji]
+                    st_cand.w[ji] = max(st_cand.w[ji], 0.75 * old.w[ji])
+                end
+            end
+        else
+            @inbounds for jo in (j_b + 1):st_cand.nz
+                max(st_cand.T[jo - 1], st_cand.T[jo]) >= 1.0e7 || break
+                (old.w[jo] <= 0.0 && st_cand.w[jo] <= 0.0) && break
+                if old.w[jo] > 0.25 * w_core && st_cand.w[jo] < 0.35 * old.w[jo]
+                    st_cand.w[jo] = max(st_cand.w[jo], 0.75 * old.w[jo])
+                end
+            end
+        end
+
+        ok_r1 = try
+            residual!(nk.R_try, δ_zero, st_cand, old, sc_it, cfg, bc, L, dt, θ;
+                      u_grid_prescribed, eos_nuc_pre = tpre_it)
+            all(isfinite, nk.R_try)
+        catch e
+            e isa EOSConvergenceError ? false : rethrow()
+        end
+        ok_r1 || continue
+
+        polish_ynuc_at_trial!(st_cand, old, cfg, bc, L, dt, θ, ω_mer;
+                              underflow_guard = underflow_guard, row_mer = row_mer,
+                              trace_x_weight = trace_x_weight) || continue
+
+        diag_chk = Dict{Symbol,Any}()
+        ok_r2 = try
+            residual!(nk.R_try, δ_zero, st_cand, old, sc_it, cfg, bc, L, dt, θ;
+                      u_grid_prescribed, eos_nuc_pre = tpre_it, diag_out = diag_chk)
+            all(isfinite, nk.R_try)
+        catch e
+            e isa EOSConvergenceError ? false : rethrow()
+        end
+        ok_r2 || continue
+
+        sup_chk = get(diag_chk, :sup_if, nothing)
+        F_chk   = get(diag_chk, :F_tdc, nothing)
+        has_sup = (sup_chk isa Vector{Float64} && length(sup_chk) >= j_b && sup_chk[j_b] > 0.0) ||
+                  (F_chk   isa Vector{Float64} && length(F_chk)   >= j_b && F_chk[j_b]   < 0.0)
+        has_sup || continue
+
+        m2_tot    = 0.0
+        m2_nonloc = 0.0
+        kb_lo     = max(1, j_b - 2)
+        kb_hi     = min(nk.nb, j_b + 1)
+        @inbounds for kb in 1:nk.nb
+            r0     = (kb - 1) * L.neqn
+            is_loc = (kb_lo <= kb <= kb_hi)
+            for eq in 1:L.neqn
+                i    = r0 + eq
+                s    = row_mer[i]
+                r_sc = w_row[i] * (s > 0.0 ? nk.R_try[i] / s : nk.R_try[i])
+                v2   = r_sc * r_sc
+                m2_tot += v2
+                !is_loc && (m2_nonloc += v2)
+            end
+        end
+        m_tot    = sqrt(m2_tot)
+        m_nonloc = sqrt(m2_nonloc)
+        if !(isfinite(m_tot) && isfinite(m_nonloc) &&
+             m_nonloc <= max(10.0 * merit0, 0.10) &&
+             m_tot    <= max(500.0 * merit0, 5.0))
+            continue
+        end
+
+        j_b <= length(ledoux_lifted_mask) && (ledoux_lifted_mask[j_b] = true)
+        return true
+    end
+    return false
+end
+
+precompile(_scan_ledoux_conv_fold, (SimState, OldStageData, NKWorkspace, NewtonScales, TitanConfig, EqLayout, Float64, Float64, Vector{Float64}, BitVector, Bool, Int))
+precompile(_lift_ledoux_conv_fold!, (SimState, SimState, OldStageData, NKWorkspace, NewtonScales, TitanConfig, BoundarySpec, EqLayout, Float64, Float64, Float64, Float64, Vector{Float64}, Vector{Float64}, LRespCache, Vector{Float64}, Vector{Float64}, Vector{Float64}, Float64, Vector{Float64}, BitVector, Bool))
+precompile(_lift_ledoux_conv_fold!, (SimState, SimState, OldStageData, NKWorkspace, NewtonScales, TitanConfig, BoundarySpec, EqLayout, Float64, Float64, Float64, Float64, Vector{Float64}, Nothing, Nothing, Vector{Float64}, Vector{Float64}, Vector{Float64}, Float64, Vector{Float64}, BitVector, Bool))

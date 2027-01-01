@@ -337,6 +337,44 @@ end
                                allow_cross_stage_reuse, line_seed, angular_response)
 end
 
+@inline function _is_secular_be_core(st_c::SimState, cfg::TitanConfig, dt_c::Float64;
+                                     err_prev::Float64 = st_c.ctrl.err_prev,
+                                     dt_prev::Float64  = st_c.ctrl.dt_prev)::Bool
+    (cfg.solver.integrator == :trbdf2 && cfg.convection.enabled &&
+     cfg.convection.fb_eps == 0.0 && dt_prev > 0.0 && err_prev > 0.0) || return false
+    # When the active convective core is deeply stiff relative to Stage-1 Crank–Nicolson
+    # (`z_eddy = γ Δt w / Δr >= 450 >> 2`, or an active nuclear-burning convective core `T_c >= 4e7 K`
+    # with `n_act_w >= 4` where Crank–Nicolson reflects across `fb_eps = 0` creases and Stage-1
+    # linear `xθ` pins outer H II LyC optical depth) AND hydrostatic across the convective core,
+    # integrate directly with L-stable θ = 1 Backward Euler (R_BE(∞) = 0).
+    n_act_w   = 0
+    j_top_w   = 0
+    j_act_top = 0
+    z_eddy_mx = 0.0
+    @inbounds for j in 2:st_c.nz
+        min(st_c.rho[j - 1], st_c.rho[j]) >= 1.0e-10 || continue
+        cs_j = sqrt(K_BOLTZ * max(st_c.T[j - 1], st_c.T[j], 1.0) / M_H)
+        if st_c.w[j] > 1.0e-7 * cs_j
+            n_act_w  += 1
+            j_act_top = j
+            dr_j      = max(0.5 * (st_c.r[j + 1] - st_c.r[j - 1]), 1.0e-30)
+            z_j       = GAMMA * dt_c * st_c.w[j] / dr_j
+            z_j >= 2.0 && (j_top_w = j)
+            z_j > z_eddy_mx && (z_eddy_mx = z_j)
+        end
+    end
+    is_nuc_core = st_c.T[1] >= 4.0e7 && ((n_act_w >= 4 && j_act_top >= 4) || (n_act_w >= 2 && z_eddy_mx >= 20.0))
+    j_core_top  = j_top_w >= 2 ? j_top_w : (is_nuc_core ? j_act_top : 0)
+    (n_act_w >= 2 && j_core_top >= 2 && (z_eddy_mx >= 450.0 || is_nuc_core)) || return false
+    j_chk    = min(st_c.nz, j_core_top + 2)
+    mach_cap = (err_prev <= 0.05 && z_eddy_mx >= 450.0) ? 1.0e-2 : 1.0e-3
+    @inbounds for j in 2:j_chk
+        cs_j = sqrt(K_BOLTZ * max(st_c.T[j - 1], st_c.T[j], 1.0) / M_H)
+        abs(st_c.u[j]) > mach_cap * cs_j && return false
+    end
+    return true
+end
+
 """Advance one step, retrying failed stages. A failed result leaves the physical
 state untouched. Rejection counters include all attempted steps. A hard cap
 or physical bound below dt_min cannot be satisfied by rounding dt upward.
@@ -400,49 +438,10 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
         secular_be = secular_be_latched
         if secular_be
             use_be = true
-        elseif !use_be && st_g_out === nothing && cfg.solver.integrator == :trbdf2 &&
-           cfg.convection.enabled && cfg.convection.fb_eps == 0.0 &&
-           st_n.ctrl.dt_prev > 0.0 && st_n.ctrl.err_prev > 0.0
-            # When the active convective core is deeply stiff relative to Stage-1 Crank–Nicolson
-            # (`z_eddy = γ Δt w / Δr >= 450 >> 2`, or an active nuclear-burning convective core `T_c >= 4e7 K`
-            # with `n_act_w >= 4` where Crank–Nicolson reflects across `fb_eps = 0` creases and Stage-1
-            # linear `xθ` pins outer H II LyC optical depth) AND hydrostatic across the convective core,
-            # integrate directly with L-stable θ = 1 Backward Euler (R_BE(∞) = 0).
-            n_act_w   = 0
-            j_top_w   = 0
-            j_act_top = 0
-            z_eddy_mx = 0.0
-            @inbounds for j in 2:st_n.nz
-                min(st_n.rho[j - 1], st_n.rho[j]) >= 1.0e-10 || continue
-                cs_j = sqrt(K_BOLTZ * max(st_n.T[j - 1], st_n.T[j], 1.0) / M_H)
-                if st_n.w[j] > 1.0e-7 * cs_j
-                    n_act_w  += 1
-                    j_act_top = j
-                    dr_j      = max(0.5 * (st_n.r[j + 1] - st_n.r[j - 1]), 1.0e-30)
-                    z_j       = GAMMA * dt * st_n.w[j] / dr_j
-                    z_j >= 2.0 && (j_top_w = j)
-                    z_j > z_eddy_mx && (z_eddy_mx = z_j)
-                end
-            end
-            is_nuc_core = st_n.T[1] >= 4.0e7 && ((n_act_w >= 4 && j_act_top >= 4) || (n_act_w >= 2 && z_eddy_mx >= 20.0))
-            j_core_top  = j_top_w >= 2 ? j_top_w : (is_nuc_core ? j_act_top : 0)
-            if n_act_w >= 2 && j_core_top >= 2 && (z_eddy_mx >= 450.0 || is_nuc_core)
-                j_chk    = min(st_n.nz, j_core_top + 2)
-                mach_cap = (st_n.ctrl.err_prev <= 0.05 && z_eddy_mx >= 450.0) ? 1.0e-2 : 1.0e-3
-                hs_ok    = true
-                @inbounds for j in 2:j_chk
-                    cs_j = sqrt(K_BOLTZ * max(st_n.T[j - 1], st_n.T[j], 1.0) / M_H)
-                    if abs(st_n.u[j]) > mach_cap * cs_j
-                        hs_ok = false
-                        break
-                    end
-                end
-                if hs_ok
-                    secular_be         = true
-                    secular_be_latched = true
-                    use_be             = true
-                end
-            end
+        elseif st_g_out === nothing && _is_secular_be_core(st_n, cfg, dt)
+            secular_be         = true
+            secular_be_latched = true
+            use_be             = true
         end
 
         # An EOS non-convergence (`EOSConvergenceError`, thrown anywhere inside the stage Newton solves,
@@ -567,9 +566,11 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                                             nrej_err = nrej_err,
                                                             radiation_retry = radiation_retry)
                                 fac          = h211.fac
+                                secular_next = (st_g_out === nothing) &&
+                                               _is_secular_be_core(st, cfg, dt * fac; err_prev = h211.err_state, dt_prev = dt)
                                 compression  = _lagrangian_dt_phys(st, cfg, bc)
                                 ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n)
-                                entrain      = _convective_entrainment_dt_cap(st_n, st, cfg; dt = dt)
+                                entrain      = _convective_entrainment_dt_cap(st_n, st, cfg; dt = dt, secular_be = secular_next)
                                 dt_phys_next = min(compression, ssp_mass, entrain)
                                 nk.next_limiter = if dt * fac <= dt_phys_next
                                     radiation_retry ? :radiation_retry :
@@ -615,9 +616,11 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                                            u_grid_prescribed = ug_step, trace_x_weight, underflow_guard)
                     if res_be.converged
                         _commit_step!(st,dt,clock)
+                        secular_fb   = (st_g_out === nothing) &&
+                                       _is_secular_be_core(st, cfg, dt; err_prev = max(st_n.ctrl.err_prev, 1.0e-4), dt_prev = dt)
                         compression  = _lagrangian_dt_phys(st, cfg, bc)
-                        ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n)
-                        entrain      = _convective_entrainment_dt_cap(st_n, st, cfg; dt = dt)
+                        ssp_mass     = _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n, use_be = secular_fb)
+                        entrain      = _convective_entrainment_dt_cap(st_n, st, cfg; dt = dt, secular_be = secular_fb)
                         dt_phys_next = min(compression, ssp_mass, entrain)
                         fac_be = if tdc_cn_ringing && nrej_newton == 0
                             M_hs_fb = 0.0
@@ -702,9 +705,11 @@ function advance_step!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, bc::Boun
                     fac_err = relchg > 0.0 ? (0.90 * rtol_be / relchg) : fac_be_max
                     fac_nl  = secular_be ? ((THETA_NL_TARGET / max(nk.last_stage_theta, 1.0e-3)) ^ 0.70) : Inf
                     fac = clamp(min(fac_err, fac_nl), secular_be ? 0.35 : 0.50, fac_be_max)
+                    secular_end  = secular_be || ((st_g_out === nothing) &&
+                                   _is_secular_be_core(st, cfg, dt * fac; err_prev = max(st.ctrl.err_prev, 1.0e-4), dt_prev = dt))
                     dt_phys_next = min(_lagrangian_dt_phys(st, cfg, bc),
-                                       _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n, use_be = secular_be),
-                                       _convective_entrainment_dt_cap(st_n, st, cfg; dt = dt, secular_be = secular_be))
+                                       _eulerian_ssp_mass_dt_cap(st, cfg, dt; st_0 = st_n, use_be = secular_end),
+                                       _convective_entrainment_dt_cap(st_n, st, cfg; dt = dt, secular_be = secular_end))
                     st.dt_next = clamp(min(dt * fac, dt_phys_next), cfg.solver.dt_min, cfg.solver.dt_max)
                     st.ctrl.dt_prev = dt
                     if secular_be

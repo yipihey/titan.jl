@@ -65,7 +65,8 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
                       u_grid_prescribed = nothing,
                       eos_nuc_pre = nothing,
                       rhs::Vector{Float64} = nk.R0,
-                      maxit_override::Int = 0)
+                      maxit_override::Int = 0,
+                      act_tdc_mask::Union{Nothing,BitVector} = nothing)
     n = nk.n
     maxit = min(maxit_override > 0 ? maxit_override : cfg.solver.gmres_max_iter, size(nk.H, 2))
     rtol  = rtol_override > 0.0 ? rtol_override : cfg.solver.gmres_tol
@@ -168,7 +169,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
         # Matrix-vector product w = J * z_k (exact memoized convective linear-response Hessian `lresp_mode = 3`)
         fnl_jv = cfg.radiation.closure === :m1
         jv_ad!(w, view(Z, :, k), st, old, sc, cfg, bc, L, dt, θ;
-               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, freeze_nonlocal = fnl_jv, nk)
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, freeze_nonlocal = fnl_jv, nk, act_tdc_mask)
         if !all(isfinite, w)
             if k >= 2
                 k_used = k - 1

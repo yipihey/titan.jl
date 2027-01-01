@@ -18,6 +18,10 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
 
     ltdc = cfg.convection.enabled && L.iw > 0
     fill!(nk.Fjmax, 0.0)
+    fill!(nk.F0_tdc, 0.0)
+    for m in 1:5
+        fill!(nk.EF_tdc[m], 0.0)
+    end
     recorded_R0 = false
 
     use_fast25 = precond_only &&
@@ -108,9 +112,12 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                         kb = cb - o
                         (1 <= kb <= nb) || continue
                         p = partials(Fd25[kb])
+                        MF = nk.EF_tdc[o + 3]
                         mx = nk.Fjmax[kb]
                         for jc in 1:mc
-                            (fix_r_cb && core_eqs[jc] == L.ir) && continue
+                            col_eq = core_eqs[jc]
+                            MF[col_eq, kb] = p[jc]
+                            (fix_r_cb && col_eq == L.ir) && continue
                             a = abs(p[jc]); a > mx && (mx = a)
                         end
                         if !is_hot_nuc(cb)
@@ -123,6 +130,11 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
             if !recorded_R0
                 @inbounds for i in 1:n
                     nk.R0[i] = value(Rd25[i])
+                end
+                if ltdc
+                    @inbounds for kb in 1:nb
+                        nk.F0_tdc[kb] = value(Fd25[kb])
+                    end
                 end
                 recorded_R0 = true
             end
@@ -178,8 +190,10 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                             kb = cb - o
                             (1 <= kb <= nb) || continue
                             p = partials(Fd25[kb])
+                            MF = nk.EF_tdc[o + 3]
                             mx = nk.Fjmax[kb]
                             for iy in 1:L.ny
+                                MF[L.iy0 + iy, kb] = p[iy]
                                 a = abs(p[iy]); a > mx && (mx = a)
                             end
                             nk.Fjmax[kb] = mx
@@ -239,9 +253,12 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
                         kb = cb - o
                         (1 <= kb <= nb) || continue
                         p = partials(Fd[kb])
+                        MF = nk.EF_tdc[o + 3]
                         mx = nk.Fjmax[kb]
                         for jj in 1:nch
-                            (fix_r_cb && (j0 + jj - 1) == L.ir) && continue
+                            col_eq = j0 + jj - 1
+                            MF[col_eq, kb] = p[jj]
+                            (fix_r_cb && col_eq == L.ir) && continue
                             a = abs(p[jj]); a > mx && (mx = a)
                         end
                         nk.Fjmax[kb] = mx
@@ -251,6 +268,11 @@ function assemble_band!(nk::NKWorkspace, st::SimState, old::OldStageData, sc::Ne
             if !recorded_R0
                 @inbounds for i in 1:n
                     nk.R0[i] = value(Rd[i])
+                end
+                if ltdc
+                    @inbounds for kb in 1:nb
+                        nk.F0_tdc[kb] = value(Fd[kb])
+                    end
                 end
                 recorded_R0 = true
             end
