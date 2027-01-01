@@ -1320,9 +1320,11 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     end
 
     # Smooth C∞ sub-ULP simplex filter on He⁰ ⇌ He⁺ when BOTH `xHe = 1 - xHep - xHepp` AND the true
-    # QSS neutral fraction `xHe_eq` lie inside the IEEE-754 Float64 mantissa-depletion tail (`≪ 10⁻¹⁰`):
-    # eliminates single-ULP (`1.11e-16`) quantization staircases on `xHep` in EUV-irradiated cavities and
-    # `T ≳ 10⁸ K` fully ionized cores while remaining bit-identical (`w_He1 === 1.0`) for all `max(xHe, xHe_eq) ≥ 10⁻³`.
+    # QSS neutral fraction `xHe_eq` lie inside the IEEE-754 Float64 mantissa-depletion wall
+    # (`≲ 5e-15 = 10 * SIMPLEX_COMP_MIN`): eliminates single-ULP (`1.11e-16`) quantization staircases
+    # on `xHep` at the `1 - xHep - xHepp >= SIMPLEX_COMP_MIN` boundary while keeping physical trace
+    # neutral He⁰ ionization (`xHe ~ 10⁻¹⁴–10⁻¹⁰` in EUV He III cavities) completely unattenuated
+    # (`w_He1 === 1.0` bit-identically for all `max(xHe, xHe_eq) ≥ 10⁻⁸`, `w_He1 > 0.9999` at `5×10⁻¹⁴`).
     u2_he_cr   = nc_cr * (par.α_ub_He^3 * HEII_DATA[1][3])
     lnK_He1_cr = eqk.lnK_He1 + (u2_he_cr - _he1_ion_ub_shift(u2_he_cr))
     xHe_saha   = if pval(ne_pos_cr) > 0.0 && pval(xHep) > 0.0
@@ -1349,11 +1351,11 @@ function primordial_rhs(ρ, T, xHp, xH2, xHep, xHepp,
     xHe_c     = one(S) - xHep - xHepp
     xHe_pos   = pval(xHe_c) > 0.0 ? xHe_c : zero(S)
     xHe_a2    = xHe_pos * xHe_pos + xHe_eq_hi * xHe_eq_hi
-    w_He1     = if pval(xHe_a2) >= 1.0e-6
+    w_He1     = if pval(xHe_a2) >= 1.0e-16
         one(S)
     else
         xHe_a4 = xHe_a2 * xHe_a2
-        xHe_a4 / (xHe_a4 + 1.0e-40)
+        xHe_a4 / (xHe_a4 + 6.25e-58)
     end
     R_He1_eff = w_He1 * R_He1
 

@@ -22,6 +22,8 @@ zero global state, zero ENV switches, strictly 1-level ForwardDiff):
 """
 module Residuals
 
+Base.Experimental.@optlevel 1
+
 using LinearAlgebra: lu!, ldiv!, issuccess
 using ForwardDiff
 using ForwardDiff: value

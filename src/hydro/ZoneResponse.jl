@@ -606,7 +606,7 @@ end
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
     x_s = Dsub[_proj_dual(Dsub, z, lanes) for z in x_col]
     E_s = lrad ? Dsub[_proj_dual(Dsub, z, lanes) for z in E_col] : Vector{Dsub}(undef, 0)
-    Y_s = (Y_nuc === nothing || isempty(Y_nuc)) ? Y_nuc : _proj_any(Dsub, Y_nuc, lanes)
+    Y_s = (Y_nuc === nothing || isempty(Y_nuc)) ? nothing : _proj_any(Dsub, Y_nuc, lanes)
     pe_s = pe_pre === nothing ? nothing : (_proj_dual(Dsub, pe_pre[1], lanes), _proj_dual(Dsub, pe_pre[2], lanes))
     g1s, dls, cps, Ps, css = _zone_conv_thermo_lresp_core(
         _proj_dual(Dsub, rho, lanes), _proj_dual(Dsub, Tgas, lanes), x_s, E_s,
@@ -1533,7 +1533,16 @@ end
             Float64(pval(sp.nH_tot)), Float64(pval(ne_tot)), Float64(pval(rhs.nHm)), mol)
 end
 
-@inline _lift_const_if_f64(::Type{S}, cr) where {S} = (cr.H.E_exc isa Float64) ? _lift_const(S, cr) : cr
+@inline _lift_const_if_f64(::Type{S}, ::Nothing) where {S} = nothing
+@inline _lift_const_if_f64(::Type{S}, cr::Union{CRTripletSummary{Float64},CRTripletResult{Float64}}) where {S} = _lift_const(S, cr)
+@inline _lift_const_if_f64(::Type{S}, cr) where {S} = cr
+
+@inline _proj_cr_sub(::Type{Dsub}, ::Nothing, ::NTuple{K,Int}) where {Dsub,K} = nothing
+@inline _proj_cr_sub(::Type{Dsub}, cr::Union{CRTripletSummary{Float64},CRTripletResult{Float64}}, ::NTuple{K,Int}) where {Dsub,K} = _lift_const(Dsub, cr)
+@inline _proj_cr_sub(::Type{Dsub}, cr, lanes::NTuple{K,Int}) where {Dsub,K} = _proj_any(Dsub, cr, lanes)
+
+@inline _cr_lane_mask(::Union{Nothing,CRTripletSummary{Float64},CRTripletResult{Float64}})::UInt64 = UInt64(0)
+@inline _cr_lane_mask(cr)::UInt64 = _lane_mask(cr)
 
 @noinline function _eval_chem_rad_zone_sub(::Type{T}, ::Val{K}, mask::UInt64,
                                  d_k::T, T_k::T, dr_k::T, E_k, x_k, X_k::T, Y_k::T, N_H2_k::T,
@@ -1543,8 +1552,7 @@ end
                                  edges_ev::Vector{Float64}, ot, pt, analytic_h2::Bool) where {Tag,C,T<:ForwardDiff.Dual{Tag,Float64,C},K}
     Dsub = ForwardDiff.Dual{_MicroTag,Float64,K}
     lanes, inv_map = _build_lane_maps(mask, Val(C), Val(K))
-    cr_sub = cr_k === nothing ? nothing :
-             (cr_k.H.E_exc isa Float64 ? _lift_const(Dsub, cr_k) : _proj_any(Dsub, cr_k, lanes))
+    cr_sub = _proj_cr_sub(Dsub, cr_k, lanes)
     Y_sub = (Y_nuc_k === nothing || isempty(Y_nuc_k)) ? nothing : _proj_any(Dsub, Y_nuc_k, lanes)
     res = _eval_chem_rad_zone(
         Dsub, _proj_dual(Dsub, d_k, lanes), _proj_dual(Dsub, T_k, lanes), _proj_dual(Dsub, dr_k, lanes),
@@ -1612,10 +1620,8 @@ end
                    _lane_mask(N_H2_col[k]) | _lane_mask(X_z[k]) | _lane_mask(Y_z[k]) |
                    _ynuc_chem_lane_mask(Y_nuc_k, cfg) |
                    (lrad ? _lane_mask(E_k) : UInt64(0)) | _lane_mask(x_k) |
-                   _lane_mask(NcH_k) | _lane_mask(NcHe1_k) | _lane_mask(NcHe2_k)
-            if cr_k !== nothing && !(cr_k.H.E_exc isa Float64)
-                mask |= _lane_mask(cr_k)
-            end
+                   _lane_mask(NcH_k) | _lane_mask(NcHe1_k) | _lane_mask(NcHe2_k) |
+                   _cr_lane_mask(cr_k)
             n_act = count_ones(mask)
             if n_act == 0
                 ent = lcache === nothing ? nothing : lcache.entries[k]
@@ -1631,7 +1637,7 @@ end
                     ent.chem_val::Tuple{Vector{Float64},Vector{Float64},Float64,Vector{Float64},Vector{Float64},Vector{Float64},Vector{Float64},Vector{Float64},Float64,Float64,Float64,NTuple{2,Float64}}
                 else
                     ckey_saved = ent === nothing ? ckey : copy(ckey)
-                    cr_f = cr_k === nothing ? nothing : (cr_k.H.E_exc isa Float64 ? cr_k : _strip_dual(cr_k))
+                    cr_f = cr_k === nothing ? nothing : _strip_dual(cr_k)
                     Ef = lrad ? Float64[pval(z) for z in E_k] : Float64[]
                     xf = Float64[pval(z) for z in x_k]
                     Yf = Y_nuc_k === nothing ? nothing : Float64[pval(z) for z in Y_nuc_k]

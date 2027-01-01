@@ -232,3 +232,43 @@ end
     @test isapprox(st_rad.E[3, 1], 1.0e-22; rtol = 1.0e-12)
     @test st_rad.E[6, 1] == 5.0e-39
 end
+
+@testset "He III cavity trace neutral He0 linear Newton tangent vs sub-ULP wall filter" begin
+    edges = collect(Titan.Constants.DEFAULT_MG6_EDGES_EV)
+    pt = Titan.PrimordialNet.get_photo_table(6, edges)
+    T = 30560.0
+    rho = 4.0e-13
+    bg = zeros(Float64, 6)
+    Titan.MultigroupRad.planck_group_fracs!(bg, T, 6, edges)
+    # Irradiated He III cavity (E5, E6 strongly suprathermal from central ~90 kK Pop III ZAMS star, xHe_eq ~ 5e-14)
+    Eg = Titan.Constants.A_RAD * (9.0e4)^4 .* [0.02, 0.25, 0.08, 0.30, 0.18, 0.17] .* 1.0e-3
+    xHp0, xH20 = 1.0 - 5.0e-16, 1.0e-20
+    xHep0 = 5.2e-7
+
+    # 1. At resolved physical trace neutral fraction cHe = 2e-11 >> xHe_eq ~ 7e-14 >> SIMPLEX_COMP_MIN,
+    #    He I ionization must be unattenuated (w_He1 === 1.0) so log-simplex common-mode Newton step
+    #    has unit linear slope (-dcHe_dt / (∂dcHe_dt/∂dcm) ≈ 1.0, never 1/5 = 0.20 from a c^5 filter!).
+    cHe_res = 2.0e-11
+    xHepp_res = (1.0 - cHe_res) - xHep0
+    f_dcHe(dcm) = begin
+        _, xHep, xHepp = Titan.PrimordialNet._simplex_pair(xHep0, xHepp_res, dcm, dcm)
+        bg_d = [b + 0.0 * dcm for b in bg]
+        Eg_d = [e + 0.0 * dcm for e in Eg]
+        rhs = Titan.PrimordialNet.primordial_rhs(rho, T, xHp0 + 0.0 * dcm, xH20 + 0.0 * dcm, xHep, xHepp, Eg_d, bg_d, pt; dr = 1.0e13)
+        rhs.dx_He
+    end
+    val_res = f_dcHe(0.0)
+    der_res = ForwardDiff.derivative(f_dcHe, 0.0)
+    @test val_res < -1.0e-6
+    @test isapprox(-val_res / der_res, 1.0; rtol = 5.0e-3)
+
+    # 2. At the IEEE-754 SIMPLEX_COMP_WALL floor (cHe ≈ 5.55e-16) when true xHe_eq << 1e-16,
+    #    the sub-ULP filter attenuates single-ULP mantissa noise by > 5000x.
+    Eg_hard = Eg .* 1.0e4
+    x1_w, x2_w = Titan.Residuals._clamp_simplex_pair(1.0e-8, 1.0 - 1.0e-8, 1.0e-250)
+    rhs_wall = Titan.PrimordialNet.primordial_rhs(rho, 1.5e5, xHp0, xH20, x1_w, x2_w, Eg_hard, bg, pt; dr = 1.0e13)
+    sp_wall = Titan.PrimordialNet.species_densities(rho, 0.75, 0.25, xHp0, xH20, x1_w, x2_w)
+    raw_wall = abs(rhs_wall.cr_trip.He1.net_ion) / sp_wall.nHe_tot
+    @test raw_wall > 0.0
+    @test abs(rhs_wall.dx_He) < 2.0e-4 * raw_wall
+end

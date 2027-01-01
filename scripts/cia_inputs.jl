@@ -1,12 +1,32 @@
 """Project the verified v1 collision-induced absorption tables onto fixed wavenumbers."""
 module CIAInputs
-import SHA, TOML
+import SHA, TOML, Serialization
 using Titan.CollisionInduced: Spectrum, PairSpectrum
 using Titan.PrimordialNet: get_photo_table
 using Titan.MultigroupOpacity: register_cia!
 
 const TABLES = joinpath(@__DIR__, "..", "docs", "verification", "h2", "cia", "tables.toml")
 digest() = bytes2hex(open(SHA.sha256,TABLES))
+
+function _cache_path(root, entries, points)
+    isempty(DEPOT_PATH) && return nothing
+    ctx = SHA.SHA2_256_CTX()
+    SHA.update!(ctx, codeunits("titan_cia_inputs_v2|" * string(VERSION) * "|" * digest() * "|" * abspath(root)))
+    for (rel, _sha) in sort!(collect(entries); by = first)
+        file = joinpath(root, rel)
+        isfile(file) || error("Missing CIA input $rel")
+        st = stat(file)
+        SHA.update!(ctx, codeunits("|" * rel * ":" * string(st.size) * ":" *
+                                   string(reinterpret(UInt64, st.mtime)) * ":" *
+                                   string(reinterpret(UInt64, st.ctime)) * ":" *
+                                   string(st.inode)))
+    end
+    pts_f64 = Float64[Float64(x) for x in points]
+    SHA.update!(ctx, reinterpret(UInt8, pts_f64))
+    key = bytes2hex(SHA.digest!(ctx))
+    dir = joinpath(first(DEPOT_PATH), "compiled", "titan_tables_cache")
+    return joinpath(dir, "cia_" * key * ".jls")
+end
 
 # The table registry is process-local. Every independent replay needs
 # the same continuum setup as evolution, before the first opacity lookup.
@@ -82,11 +102,31 @@ end
 
 function load(root,points)
     all(x->isfinite(x) && x>=0,points) && !isempty(points) || error("Invalid CIA wavenumbers")
-    for (name,sha) in TOML.parsefile(TABLES)
+    entries = TOML.parsefile(TABLES)
+    cpath = _cache_path(root, entries, points)
+    if cpath !== nothing && isfile(cpath)
+        cached = try
+            open(Serialization.deserialize, cpath, "r")
+        catch
+            nothing
+        end
+        cached isa Spectrum && return cached
+    end
+    for (name,sha) in entries
         bytes2hex(open(SHA.sha256,joinpath(root,name))) == sha || error("Changed CIA input $name")
     end
     pair(label) = hitran(joinpath(root,"CIA","H2-"*label*"_2011.cia"),points)
-    Spectrum(extend_molecular(pair("H2"),points,joinpath(root,"CIA","borysow","cia_h2h2.dat")),
-             pair("He"),pair("H"))
+    spec = Spectrum(extend_molecular(pair("H2"),points,joinpath(root,"CIA","borysow","cia_h2h2.dat")),
+                    pair("He"),pair("H"))
+    if cpath !== nothing
+        try
+            mkpath(dirname(cpath))
+            tmp = cpath * ".tmp." * string(getpid()) * "." * string(Threads.threadid())
+            open(io -> Serialization.serialize(io, spec), tmp, "w")
+            mv(tmp, cpath; force = true)
+        catch
+        end
+    end
+    return spec
 end
 end
