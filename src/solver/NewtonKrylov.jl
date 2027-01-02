@@ -30,7 +30,7 @@ using ..LinearResponse: LRespCache
 using ..Residuals: fixed_radius, inner_velocity, outer_velocity, NUCLEAR_MIN_T,
                    BoundarySpec, EqLayout, NewtonScales, OldStageData, idx_E, idx_F,
                    SIMPLEX_COMP_MIN, _clamp_simplex_pair, _invert_stage_simplex_weight,
-                   _resid_ws, comp_moments,
+                   _resid_ws, comp_moments, _ir_update,
                    compute_scales, posmap, apply_update!, precomp_nuc_eos, residual!,
                    polish_ynuc_at_trial!
 
@@ -213,6 +213,21 @@ end
                        exp_drain_x::Bool = true)
     copyto!(st_try, st)
     apply_update!(st_try, nk.δ, sc_it, L; α = α, underflow_guard = underflow_guard)
+    if remap_x && !exp_drain_x && !isempty(st.E_lo)
+        n_ir = min(L.ng, size(st.E_lo, 1))
+        fmask_ir = nk.floor_mask
+        @inbounds for k in 1:st.nz
+            off = (k - 1) * L.neqn
+            for g in 1:n_ir
+                idx = off + L.iE0 + 2 * g - 1
+                fmask_ir[idx] && continue
+                d_ir = _radiation_step(α * nk.δ[idx], g, st)
+                Eg_new, lo = _ir_update(st.E[g, k], st.E_lo[g, k], d_ir)
+                st_try.E_lo[g, k] = Eg_new < underflow_guard ? 0.0 : lo
+                st_try.E[g, k] = max(Eg_new, underflow_guard)
+            end
+        end
+    end
     if remap_x && L.ns >= 2
         inc_D = L.ns >= 6
         fmask = nk.floor_mask
@@ -693,16 +708,16 @@ end
                                     allow_wake_cap::Bool = false)::Float64
     (L.iw > 0 && cfg.convection.enabled && cfg.convection.fb_eps == 0.0) || return α_in
     α_w = α_in
+    α_flr = min(α_in, 5.0e-3)
     @inbounds for j in 2:st.nz
         idx_w = (j - 1) * L.neqn + L.iw
         fmask[idx_w] && continue
         dwj = sc.s_w[j] * gdir[idx_w]
-        ρ_min_j = min(st.rho[j - 1], st.rho[j])
-        w_ftb_flr = (ρ_min_j >= 1.0e-4 && max(st.T[j - 1], st.T[j]) >= 1.0e7) ?
-                    min(0.05 * sc.s_w[j], 50.0) : (0.05 * sc.s_w[j])
-        if ρ_min_j >= 1.0e-10 &&
-           st.w[j] >= w_ftb_flr && α_w * dwj < -0.80 * st.w[j]
-            α_w = min(α_w, 0.80 * st.w[j] / (-dwj))
+        w_ftb_flr = min(1.0e-4 * sc.s_w[j], 0.1)
+        if st.w[j] >= w_ftb_flr && α_w * dwj < -0.80 * st.w[j]
+            α_ftb = 0.80 * st.w[j] / (-dwj)
+            α_w   = min(α_w, α_ftb)
+            α_flr = min(α_flr, max(α_ftb, 1.0e-6))
         elseif allow_wake_cap && dwj > 0.0
             dw_cap = max(3.0 * max(st.w[j], 0.0), 0.25 * sc.s_w[j])
             if α_w * dwj > dw_cap
@@ -710,7 +725,7 @@ end
             end
         end
     end
-    return max(α_w, min(α_in, 5.0e-3))
+    return max(α_w, α_flr)
 end
 
 function _fill_cross_stage_scales!(r_scale::Vector{Float64}, row_mer::Vector{Float64},
@@ -1728,11 +1743,10 @@ end
                     @inbounds for j in 2:st.nz
                         idx_w = (j - 1) * L.neqn + L.iw
                         if !nk.floor_mask[idx_w] &&
-                           st.w[j] >= max(250.0, 0.05 * sc_it.s_w[j]) &&
+                           st.w[j] > 0.0 &&
                            nk.EF_tdc[3][L.iw, j] >= 0.0 &&
                            nk.Fjmax[j] > 0.0 &&
-                           nk.F0_tdc[j] > 0.0 &&
-                           nk.F0_tdc[j] <= 1.0e-4 * nk.Fjmax[j]
+                           abs(nk.F0_tdc[j]) <= 1.0e-3 * nk.Fjmax[j]
                             act_tdc_mask[j] = true
                             has_act_tdc = true
                         end
@@ -2052,10 +2066,15 @@ end
                 end
                 is_polish_pre = tol_override > 0.0 && tol_override < cfg.solver.newton_tol
                 if it >= 2 && !wd.active && !is_polish_pre && n_ledoux_lifts < 5 && trueres > tol &&
-                   L.iw > 0 && cfg.convection.enabled && L.ny == NNUC_NS && cfg.microphysics.include_nucnet
-                    if _lift_ledoux_conv_fold!(st_try, st, old, nk, sc_it, cfg, bc, L, dt, θ,
-                                               underflow_guard, trace_x_weight, δ_zero, u_grid_prescribed, tpre_it,
-                                               row_mer, w_row, ω_mer, merit0, w_prev_it, ledoux_lifted_mask, true)
+                   L.iw > 0 && cfg.convection.enabled
+                    lifted_conv = (L.ny == NNUC_NS && cfg.microphysics.include_nucnet &&
+                                   _lift_ledoux_conv_fold!(st_try, st, old, nk, sc_it, cfg, bc, L, dt, θ,
+                                                           underflow_guard, trace_x_weight, δ_zero, u_grid_prescribed, tpre_it,
+                                                           row_mer, w_row, ω_mer, merit0, w_prev_it, ledoux_lifted_mask, true)) ||
+                                  _lift_tdc_schur_fold!(st_try, st, old, nk, sc_it, cfg, bc, L, dt, θ,
+                                                        underflow_guard, trace_x_weight, δ_zero, u_grid_prescribed, tpre_it,
+                                                        row_mer, w_row, ω_mer, merit0, w_prev_it, ledoux_lifted_mask, true)
+                    if lifted_conv
                         copyto!(st, st_try)
                         !isempty(w_prev_it) && copyto!(w_prev_it, st.w)
                         n_ledoux_lifts += 1
@@ -2130,6 +2149,13 @@ end
             R_crumb = Float64[]
             δ_crumb = Float64[]
             gdir_crumb = Float64[]
+            has_cr_cand = false
+            α_cr_cand = 0.0
+            merit_cr_cand = Inf
+            exp_cr_cand = false
+            st_cr_cand::Union{Nothing,SimState} = nothing
+            R_cr_cand = Float64[]
+            δ_cr_cand = Float64[]
             while tr_ls <= n_ls_tot
                 if tr_ls == 13
                     α_tay = 2.0 / max_g
@@ -2272,6 +2298,39 @@ end
                     end
                     break
                 end
+                if !has_cr_cand && !used_reuse && L.iw > 0 && cfg.convection.enabled &&
+                   cfg.convection.fb_eps == 0.0 && n_crease_releases < 4 &&
+                   α >= 0.125 * α_init_it && (!did_pm_remap || tried_raw_alpha1) &&
+                   isfinite(merit1) && merit1 <= max(4.0 * merit0, 1.0e-3)
+                    n_cr_c = 0
+                    m2_nocr_c = 0.0
+                    @inbounds for kb in 1:nk.nb
+                        r0 = (kb - 1) * nk.neqn
+                        idx_w = r0 + L.iw
+                        rm_w = max(row_mer[idx_w], 1.0e-300)
+                        is_cr_w = (2 <= kb <= st.nz) && (st.w[kb] <= 0.0) &&
+                                  (row_jmax[idx_w] <= 1.0e-4 * nk.Fjmax[kb]) &&
+                                  (w_row[idx_w] * abs(nk.R0[idx_w]) <= 1.0e-8 * rm_w) &&
+                                  (nk.R_try[idx_w] < -1.0e-7 * rm_w)
+                        is_cr_w && (n_cr_c += 1)
+                        for eq in 1:nk.neqn
+                            (is_cr_w && eq == L.iw) && continue
+                            idx = r0 + eq
+                            s = row_mer[idx]
+                            r_sc = w_row[idx] * (s > 0.0 ? nk.R_try[idx] / s : nk.R_try[idx])
+                            m2_nocr_c += r_sc * r_sc
+                        end
+                    end
+                    if n_cr_c > 0 && sqrt(m2_nocr_c) <= (1.0 - 1.0e-4 * α) * merit0
+                        has_cr_cand   = true
+                        α_cr_cand     = α
+                        merit_cr_cand = merit1
+                        exp_cr_cand   = (α == 1.0 && did_pm_remap)
+                        st_cr_cand    = copy(st_try)
+                        R_cr_cand     = copy(nk.R_try)
+                        δ_cr_cand     = copy(nk.δ)
+                    end
+                end
                 if tr_ls == 1 && !used_reuse && did_pm_remap && !tried_raw_alpha1
                     if isfinite(merit1) && merit1 <= min(0.5, max(100.0 * merit0, 5.0e-2))
                         merit_pm1 = merit1
@@ -2317,9 +2376,23 @@ end
             end
             # Semismooth active-set FB release (`fb_eps == 0`): when an inactive `(w <= 0, F >= 0)` interface locked on
             # generalized Jacobian `(1, 0)` (`δ_w ≈ 0`) crosses `F = 0` into `F_try < 0` along a genuine descent step on
-            # all non-crease rows, accept the small crease-crossing step and reassemble so `it + 1` unlocks `(1, 2)`.
-            if !accepted && !used_reuse && L.iw > 0 && cfg.convection.enabled &&
-               cfg.convection.fb_eps == 0.0 && n_crease_releases < 3 && isfinite(merit_last)
+            # all non-crease rows (including when backtracking otherwise crushed `α_acc < 0.125 α_init` to stay on `F > 0`
+            # and Zeno-stall before the crease), accept the crease-crossing step and reassemble so `it + 1` unlocks `(1, 2)`.
+            if has_cr_cand && st_cr_cand !== nothing && (!accepted || α_acc < 0.125 * α_init_it) &&
+               !used_reuse && n_crease_releases < 4 && α_cr_cand > (accepted ? α_acc : 0.0)
+                copyto!(nk.δ, δ_cr_cand)
+                copyto!(nk.R_try, R_cr_cand)
+                dmax_acc, _, dmax_qs_acc = _measure_step_dmax(st, nk.δ, w_row, L, trace_x_weight, α_cr_cand, sc_it;
+                                                              θdt = θ * dt, fmask = nk.floor_mask, remap_x = true,
+                                                              exp_drain_x = exp_cr_cand, underflow_guard = underflow_guard)
+                copyto!(st, st_cr_cand)
+                accepted = true
+                did_crease = true
+                n_crease_releases += 1
+                α_acc = α_cr_cand
+                merit1_acc = merit_cr_cand
+            elseif !accepted && !used_reuse && L.iw > 0 && cfg.convection.enabled &&
+               cfg.convection.fb_eps == 0.0 && n_crease_releases < 4 && isfinite(merit_last)
                 n_cr = 0
                 m2_nocr = 0.0
                 @inbounds for kb in 1:nk.nb
@@ -2415,10 +2488,15 @@ end
             α_ls_cur = α_acc / max(α_init_it, 1.0e-30)
             if it >= 2 && !wd.active && !is_polish_ls && n_ledoux_lifts < 5 && trueres > tol &&
                (!accepted || (min(α_acc, α_ls_cur) <= 0.125 && merit1_acc > 0.90 * merit0)) &&
-               L.iw > 0 && cfg.convection.enabled && L.ny == NNUC_NS && cfg.microphysics.include_nucnet
-                if _lift_ledoux_conv_fold!(st_try, wd.st_pre_it, old, nk, sc_it, cfg, bc, L, dt, θ,
-                                           underflow_guard, trace_x_weight, δ_zero, u_grid_prescribed, tpre_it,
-                                           row_mer, w_row, ω_mer, merit0, w_prev_it, ledoux_lifted_mask, false)
+               L.iw > 0 && cfg.convection.enabled
+                lifted_conv_ls = (L.ny == NNUC_NS && cfg.microphysics.include_nucnet &&
+                                  _lift_ledoux_conv_fold!(st_try, wd.st_pre_it, old, nk, sc_it, cfg, bc, L, dt, θ,
+                                                          underflow_guard, trace_x_weight, δ_zero, u_grid_prescribed, tpre_it,
+                                                          row_mer, w_row, ω_mer, merit0, w_prev_it, ledoux_lifted_mask, false)) ||
+                                 _lift_tdc_schur_fold!(st_try, wd.st_pre_it, old, nk, sc_it, cfg, bc, L, dt, θ,
+                                                       underflow_guard, trace_x_weight, δ_zero, u_grid_prescribed, tpre_it,
+                                                       row_mer, w_row, ω_mer, merit0, w_prev_it, ledoux_lifted_mask, false)
+                if lifted_conv_ls
                     copyto!(st, st_try)
                     !isempty(w_prev_it) && copyto!(w_prev_it, st.w)
                     n_ledoux_lifts += 1

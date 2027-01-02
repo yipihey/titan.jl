@@ -136,6 +136,18 @@ end
     return dt_p
 end
 
+@inline function _ion_face_jump(x_chem::Matrix{Float64}, k1::Int, k2::Int)::Float64
+    @inbounds return abs(x_chem[I_HP, k2] - x_chem[I_HP, k1]) +
+                     0.5 * abs(x_chem[I_HEP, k2] - x_chem[I_HEP, k1]) +
+                     abs(x_chem[I_HEPP, k2] - x_chem[I_HEPP, k1])
+end
+
+@inline function _ion_step_delta(x0::Matrix{Float64}, x1::Matrix{Float64}, k::Int)::Float64
+    @inbounds return abs(x1[I_HP, k] - x0[I_HP, k]) +
+                     0.5 * abs(x1[I_HEP, k] - x0[I_HEP, k]) +
+                     abs(x1[I_HEPP, k] - x0[I_HEPP, k])
+end
+
 """
 Convective front Courant pacing across active convective boundaries (`fb_eps == 0`, `min(ρ) >= 1e-10`):
 1. Nuclear entrainment cap `1.2 Δr_j / w_adj` when any newly-activated (`st_1.w[j] > 0` from `st_0.w[j] <= 1e-9 c_s`)
@@ -143,7 +155,8 @@ Convective front Courant pacing across active convective boundaries (`fb_eps == 
    straddles an unhomogenized nuclear jump (`max_i A_i |Y_i,j - Y_i,j-1| >= 5e-5`).
 2. Rate-balanced ionization-front mass-flux Courant cap when a vigorous convective boundary (`w_j > 1e-3 c_s`,
    `min(w_{j-1}, w_{j+1}) < 0.10 w_j`) drives net thermal/ionization advancement across an O(1) partial-ionization
-   cliff (`dx_ion >= 0.35`), leaving stationary radiation-balanced convective photospheres uncapped.
+   cliff (`dx_ion >= 0.35`) at face `j` or its immediate downstream handoff face `j_front`, leaving stationary
+   radiation-balanced convective photospheres uncapped.
 """
 @noinline function _convective_entrainment_dt_cap(st_0::SimState, st_1::SimState, cfg::TitanConfig;
                                                   dt::Float64 = 0.0,
@@ -184,35 +197,71 @@ Convective front Courant pacing across active convective boundaries (`fb_eps == 
             end
         end
         if has_ion && wj > 1.0e-3 * cs_j
-            w_in  = st_1.w[j - 1]
-            w_out = st_1.w[j + 1]
-            if min(w_in, w_out) < 0.10 * wj
-                dx_ion = abs(st_1.x_chem[I_HP, j]   - st_1.x_chem[I_HP, j - 1]) +
-                         0.5 * abs(st_1.x_chem[I_HEP, j]  - st_1.x_chem[I_HEP, j - 1]) +
-                         abs(st_1.x_chem[I_HEPP, j] - st_1.x_chem[I_HEPP, j - 1])
+            w_in  = j > 2  ? st_1.w[j - 1] : 0.0
+            w_out = j < nz ? st_1.w[j + 1] : 0.0
+            is_out_bdy = w_out < 0.10 * wj
+            is_in_bdy  = w_in  < 0.10 * wj
+            if is_out_bdy || is_in_bdy
+                dx_ion = _ion_face_jump(st_1.x_chem, j - 1, j)
                 if dx_ion >= 0.35
                     Aj     = sph ? (4.0 * π * st_1.r[j]^2) : 1.0
                     ρ_f    = 0.5 * (ρ_lo + ρ_hi)
                     dm_lo  = ρ_lo * zone_volume(st_1.r[j - 1], st_1.r[j],     sph)
                     dm_hi  = ρ_hi * zone_volume(st_1.r[j],     st_1.r[j + 1], sph)
                     dm_mn  = min(dm_lo, dm_hi)
-                    dt_cfl = (0.30 / dx_ion) * dm_mn / max(Aj * ρ_f * wj, 1.0e-30)
+                    dt_cfl = (0.25 / dx_ion) * dm_mn / max(Aj * ρ_f * wj, 1.0e-30)
                     if dt > 0.0 && st_0.w[j] > 1.0e-4 * cs_j
-                        k_dn  = st_1.T[j] <= st_1.T[j - 1] ? j : (j - 1)
-                        Tk1   = max(st_1.T[k_dn], 1.0)
-                        Tk0   = max(st_0.T[k_dn], 1.0)
-                        dlnT  = max(log(Tk1 / Tk0), 0.0)
-                        dx_mv = abs(st_1.x_chem[I_HP, k_dn] - st_0.x_chem[I_HP, k_dn]) +
-                                0.5 * abs(st_1.x_chem[I_HEP, k_dn] - st_0.x_chem[I_HEP, k_dn])
-                        dprog = max(dx_mv, (3800.0 <= Tk1 <= 2.5e4) ? (2.5 * dlnT) : 0.0)
-                        if dprog > 0.02
-                            dt_obs  = max(0.08 * dt / dprog, dt_cfl)
-                            w_cliff = clamp((dprog - 0.04) / 0.12, 0.0, 1.0)
-                            dt_ion  = (1.0 - w_cliff) * dt_obs + w_cliff * dt_cfl
+                        k_dn   = st_1.T[j] <= st_1.T[j - 1] ? j : (j - 1)
+                        k_up   = 2 * j - 1 - k_dn
+                        dlnT   = max(log(max(st_1.T[k_dn], 1.0) / max(st_0.T[k_dn], 1.0)), 0.0)
+                        dx_dn  = _ion_step_delta(st_0.x_chem, st_1.x_chem, k_dn)
+                        dx_up  = _ion_step_delta(st_0.x_chem, st_1.x_chem, k_up)
+                        dprog  = max(dx_dn, 0.5 * dx_up, 3.0 * dlnT)
+                        rate_j = dprog / dt
+                        p_cfl  = rate_j * dt_cfl
+                        if dprog > 0.015 || p_cfl > 0.004
+                            dt_obs  = max(0.03 / max(rate_j, 1.0e-30), 0.65 * dt_cfl)
+                            w_cliff = clamp((max(dprog, 4.0 * p_cfl) - 0.025) / 0.05, 0.0, 1.0)
+                            dt_ion  = (1.0 - w_cliff) * dt_obs + w_cliff * min(dt_obs, dt_cfl)
                             dt_ion < dt_e && (dt_e = dt_ion)
                         end
                     elseif st_0.w[j] <= 1.0e-4 * cs_j
                         dt_cfl < dt_e && (dt_e = dt_cfl)
+                    end
+                else
+                    # Downstream convective-front handoff: when boundary cell `k_mid` is finishing ionization
+                    # (`dx_ion(j) < 0.35`) while actively heating/ionizing/spinning up immediately upstream of
+                    # an O(1) neutral cliff at `j_front` (`dx_ion(j_front) >= 0.35`), pace the handoff step to
+                    # the downstream eddy mass-flux scale instead of releasing `Δt` 30× into the waking cliff.
+                    j_front = (is_out_bdy && j < nz) ? (j + 1) : ((is_in_bdy && !is_out_bdy && j > 2) ? (j - 1) : 0)
+                    if j_front > 0 && min(st_1.rho[j_front - 1], st_1.rho[j_front]) >= 1.0e-11
+                        dx_fr = _ion_face_jump(st_1.x_chem, j_front - 1, j_front)
+                        if dx_fr >= 0.35
+                            k_mid  = j_front > j ? j : (j - 1)
+                            ρf_lo  = st_1.rho[j_front - 1]
+                            ρf_hi  = st_1.rho[j_front]
+                            Af     = sph ? (4.0 * π * st_1.r[j_front]^2) : 1.0
+                            ρ_ff   = 0.5 * (ρf_lo + ρf_hi)
+                            dmf_lo = ρf_lo * zone_volume(st_1.r[j_front - 1], st_1.r[j_front],     sph)
+                            dmf_hi = ρf_hi * zone_volume(st_1.r[j_front],     st_1.r[j_front + 1], sph)
+                            dt_cfl_fr = (0.25 / dx_fr) * min(dmf_lo, dmf_hi) / max(Af * ρ_ff * wj, 1.0e-30)
+                            if dt > 0.0 && st_0.w[j] > 1.0e-4 * cs_j
+                                dlnT_m = max(log(max(st_1.T[k_mid], 1.0) / max(st_0.T[k_mid], 1.0)), 0.0)
+                                dx_m   = _ion_step_delta(st_0.x_chem, st_1.x_chem, k_mid)
+                                dlnw_j = max(log(wj / st_0.w[j]), 0.0)
+                                dprog_m = max(dx_m, 2.5 * dlnT_m, 0.05 * dlnw_j)
+                                rate_m  = dprog_m / dt
+                                p_cfl_m = rate_m * dt_cfl_fr
+                                if dprog_m > 0.015 || p_cfl_m > 0.003
+                                    dt_obs_fr = max(0.015 / max(rate_m, 1.0e-30), dt_cfl_fr)
+                                    w_fr      = clamp((max(dprog_m, 6.0 * p_cfl_m) - 0.020) / 0.04, 0.0, 1.0)
+                                    dt_fr     = (1.0 - w_fr) * dt_obs_fr + w_fr * dt_cfl_fr
+                                    dt_fr < dt_e && (dt_e = dt_fr)
+                                end
+                            elseif st_0.w[j] <= 1.0e-4 * cs_j
+                                dt_cfl_fr < dt_e && (dt_e = dt_cfl_fr)
+                            end
+                        end
                     end
                 end
             end

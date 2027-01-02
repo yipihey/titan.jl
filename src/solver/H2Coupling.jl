@@ -149,7 +149,7 @@ function _max_held_gas_polish_ratio(sink, check, L::EqLayout, dt::Float64, tol::
     check === nothing && return (_max_held_gas_ratio(sink, L, dt), false)
     rows = sink[:residual]::Vector{Float64}
     combined = sink[:rad_therm]::Vector{Bool}
-    check.combined == combined || return (_max_held_gas_ratio(sink, L, dt), false)
+    length(check.combined) == length(combined) || return (_max_held_gas_ratio(sink, L, dt), false)
     dm = sink[:dm]::Vector{Float64}
     cs = sink[:cs]::Vector{Float64}
     h2_vol_raw = get(sink, :h2_volume, nothing)
@@ -172,10 +172,12 @@ function _max_held_gas_polish_ratio(sink, check, L::EqLayout, dt::Float64, tol::
         r_dm = abs(gas) * dt / energy
         r_dm <= tol && continue
         r_k = r_dm
-        if !combined[k]
+        if check.combined[k] != combined[k]
+            all_radeq = false
+        elseif !combined[k]
             s_it = scale[offset + L.it]
-            if !(has_h2 && abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy) &&
-               isfinite(s_it) && s_it > 0.0
+            p_h2 = has_h2 ? abs(h2_vol[k] * h2_loss[k]) : 0.0
+            if isfinite(s_it) && s_it > 0.0 && !(p_h2 > 1.0e-3 * s_it && p_h2 * dt > 0.1 * tol * energy)
                 r_k = min(r_dm, abs(gas) / s_it)
             else
                 all_radeq = false
@@ -183,11 +185,10 @@ function _max_held_gas_polish_ratio(sink, check, L::EqLayout, dt::Float64, tol::
         else
             s_rad = scale[offset + L.it]
             for g in 1:L.ng
-                s_rad = max(s_rad, scale[offset + idx_E(L, g)])
+                s_rad += scale[offset + idx_E(L, g)]
             end
-            if !(has_h2 && (abs(h2_vol[k] * h2_loss[k]) > 1.0e-3 * s_rad ||
-                            abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy)) &&
-               isfinite(s_rad) && s_rad > 0.0
+            p_h2 = has_h2 ? abs(h2_vol[k] * h2_loss[k]) : 0.0
+            if isfinite(s_rad) && s_rad > 0.0 && !(p_h2 > 1.0e-3 * s_rad && p_h2 * dt > 0.1 * tol * energy)
                 r_k = min(r_dm, abs(gas) / s_rad)
             else
                 all_radeq = false
@@ -207,7 +208,7 @@ end
     check === nothing && return false
     rows = sink[:residual]::Vector{Float64}
     combined = sink[:rad_therm]::Vector{Bool}
-    check.combined == combined || return false
+    length(check.combined) == length(combined) || return false
     dm = sink[:dm]::Vector{Float64}
     cs = sink[:cs]::Vector{Float64}
     h2_vol_raw = get(sink, :h2_volume, nothing)
@@ -226,24 +227,30 @@ end
         end
         isfinite(gas) || return false
         abs(gas) * dt <= tol * energy && continue
+        check.combined[k] == combined[k] || return false
         if !combined[k]
-            # Any non-LTE / molecular zone with non-negligible H₂ line power MUST satisfy strict `dm * cs²` closure.
-            if has_h2 && abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy
+            # Separate radiative-equilibrium gas row: strict `dm * cs²` closure is mandatory whenever H₂ line power
+            # carries non-negligible share (`> 1e-3 s_it`) of thermal throughput and `> 0.1 tol dm cs² / dt`;
+            # when continuum/advective throughput `s_it` dominates `P_H2` by `>= 10³×`, close at `tol * s_it`
+            # (respecting binary64 cancellation scale `eps(Float64) * s_it`).
+            s_it = scale[offset + L.it]
+            (isfinite(s_it) && s_it > 0.0) || return false
+            if has_h2 && abs(h2_vol[k] * h2_loss[k]) > 1.0e-3 * s_it &&
+               abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy
                 return false
             end
-            # Separate radiative-equilibrium gas row (e.g. non-LTE H II region): close at `tol` of Jacobian power scale
-            s_it = scale[offset + L.it]
-            (isfinite(s_it) && s_it > 0.0 && abs(gas) <= tol * s_it) || return false
+            abs(gas) <= tol * s_it || return false
         else
-            # Combined LTE interior row: close at `tol` of total Jacobian thermal throughput `s_rad`
-            # (strict `dm * cs²` closure remains mandatory whenever H₂ line power is non-negligible).
+            # Combined LTE interior row (`gas = R_it - ∑_g R_{E,g}`): close at `tol` of the bolometric `l_∞`
+            # throughput sum `s_rad = s_it + ∑_g s_{E,g}` (strict `dm * cs²` closure remains mandatory whenever
+            # H₂ line power exceeds `1e-3 s_rad` and `0.1 tol dm cs² / dt`).
             s_rad = scale[offset + L.it]
             for g in 1:L.ng
-                s_rad = max(s_rad, scale[offset + idx_E(L, g)])
+                s_rad += scale[offset + idx_E(L, g)]
             end
             (isfinite(s_rad) && s_rad > 0.0) || return false
-            if has_h2 && (abs(h2_vol[k] * h2_loss[k]) > 1.0e-3 * s_rad ||
-                          abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy)
+            if has_h2 && abs(h2_vol[k] * h2_loss[k]) > 1.0e-3 * s_rad &&
+               abs(h2_vol[k] * h2_loss[k]) * dt > 0.1 * tol * energy
                 return false
             end
             abs(gas) <= tol * s_rad || return false
@@ -708,8 +715,8 @@ end
                 return (;status..., converged = false)
             end
             g_rat, all_radeq = _max_held_gas_polish_ratio(sink, prev_check, L, dt, cfg.solver.newton_tol)
-            flr_eff = all_radeq ? max(pol_floor, 0.15 * cfg.solver.newton_tol) : pol_floor
-            cap_eff = all_radeq ? 0.30 * cfg.solver.newton_tol : 0.05 * cfg.solver.newton_tol
+            flr_eff = all_radeq ? max(pol_floor, 0.02 * cfg.solver.newton_tol) : pol_floor
+            cap_eff = all_radeq ? 0.20 * cfg.solver.newton_tol : 0.05 * cfg.solver.newton_tol
             tol_target = (isfinite(g_rat) && g_rat > 0.0) ?
                 clamp(cap_eff * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), flr_eff, cap_eff) :
                 cap_eff
@@ -738,8 +745,8 @@ end
         if required
             if n_held_polishes < 2
                 g_rat, all_radeq = _max_held_gas_polish_ratio(sink, check, L, dt, cfg.solver.newton_tol)
-                flr_eff = all_radeq ? max(pol_floor, 0.15 * cfg.solver.newton_tol) : pol_floor
-                cap_eff = all_radeq ? 0.30 * cfg.solver.newton_tol : 0.05 * cfg.solver.newton_tol
+                flr_eff = all_radeq ? max(pol_floor, 0.02 * cfg.solver.newton_tol) : pol_floor
+                cap_eff = all_radeq ? 0.20 * cfg.solver.newton_tol : 0.05 * cfg.solver.newton_tol
                 tol_target = (isfinite(g_rat) && g_rat > 0.0) ?
                     clamp(cap_eff * sqrt(cfg.solver.newton_tol / max(g_rat, cfg.solver.newton_tol)), flr_eff, cap_eff) :
                     cap_eff

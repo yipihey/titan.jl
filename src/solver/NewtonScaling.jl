@@ -51,7 +51,17 @@ end
                                   exp_drain::Bool = true)::Float64
     d == 0.0 && return 0.0
     if exp_drain
-        return d >= 0.0 ? d : max(expm1(max(d, -40.0)), ratio_min - 1.0)
+        if d <= 0.0
+            return max(expm1(max(d, -40.0)), ratio_min - 1.0)
+        elseif d <= 1.2
+            # Two-sided C² exponential retraction around d = 0 preserves mass-action bilinear/monomial
+            # invariants x_a(α) x_b(α) = x_{a,0} x_{b,0} exp(α(δ_a + δ_b)) across opposite-signed steps.
+            return expm1(d)
+        else
+            u  = d - 1.2
+            e0 = exp(1.2)
+            return e0 * (1.0 + u + 0.5 * (u * u) / (1.0 + u)) - 1.0
+        end
     elseif d >= 0.0
         r = d / (1.0 + d)
         return d + 0.5 * r * r

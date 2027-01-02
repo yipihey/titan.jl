@@ -271,7 +271,7 @@ function _gmres_solve!(δ::Vector{Float64}, nk::NKWorkspace,
     if angular !== nothing && all(isfinite, δ)
         fnl_jv = cfg.radiation.closure === :m1
         jv_ad!(w, δ, st, old, sc, cfg, bc, L, dt, θ;
-               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, freeze_nonlocal = fnl_jv, nk)
+               u_grid_prescribed, eos_nuc_pre, lresp_mode = 3, freeze_nonlocal = fnl_jv, nk, act_tdc_mask)
         w .+= rhs
         direct = sqrt(dotω(w, w)) / β
         if ω_mer !== nothing && mer_abs_tol > 0.0

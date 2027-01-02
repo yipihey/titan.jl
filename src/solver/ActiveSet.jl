@@ -222,7 +222,7 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
             wr = has_ext_e ? w_row[idx] * abs(nk.R0[idx]) : Inf
             e_dd = max(nk.E[3][eq, eq, k], 0.25 * A_esc * C_LIGHT * st.E[g, k])
             can_wake_e = isfinite(d) && d > 0.0 && d <= 1.0e50 && nk.R0[idx] < 0.0 &&
-                         (!has_ext_e || w_row[idx] > 1.0e-150) &&
+                         (!has_ext_e || (w_row[idx] > 1.0e-150 && !(w_row[idx] <= 1.0e-8 && w_row[idx] * (1.0 + d) <= 1.0e-6))) &&
                          !(e_dd > 0.0 && d > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
             if (st.E[g, k] <= q_thr && d < 0.0) ||
                (has_ext_e && !can_wake_e && nk.R0[idx] > 0.0 && d < -2.0 && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
@@ -249,7 +249,8 @@ function _augment_active_floor_mask!(nk::NKWorkspace, st::SimState, L::EqLayout,
                          ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
             e_dd = nk.E[3][eq, eq, k]
             qss_wake = nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && d > 50.0)
-            can_wake = !dead_trace && xs <= 0.9999 && isfinite(d) && d > 0.0 && qss_wake
+            can_wake = !dead_trace && xs <= 0.9999 && isfinite(d) && d > 0.0 && qss_wake &&
+                       !(has_ext && w_row[idx] <= 1.0e-8 && w_row[idx] * (1.0 + d) <= 1.0e-6)
             d_tr_thr = (has_ext && w_row[idx] <= 1.0e-12) ? 5.0 : 50.0
             if (xs <= q_thr && d < 0.0) ||
                ceil_push ||
@@ -380,7 +381,7 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                 wr = has_ext_e ? w_row[idx] * abs(nk.R0[idx]) : Inf
                 e_dd = max(nk.E[3][eq, eq, k], 0.25 * A_esc * C_LIGHT * st.E[g, k])
                 can_wake_e = isfinite(gd) && gd > 0.0 && gd <= 1.0e50 && nk.R0[idx] < 0.0 &&
-                             (!has_ext_e || w_row[idx] > 1.0e-150) &&
+                             (!has_ext_e || (w_row[idx] > 1.0e-150 && !(w_row[idx] <= 1.0e-8 && w_row[idx] * (1.0 + gd) <= 1.0e-6))) &&
                              !(e_dd > 0.0 && gd > max(50.0, 20.0 * (-nk.R0[idx]) / e_dd))
                 if (st.E[g, k] <= q_thr && (d_neg || gd <= 0.0)) ||
                    (has_ext_e && !can_wake_e && nk.R0[idx] > 0.0 && (d_neg || gd < -2.0) && old.E_vol[g, k] <= 0.0 && wr <= res_tol * rm) ||
@@ -410,7 +411,8 @@ function _apply_active_floor_projection!(nk::NKWorkspace, st::SimState, L::EqLay
                              ((s == I_DP || s == I_HD) && has_ny && L.ny == NNUC_NS && st.Y_nuc[I_D, k] <= 1.0e-12)
                 e_dd = nk.E[3][eq, eq, k]
                 qss_wake = nk.R0[idx] < 0.0 && !(e_dd > 0.0 && (-nk.R0[idx]) < 1.0e-2 * e_dd && gd > 50.0)
-                can_wake = !dead_trace && xs <= 0.9999 && isfinite(gd) && gd > 0.0 && qss_wake
+                can_wake = !dead_trace && xs <= 0.9999 && isfinite(gd) && gd > 0.0 && qss_wake &&
+                           !(has_ext && w_row[idx] <= 1.0e-8 && w_row[idx] * (1.0 + gd) <= 1.0e-6)
                 gd_tr_thr = (has_ext && w_row[idx] <= 1.0e-12) ? 5.0 : 50.0
                 if (xs <= q_thr && (d_neg || gd <= 0.0)) ||
                    ceil_push ||
@@ -1112,15 +1114,21 @@ end
 @noinline function _lift_recomb_ifront_scan!(st::SimState, nk::NKWorkspace, cfg::TitanConfig, L::EqLayout,
                                              underflow_guard::Float64,
                                              row_mer::Union{Nothing,Vector{Float64}},
-                                             w_row::Union{Nothing,Vector{Float64}})
+                                             w_row::Union{Nothing,Vector{Float64}},
+                                             bleach_lifted_mask::Union{Nothing,Vector{UInt8}} = nothing,
+                                             lifted_rec_zones::Union{Nothing,Vector{Int}} = nothing)
     edges = cfg.radiation.edges_ev
     g_hi  = L.ng == 1 ? 1 : clamp(searchsortedlast(edges, 15.0) + 1, 1, L.ng)
     ug    = max(underflow_guard, 1.0e-300)
     lifted = false
     st_pre_lift::Union{Nothing,SimState} = nothing
     @inbounds for k in 2:st.nz
-        if st.x_chem[I_HP, k] > 0.50 && st.x_chem[I_HP, k - 1] < 0.20 &&
-           st.T[k - 1] < 8500.0 && st.T[k] < 3.5e4 && st.rho[k] * (st.r[k + 1] - st.r[k]) < 1.0e3
+        m_k = (bleach_lifted_mask !== nothing && k <= length(bleach_lifted_mask)) ? bleach_lifted_mask[k] : 0x00
+        (m_k & 0x09) == 0x00 || continue
+        in_neut  = st.x_chem[I_HP, k - 1] < 0.20 && st.T[k - 1] < 8500.0
+        out_neut = k < st.nz && st.x_chem[I_HP, k + 1] < 0.20 && st.T[k + 1] < 8500.0
+        if st.x_chem[I_HP, k] > 0.05 && (in_neut || out_neut) &&
+           st.T[k] < 3.5e4 && st.rho[k] * (st.r[k + 1] - st.r[k]) < 1.0e3
             off   = (k - 1) * L.neqn
             eq_eh = L.iE0 + 2 * g_hi - 1
             if row_mer !== nothing && w_row !== nothing
@@ -1133,21 +1141,30 @@ end
                 end
                 z_res > 1.0e-3 || continue
             end
-            d_eh  = nk.gdir[off + eq_eh]
-            d_xh  = nk.gdir[off + L.ix0 + I_HP]
-            if d_xh < -0.50 || d_eh < -1.50
+            d_eh = nk.gdir[off + eq_eh]
+            d_xh = nk.gdir[off + L.ix0 + I_HP]
+            fold_trig = in_neut ? (d_xh < -0.50 || d_eh < -1.50) :
+                                  ((d_xh < -0.25 * st.x_chem[I_HP, k] && d_eh < -1.50) || d_xh < -1.50)
+            if fold_trig
                 st_pre_lift === nothing && (st_pre_lift = copy(st))
-                T_rec = clamp(st.T[k - 1], 3500.0, 6500.0)
+                kn      = in_neut ? (k - 1) : (k + 1)
+                T_rec   = clamp(st.T[kn], 3500.0, 6500.0)
+                xHp_rec = clamp(max(st.x_chem[I_HP, kn], 1.0e-3), 1.0e-4, min(2.0e-2, 0.25 * st.x_chem[I_HP, k]))
                 st.T[k] = min(st.T[k], T_rec)
-                st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_H2, k], 1.0e-6), ug)
-                st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(1.0e-8, 1.0e-16, ug)
+                st.x_chem[I_HP, k], st.x_chem[I_H2, k] = _clamp_simplex_pair(xHp_rec, min(st.x_chem[I_H2, k], 1.0e-6), ug)
+                st.x_chem[I_HEP, k], st.x_chem[I_HEPP, k] = _clamp_simplex_pair(min(st.x_chem[I_HEP, k], 1.0e-8), min(st.x_chem[I_HEPP, k], 1.0e-16), ug)
                 if L.ns >= 6
-                    st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(1.0e-3, min(st.x_chem[I_HD, k], 1.0e-6), ug)
+                    st.x_chem[I_DP, k], st.x_chem[I_HD, k] = _clamp_simplex_pair(xHp_rec, min(st.x_chem[I_HD, k], 1.0e-6), ug)
                 end
                 for g in g_hi:L.ng
-                    st.E[g, k] = min(st.E[g, k], max(st.E[g, k - 1], ug))
+                    st.E[g, k] = min(st.E[g, k], max(st.E[g, kn], 1.0e-5 * st.E[g, k], ug))
                     g <= size(st.E_lo, 1) && (st.E_lo[g, k] = 0.0)
+                    if !in_neut && out_neut && st.F[g, k + 1] > 0.0
+                        f_out_g = (k + 2 <= st.nz + 1) ? max(st.F[g, k + 2], 0.0) : 0.0
+                        st.F[g, k + 1] = min(st.F[g, k + 1], max(f_out_g, 1.0e-4 * st.F[g, k + 1]))
+                    end
                 end
+                lifted_rec_zones !== nothing && push!(lifted_rec_zones, k)
                 lifted = true
             end
         end
@@ -1231,7 +1248,9 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
         end
     end
     if !lifted
-        lifted_rec, st_pre_rec = _lift_recomb_ifront_scan!(st, nk, cfg, L, underflow_guard, row_mer, w_row)
+        lifted_rec_zones = Int[]
+        lifted_rec, st_pre_rec = _lift_recomb_ifront_scan!(
+            st, nk, cfg, L, underflow_guard, row_mer, w_row, bleach_lifted_mask, lifted_rec_zones)
         if lifted_rec
             lifted = true
             if sc_it !== nothing && bc !== nothing && δ_zero !== nothing
@@ -1241,9 +1260,15 @@ the bleached upper branch. Modifies only the Newton iterate `st` (`old` and `res
                 catch e
                     e isa EOSConvergenceError ? false : rethrow()
                 end
-                if !ok_rec
+                if !ok_rec || (row_mer !== nothing && w_row !== nothing && isfinite(merit0) && merit0 > 0.0 &&
+                               !_check_bleaching_ifront_merit(nk, L, lifted_rec_zones, lifted_he_zones, row_mer, w_row, merit0))
                     st_pre_rec !== nothing && copyto!(st, st_pre_rec)
                     return false
+                end
+            end
+            if bleach_lifted_mask !== nothing
+                @inbounds for kz in lifted_rec_zones
+                    kz <= length(bleach_lifted_mask) && (bleach_lifted_mask[kz] |= 0x08)
                 end
             end
         end
@@ -1260,8 +1285,8 @@ precompile(_lift_bleaching_ifront_scan!, (SimState, OldStageData, NKWorkspace, T
 precompile(_lift_bleaching_ifront_scan!, (SimState, OldStageData, NKWorkspace, TitanConfig, EqLayout, Float64, Float64, Float64, Float64, Nothing, Nothing, Nothing, Vector{Int}, Vector{Float64}, Vector{Bool}, Vector{Float64}, Vector{Float64}, Vector{Tuple{Int,Bool,Float64,Float64,Float64}}))
 precompile(_refine_bleaching_ifront_qss!, (SimState, OldStageData, EqLayout, Float64, Float64, Float64, Vector{Int}, Vector{Float64}, Vector{Bool}, Vector{Float64}, Vector{Float64}, Vector{Tuple{Int,Bool,Float64,Float64,Float64}}))
 precompile(_check_bleaching_ifront_merit, (NKWorkspace, EqLayout, Vector{Int}, Vector{Tuple{Int,Bool,Float64,Float64,Float64}}, Vector{Float64}, Vector{Float64}, Float64))
-precompile(_lift_recomb_ifront_scan!, (SimState, NKWorkspace, TitanConfig, EqLayout, Float64, Vector{Float64}, Vector{Float64}))
-precompile(_lift_recomb_ifront_scan!, (SimState, NKWorkspace, TitanConfig, EqLayout, Float64, Nothing, Nothing))
+precompile(_lift_recomb_ifront_scan!, (SimState, NKWorkspace, TitanConfig, EqLayout, Float64, Vector{Float64}, Vector{Float64}, Vector{UInt8}, Vector{Int}))
+precompile(_lift_recomb_ifront_scan!, (SimState, NKWorkspace, TitanConfig, EqLayout, Float64, Nothing, Nothing, Nothing, Nothing))
 
 @inline function _nuc_inv_mu(Y::AbstractMatrix{Float64}, k::Int)::Float64
     s = 0.0
@@ -1502,3 +1527,257 @@ end
 precompile(_scan_ledoux_conv_fold, (SimState, OldStageData, NKWorkspace, NewtonScales, TitanConfig, EqLayout, Float64, Float64, Vector{Float64}, BitVector, Bool, Int))
 precompile(_lift_ledoux_conv_fold!, (SimState, SimState, OldStageData, NKWorkspace, NewtonScales, TitanConfig, BoundarySpec, EqLayout, Float64, Float64, Float64, Float64, Vector{Float64}, Vector{Float64}, LRespCache, Vector{Float64}, Vector{Float64}, Vector{Float64}, Float64, Vector{Float64}, BitVector, Bool))
 precompile(_lift_ledoux_conv_fold!, (SimState, SimState, OldStageData, NKWorkspace, NewtonScales, TitanConfig, BoundarySpec, EqLayout, Float64, Float64, Float64, Float64, Vector{Float64}, Nothing, Nothing, Vector{Float64}, Vector{Float64}, Vector{Float64}, Float64, Vector{Float64}, BitVector, Bool))
+
+@noinline function _scan_tdc_schur_fold(st_base::SimState, old::OldStageData, nk::NKWorkspace,
+                                        sc_it::NewtonScales, cfg::TitanConfig, L::EqLayout,
+                                        w_prev_it::Vector{Float64},
+                                        lifted_mask::BitVector,
+                                        schur_only::Bool,
+                                        j_start::Int = 2)::Tuple{Int,Float64}
+    (L.iw > 0 && cfg.convection.enabled && cfg.convection.fb_eps == 0.0 && cfg.solver.use_krylov) || return (0, 0.0)
+    nz = st_base.nz
+    @inbounds for j in max(2, j_start):nz
+        (j <= length(lifted_mask) && lifted_mask[j]) && continue
+        idx_w = (j - 1) * L.neqn + L.iw
+        nk.floor_mask[idx_w] && continue
+        sw_j = max(sc_it.s_w[j], 1.0e-10)
+        wj   = st_base.w[j]
+
+        w_adj_in  = j > 2  ? max(st_base.w[j - 1], old.w[j - 1]) : 0.0
+        w_adj_out = j < nz ? max(st_base.w[j + 1], old.w[j + 1]) : 0.0
+        w_adj     = max(w_adj_in, w_adj_out)
+        has_adj   = w_adj >= max(10.0, 1.0e-3 * sw_j)
+        if has_adj
+            wj < 0.50 * w_adj || continue
+        end
+
+        f_thr = -1.0e-12 * max(abs(wj), 1.0e-6 * sw_j)
+        (nk.F0_tdc[j] < f_thr || nk.R0[idx_w] < f_thr) || continue
+
+        dw_j  = sw_j * nk.gdir[idx_w]
+        w_prv = j <= length(w_prev_it) ? w_prev_it[j] : wj
+        is_schur_inv = (wj > 0.0 && dw_j < -0.10 * wj) ||
+                       (wj <= 1.0e-4 * sw_j && w_prv > max(1.0, 5.0 * max(wj, 0.0)))
+        if schur_only || !has_adj
+            is_schur_inv || continue
+        else
+            (is_schur_inv || (wj > 0.0 && dw_j > 2.0 * max(wj, 1.0))) || continue
+        end
+        return (j, w_adj)
+    end
+    return (0, 0.0)
+end
+
+"""
+Principled 1D Coupled Schur-Complement Continuation across Subcritical TDC S-Curve Folds:
+When an active or waking convective boundary face `j` has net positive drive (`F_tdc[j] < 0`) while the
+coupled Schur derivative `dF_schur/dw_j < 0` is inverted (reversing the Newton step `Δw_j < 0` toward
+`w = 0`, e.g. from counter-gradient overshoot cooling or ionization/composition feedback across `[w_fold1, w_fold2]`),
+continue `(u(w_j), w_j)` across the negative-slope valley via short decoupled-band LW-preconditioned GMRES
+relaxations with `w_j` pinned until `F_schur(w_hi) >= 0`, refine by secant + 24-vector Krylov polish onto the
+positively-sloped upper root `F_schur(w_j*) = 0`, and verify on the full unmodified residual.
+"""
+@noinline function _lift_tdc_schur_fold!(st_cand::SimState, st_base::SimState, old::OldStageData,
+                                         nk::NKWorkspace, sc_it::NewtonScales,
+                                         cfg::TitanConfig, bc::BoundarySpec, L::EqLayout,
+                                         dt::Float64, θ::Float64,
+                                         underflow_guard::Float64, trace_x_weight::Float64,
+                                         δ_zero::Vector{Float64}, u_grid_prescribed, tpre_it,
+                                         row_mer::Vector{Float64}, w_row::Vector{Float64},
+                                         ω_mer::Vector{Float64}, merit0::Float64,
+                                         w_prev_it::Vector{Float64},
+                                         lifted_mask::BitVector,
+                                         schur_only::Bool)::Bool
+    j_b, w_adj = _scan_tdc_schur_fold(st_base, old, nk, sc_it, cfg, L, w_prev_it, lifted_mask, schur_only, 2)
+    j_b > 0 || return false
+    j_b <= length(lifted_mask) && (lifted_mask[j_b] = true)
+
+    n = nk.n
+    idx_w = (j_b - 1) * L.neqn + L.iw
+    fm_bak = copy(nk.floor_mask)
+    δ_bak = copy(nk.δ)
+    R_try_bak = copy(nk.R_try)
+    s_band_bak = copy(nk.s_band)
+    E_bak = ntuple(m -> copy(nk.E[m]), 5)
+
+    @inbounds for i in 1:n
+        w_row[i] <= 1.0e-8 && (nk.floor_mask[i] = true)
+    end
+    nk.floor_mask[idx_w] = true
+    _decouple_floor_mask_band!(nk, L)
+    if !factorize!(nk.penta, nk.E; fmask = nk.floor_mask)
+        for m in 1:5
+            copyto!(nk.E[m], E_bak[m])
+        end
+        copyto!(nk.floor_mask, fm_bak)
+        return false
+    end
+    _pack_scale_vec!(nk.s_band, st_base, sc_it, L, nk.nb)
+    ang_lw = (cfg.solver.precond_lw && L.ng >= 3) ?
+             _angular_factor(nk, L, _lw_response(nk, st_base, old, sc_it, cfg, bc, L, dt, θ, u_grid_prescribed)) :
+             nothing
+    ωg_pin = Vector{Float64}(undef, n)
+    @inbounds for i in 1:n
+        ωg_pin[i] = nk.floor_mask[i] ? 0.0 : ω_mer[i]
+    end
+    p_sc   = Vector{Float64}(undef, n)
+    Rf     = zeros(Float64, n)
+    Ff     = zeros(Float64, st_base.nz + 1)
+    st_cur = copy(st_base)
+    st_lo  = copy(st_base)
+
+    lcache_loc = tpre_it isa LRespCache ? LRespCache(st_base.nz) : nothing
+
+    function _u_merit(Rvec::Vector{Float64})::Float64
+        s2 = 0.0
+        @inbounds for i in 1:n
+            i == idx_w && continue
+            s = row_mer[i]
+            r_sc = w_row[i] * (s > 0.0 ? Rvec[i] / s : Rvec[i])
+            s2 += r_sc * r_sc
+        end
+        return sqrt(s2)
+    end
+
+    function _relax_pinned_w!(st_c::SimState, w_val::Float64, n_passes::Int, gm_cap::Int, rtol_c::Float64)::Float64
+        st_c.w[j_b] = w_val
+        for _ in 1:n_passes
+            sc_c = compute_scales(st_c, cfg; dt = dt, rad_therm_fixed = sc_it.rad_therm)
+            epre_c = try
+                precomp_nuc_eos(st_c, old, cfg, θ)
+            catch e
+                e isa EOSConvergenceError ? (return NaN) : rethrow()
+            end
+            _pack_scale_vec!(nk.s_cur, st_c, sc_c, L, nk.nb)
+            @inbounds for i in 1:n
+                p_sc[i] = clamp(nk.s_band[i] / max(nk.s_cur[i], 1.0e-300), 1.0e-6, 1.0e6)
+            end
+            ok_r = try
+                residual!(Rf, δ_zero, st_c, old, sc_c, cfg, bc, L, dt, θ;
+                          u_grid_prescribed, eos_nuc_pre = epre_c, tdc_F_out = Ff)
+                all(isfinite, Rf)
+            catch e
+                e isa EOSConvergenceError ? false : rethrow()
+            end
+            ok_r || return NaN
+            fill!(nk.δ, 0.0)
+            gres_p = _gmres_solve!(nk.δ, nk, st_c, old, sc_c, cfg, bc, L, dt, θ, ωg_pin;
+                                   angular = ang_lw, row_mer = row_mer, precond_scale = p_sc,
+                                   rtol_override = rtol_c, u_grid_prescribed, eos_nuc_pre = epre_c,
+                                   rhs = Rf, maxit_override = gm_cap)
+            if (!gres_p.ok || gres_p.relres > 0.5) && ang_lw !== nothing
+                fill!(nk.δ, 0.0)
+                gres_p = _gmres_solve!(nk.δ, nk, st_c, old, sc_c, cfg, bc, L, dt, θ, ωg_pin;
+                                       row_mer = row_mer, precond_scale = p_sc,
+                                       rtol_override = rtol_c, u_grid_prescribed, eos_nuc_pre = epre_c,
+                                       rhs = Rf, maxit_override = gm_cap)
+            end
+            all(isfinite, nk.δ) || return NaN
+            nk.δ[idx_w] = 0.0
+            _restrict_grid_step!(nk.δ, st_c, old, cfg, bc, L)
+            _, dexp, _ = _measure_step_dmax(st_c, nk.δ, w_row, L, trace_x_weight, 1.0, sc_c;
+                                            θdt = θ * dt, fmask = nk.floor_mask, remap_x = true,
+                                            underflow_guard = underflow_guard)
+            α0 = isfinite(dexp) ? min(1.0, 3.5 / max(dexp, 3.5)) : 0.25
+            stepped = false
+            for fac in (1.0, 0.5, 0.25, 0.125)
+                mt = try
+                    _trial_merit!(st_cand, st_c, nk, δ_zero, sc_c, old, cfg, bc, L, dt, θ,
+                                  α0 * fac, underflow_guard, u_grid_prescribed, lcache_loc, row_mer, w_row;
+                                  remap_x = true, exp_drain_x = false)
+                catch
+                    Inf
+                end
+                if isfinite(mt)
+                    copyto!(st_c, st_cand)
+                    st_c.w[j_b] = w_val
+                    stepped = true
+                    break
+                end
+            end
+            stepped || return NaN
+        end
+        sc_c = compute_scales(st_c, cfg; dt = dt, rad_therm_fixed = sc_it.rad_therm)
+        ok_f = try
+            residual!(Rf, δ_zero, st_c, old, sc_c, cfg, bc, L, dt, θ;
+                      u_grid_prescribed, eos_nuc_pre = lcache_loc, tdc_F_out = Ff)
+            all(isfinite, Rf) && isfinite(Ff[j_b])
+        catch
+            false
+        end
+        return ok_f ? Ff[j_b] : NaN
+    end
+
+    w_lo  = max(st_base.w[j_b], 0.0)
+    F_lo  = nk.F0_tdc[j_b] < 0.0 ? nk.F0_tdc[j_b] : nk.R0[idx_w]
+    w_hi  = w_lo
+    F_hi  = F_lo
+    found = false
+    w_max = max(1.25 * w_adj, 0.25 * sc_it.s_u[j_b])
+    w_p   = max(5.0 * max(w_lo, 0.5), 5.0)
+    n_pr  = 0
+    while w_p <= w_max && n_pr < 8
+        n_pr += 1
+        Fp = _relax_pinned_w!(st_cur, w_p, 1, 8, 5.0e-4)
+        if !isfinite(Fp)
+            break
+        elseif Fp >= 0.0
+            w_hi  = w_p
+            F_hi  = Fp
+            found = true
+            break
+        else
+            copyto!(st_lo, st_cur)
+            w_lo = w_p
+            F_lo = Fp
+        end
+        w_p *= 5.0
+    end
+
+    ok_lift = false
+    if found && F_hi >= 0.0 && F_lo < 0.0 && w_hi > w_lo
+        Fs = NaN
+        for isec in 1:2
+            denom = F_hi - F_lo
+            w_sec = denom > 0.0 ? clamp((w_lo * F_hi - w_hi * F_lo) / denom,
+                                        w_lo + 0.05 * (w_hi - w_lo),
+                                        w_hi - 0.05 * (w_hi - w_lo)) : 0.5 * (w_lo + w_hi)
+            copyto!(st_cur, st_lo)
+            Fs = isec == 1 ? _relax_pinned_w!(st_cur, w_sec, 1, 10, 2.0e-4) :
+                             _relax_pinned_w!(st_cur, w_sec, 2, 24, 2.0e-5)
+            isfinite(Fs) || break
+            if Fs < 0.0
+                copyto!(st_lo, st_cur)
+                w_lo = w_sec
+                F_lo = Fs
+            else
+                w_hi = w_sec
+                F_hi = Fs
+            end
+        end
+        if isfinite(Fs)
+            m_u   = _u_merit(Rf)
+            m_tot = hypot(m_u, w_row[idx_w] * abs(Rf[idx_w]) / max(row_mer[idx_w], 1.0e-300))
+            if isfinite(m_tot) &&
+               (m_tot <= (1.0 - 1.0e-4) * merit0 ||
+                (m_u <= max(5.0 * merit0, 2.0e-3) && m_tot <= max(100.0 * merit0, 2.0e-2)))
+                copyto!(st_cand, st_cur)
+                copyto!(nk.R_try, Rf)
+                ok_lift = true
+            end
+        end
+    end
+
+    for m in 1:5
+        copyto!(nk.E[m], E_bak[m])
+    end
+    copyto!(nk.floor_mask, fm_bak)
+    copyto!(nk.s_band, s_band_bak)
+    nk.have_saved_band = false
+    if !ok_lift
+        copyto!(nk.δ, δ_bak)
+        copyto!(nk.R_try, R_try_bak)
+        factorize!(nk.penta, nk.E; warm = true, fmask = nk.floor_mask)
+    end
+    return ok_lift
+end

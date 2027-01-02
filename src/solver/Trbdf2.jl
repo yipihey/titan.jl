@@ -253,17 +253,22 @@ end
     end
     fac = _smooth_step_limiter(w)
     if nrej_newton > 0
-        fac = min(fac, 1.0)
+        if !radiation_retry && dt_prev > 0.0 && err_prev > 0.0 && err >= 3.0e-3
+            # Gustafsson/Söderlind timescale-collapse tracking across Newton retries: when `dt` shrank
+            # (`dt < dt_prev`) yet the O(dt³) local truncation error `err` did not shrink as `(dt / dt_prev)³`,
+            # the distance `τ(t) = t_cliff - t` to an approaching fold/cliff shrank by `τ_rat_rej < 1`, so
+            # holding `fac = 1` would immediately step outside the shrinking contraction ball on step `n + 1`.
+            τ_rat_rej = clamp(dt / dt_prev, 0.05, 2.0) * ((max(err_prev, 1.0e-6) / max(err, 1.0e-6)) ^ (1.0 / 3.0))
+            fac = min(fac, clamp(1.05 * τ_rat_rej, 0.35, 1.0))
+        else
+            fac = min(fac, 1.0)
+        end
     elseif nrej_err > 0
         fac = min(fac, radiation_retry ? 1.0 : 0.90)
     end
-    # Preserve the true accepted truncation error after an accuracy retry (`nrej_err > 0`) so the next step
-    # observes the true timescale drift τ_n / τ_{n-1} instead of an artificial 0.81 floor.
-    err_state = if nrej_newton > 0 && !radiation_retry
-        max(0.81 * D_n, 0.81)
-    else
-        0.81 * D_n
-    end
+    # Preserve the true accepted error/contraction state `0.81 * D_n` so subsequent steps observe the true
+    # O(dt³) timescale drift `τ_n / τ_{n-1}` instead of an artificial `0.81` floor masking shrinking `τ(t)`.
+    err_state = 0.81 * D_n
     nl_dom = (d_nl > d_err) && (d_nl > 1.0)
     return (fac = fac, err_state = err_state, nl_dom = nl_dom)
 end
